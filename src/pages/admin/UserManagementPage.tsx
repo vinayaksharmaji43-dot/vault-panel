@@ -8,18 +8,28 @@ import {
   FileText,
   Save,
   ShoppingBag,
+  Shield,
+  ShieldCheck,
+  UserPlus,
+  Crown,
+  LifeBuoy,
+  Loader2,
+  X,
 } from 'lucide-react';
 import {
   collection,
   getDocs,
   doc,
   updateDoc,
+  setDoc,
+  deleteDoc,
   serverTimestamp,
   getDoc,
   query,
   where,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
 import type { UserProfile, OrderDoc } from '../../types/dashboard';
@@ -30,36 +40,51 @@ interface ExtendedUser extends UserProfile {
 }
 
 export const UserManagementPage: React.FC = () => {
+  const { user: currentAuthUser } = useAuth();
   const [users, setUsers] = useState<ExtendedUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'admins' | 'support' | 'users'>('all');
+
   const [selectedUser, setSelectedUser] = useState<ExtendedUser | null>(null);
   const [userOrders, setUserOrders] = useState<OrderDoc[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [notesDraft, setNotesDraft] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
+
+  // New Admin creation modal state
+  const [showAddAdminModal, setShowAddAdminModal] = useState(false);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<'admin' | 'support'>('admin');
+  const [creatingAdmin, setCreatingAdmin] = useState(false);
+  const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
+
   const { showToast } = useToast();
 
   const fetchUsers = async () => {
     setLoading(true);
     try {
       const snap = await getDocs(collection(db, 'users'));
-      const list: ExtendedUser[] = [];
+      const userDocs = snap.docs;
 
-      for (const d of snap.docs) {
-        const u = { uid: d.id, ...d.data() } as ExtendedUser;
-        // Optionally fetch wallet balance
-        try {
-          const wSnap = await getDoc(doc(db, 'wallets', u.uid));
-          if (wSnap.exists()) {
-            u.walletBalance = wSnap.data().availableBalance || 0;
+      // Parallel fetch for wallets to avoid sequential blocking
+      const list: ExtendedUser[] = await Promise.all(
+        userDocs.map(async (d) => {
+          const u = { uid: d.id, ...d.data() } as ExtendedUser;
+          try {
+            const wSnap = await getDoc(doc(db, 'wallets', u.uid));
+            if (wSnap.exists()) {
+              u.walletBalance = wSnap.data().availableBalance || 0;
+            } else {
+              u.walletBalance = 0;
+            }
+          } catch {
+            u.walletBalance = 0;
           }
-        } catch {
-          u.walletBalance = 0;
-        }
-        list.push(u);
-      }
+          return u;
+        })
+      );
 
       setUsers(list);
     } catch (err: any) {
@@ -91,6 +116,11 @@ export const UserManagementPage: React.FC = () => {
   };
 
   const handleToggleStatus = async (userToUpdate: ExtendedUser) => {
+    if (userToUpdate.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com') {
+      showToast('error', 'Cannot suspend the primary Super Admin account.');
+      return;
+    }
+
     const newStatus = userToUpdate.status === 'active' ? 'suspended' : 'active';
     try {
       await updateDoc(doc(db, 'users', userToUpdate.uid), {
@@ -108,6 +138,103 @@ export const UserManagementPage: React.FC = () => {
       showToast('success', `User account marked as ${newStatus}.`);
     } catch (err: any) {
       showToast('error', 'Status update failed: ' + err.message);
+    }
+  };
+
+  const handleUpdateRole = async (
+    targetUser: ExtendedUser,
+    newRole: 'user' | 'admin' | 'support' | 'super_admin'
+  ) => {
+    if (targetUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com' && newRole !== 'super_admin') {
+      showToast('error', 'Primary Super Admin role cannot be demoted.');
+      return;
+    }
+
+    setUpdatingRoleUid(targetUser.uid);
+    try {
+      // 1. Update user profile document in Firestore
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        role: newRole,
+        updatedAt: serverTimestamp(),
+      });
+
+      // 2. Sync in adminUsers registry for instant rule check
+      if (newRole === 'admin' || newRole === 'super_admin' || newRole === 'support') {
+        await setDoc(
+          doc(db, 'adminUsers', targetUser.uid),
+          {
+            uid: targetUser.uid,
+            email: targetUser.email || '',
+            role: newRole,
+            grantedAt: serverTimestamp(),
+            grantedBy: currentAuthUser?.email || 'admin',
+          },
+          { merge: true }
+        );
+      } else {
+        await deleteDoc(doc(db, 'adminUsers', targetUser.uid)).catch(() => {});
+      }
+
+      // 3. Update local state
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === targetUser.uid ? { ...u, role: newRole } : u))
+      );
+      if (selectedUser?.uid === targetUser.uid) {
+        setSelectedUser((prev) => (prev ? { ...prev, role: newRole } : null));
+      }
+
+      showToast('success', `${targetUser.displayName || targetUser.email} role updated to "${newRole}".`);
+    } catch (err: any) {
+      showToast('error', 'Role update failed: ' + err.message);
+    } finally {
+      setUpdatingRoleUid(null);
+    }
+  };
+
+  const handleCreateNewAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = newAdminEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      showToast('error', 'Please enter a valid email address.');
+      return;
+    }
+
+    setCreatingAdmin(true);
+    try {
+      // Check if user already exists in users collection
+      const existingUser = users.find((u) => u.email?.toLowerCase() === cleanEmail);
+
+      if (existingUser) {
+        await handleUpdateRole(existingUser, newAdminRole);
+        setShowAddAdminModal(false);
+        setNewAdminEmail('');
+        return;
+      }
+
+      // If user has not signed up yet, register them in adminUsers pre-grant registry
+      const docKey = cleanEmail.replace(/[^a-z0-9]/g, '_');
+      await setDoc(
+        doc(db, 'adminUsers', docKey),
+        {
+          email: cleanEmail,
+          role: newAdminRole,
+          preGranted: true,
+          grantedAt: serverTimestamp(),
+          grantedBy: currentAuthUser?.email || 'admin',
+        },
+        { merge: true }
+      );
+
+      showToast(
+        'success',
+        `Admin privileges granted to "${cleanEmail}". When they log in, they will automatically have ${newAdminRole} access.`
+      );
+      setShowAddAdminModal(false);
+      setNewAdminEmail('');
+    } catch (err: any) {
+      showToast('error', 'Failed to add admin: ' + err.message);
+    } finally {
+      setCreatingAdmin(false);
     }
   };
 
@@ -136,15 +263,73 @@ export const UserManagementPage: React.FC = () => {
       (u.displayName || '').toLowerCase().includes(search.toLowerCase()) ||
       (u.email || '').toLowerCase().includes(search.toLowerCase()) ||
       u.uid.toLowerCase().includes(search.toLowerCase());
+
     const matchesStatus = statusFilter === 'all' || u.status === statusFilter;
-    return matchesSearch && matchesStatus;
+
+    let matchesRole = true;
+    if (roleFilter === 'admins') {
+      matchesRole = u.role === 'admin' || u.role === 'super_admin';
+    } else if (roleFilter === 'support') {
+      matchesRole = u.role === 'support';
+    } else if (roleFilter === 'users') {
+      matchesRole = !u.role || u.role === 'user';
+    }
+
+    return matchesSearch && matchesStatus && matchesRole;
   });
+
+  const getRoleBadge = (role?: string) => {
+    switch (role) {
+      case 'super_admin':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+            <Crown className="w-3.5 h-3.5 text-amber-400" />
+            Super Admin
+          </span>
+        );
+      case 'admin':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+            <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" />
+            Admin
+          </span>
+        );
+      case 'support':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+            <LifeBuoy className="w-3.5 h-3.5 text-cyan-400" />
+            Support
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
+            User
+          </span>
+        );
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">User Management</h1>
-        <p className="text-sm text-slate-400">View customer accounts, wallet liability, order histories and account restrictions</p>
+      {/* Top Header & Actions */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
+            <Users className="w-6 h-6 text-amber-400" />
+            User & Admin Management
+          </h1>
+          <p className="text-sm text-slate-400">
+            Manage user accounts, assign admin roles, restrict access, and monitor balances
+          </p>
+        </div>
+        <button
+          onClick={() => setShowAddAdminModal(true)}
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 via-amber-500 to-orange-500 hover:from-amber-500 hover:to-orange-400 text-white font-semibold text-sm shadow-lg shadow-amber-600/20 transition-all cursor-pointer"
+        >
+          <UserPlus className="w-4 h-4" />
+          <span>Add / Assign Admin</span>
+        </button>
       </div>
 
       {/* Search and Filters */}
@@ -156,20 +341,35 @@ export const UserManagementPage: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by name, email, or User ID..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
           />
         </div>
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <Filter className="w-4 h-4 text-slate-400" />
-          <select
-            value={statusFilter}
-            onChange={(e: any) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-300 focus:outline-none"
-          >
-            <option value="all">All Statuses</option>
-            <option value="active">Active Only</option>
-            <option value="suspended">Suspended Only</option>
-          </select>
+        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <Filter className="w-3.5 h-3.5 text-slate-400" />
+            <select
+              value={roleFilter}
+              onChange={(e: any) => setRoleFilter(e.target.value)}
+              className="bg-transparent text-sm text-slate-300 focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-slate-900">All Roles</option>
+              <option value="admins" className="bg-slate-900">Admins Only</option>
+              <option value="support" className="bg-slate-900">Support Only</option>
+              <option value="users" className="bg-slate-900">Users Only</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <select
+              value={statusFilter}
+              onChange={(e: any) => setStatusFilter(e.target.value)}
+              className="bg-transparent text-sm text-slate-300 focus:outline-none cursor-pointer"
+            >
+              <option value="all" className="bg-slate-900">All Statuses</option>
+              <option value="active" className="bg-slate-900">Active Only</option>
+              <option value="suspended" className="bg-slate-900">Suspended Only</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -191,13 +391,16 @@ export const UserManagementPage: React.FC = () => {
             <tbody className="divide-y divide-slate-800/60">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
-                    Loading users list...
+                  <td colSpan={7} className="px-5 py-12 text-center text-slate-500">
+                    <div className="flex items-center justify-center gap-2 text-sm text-slate-400">
+                      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                      Loading users list...
+                    </div>
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
+                  <td colSpan={7} className="px-5 py-12 text-center text-slate-500">
                     No users matching criteria.
                   </td>
                 </tr>
@@ -213,7 +416,14 @@ export const UserManagementPage: React.FC = () => {
                         </div>
                       )}
                       <div>
-                        <div className="font-semibold text-white">{u.displayName || 'No Name'}</div>
+                        <div className="font-semibold text-white flex items-center gap-1.5">
+                          {u.displayName || 'No Name'}
+                          {u.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com' && (
+                            <span title="Super Admin">
+                              <Crown className="w-3.5 h-3.5 text-amber-400" />
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] font-mono text-slate-500">{u.uid.slice(0, 8)}...</div>
                       </div>
                     </td>
@@ -222,9 +432,24 @@ export const UserManagementPage: React.FC = () => {
                       {formatCurrency(u.walletBalance || 0, 'INR')}
                     </td>
                     <td className="px-5 py-3.5">
-                      <span className="text-xs capitalize font-medium text-slate-300 px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                        {u.role || 'user'}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {getRoleBadge(u.role)}
+                        {u.email?.toLowerCase() !== 'vinayaksharmaji43@gmail.com' && (
+                          <select
+                            value={u.role || 'user'}
+                            disabled={updatingRoleUid === u.uid}
+                            onChange={(e) =>
+                              handleUpdateRole(u, e.target.value as 'user' | 'admin' | 'support')
+                            }
+                            className="bg-slate-800 text-[11px] text-slate-300 px-2 py-0.5 rounded border border-slate-700 hover:border-amber-500/50 cursor-pointer focus:outline-none"
+                            title="Quick Change Role"
+                          >
+                            <option value="user">User</option>
+                            <option value="admin">Admin</option>
+                            <option value="support">Support</option>
+                          </select>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-3.5">
                       <span
@@ -239,12 +464,12 @@ export const UserManagementPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-400">{formatDate(u.createdAt)}</td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td className="px-5 py-3.5 text-right space-x-2">
                       <button
                         onClick={() => openUserDetails(u)}
                         className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer"
                       >
-                        Details
+                        Details & Roles
                       </button>
                     </td>
                   </tr>
@@ -255,6 +480,86 @@ export const UserManagementPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Add / Assign Admin Modal */}
+      {showAddAdminModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="w-5 h-5 text-amber-400" />
+                <h2 className="text-lg font-bold text-white">Assign Admin Privileges</h2>
+              </div>
+              <button
+                onClick={() => setShowAddAdminModal(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateNewAdmin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Admin User Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newAdminEmail}
+                  onChange={(e) => setNewAdminEmail(e.target.value)}
+                  placeholder="e.g., teammate@gmail.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  If the user already signed up, their role will be updated immediately. If not yet registered, permissions will be pre-granted.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Select Role & Access Level
+                </label>
+                <select
+                  value={newAdminRole}
+                  onChange={(e: any) => setNewAdminRole(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500/50"
+                >
+                  <option value="admin">Admin — Full control (Services, Orders, Users, Payments)</option>
+                  <option value="support">Support — Support Tickets & Order Monitoring only</option>
+                </select>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowAddAdminModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingAdmin}
+                  className="flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-500 hover:from-amber-500 hover:to-orange-400 text-white font-semibold text-xs shadow-md transition-all cursor-pointer"
+                >
+                  {creatingAdmin ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Assigning...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Confirm & Grant Admin
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* User Details Slide-over / Modal */}
       {selectedUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
@@ -263,8 +568,11 @@ export const UserManagementPage: React.FC = () => {
               <div className="flex items-center gap-3">
                 <Users className="w-6 h-6 text-amber-400" />
                 <div>
-                  <h2 className="text-lg font-bold text-white">{selectedUser.displayName || 'User Profile'}</h2>
-                  <p className="text-xs font-mono text-slate-400">UID: {selectedUser.uid}</p>
+                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                    {selectedUser.displayName || 'User Profile'}
+                    {getRoleBadge(selectedUser.role)}
+                  </h2>
+                  <p className="text-xs font-mono text-slate-400">{selectedUser.email}</p>
                 </div>
               </div>
               <button
@@ -288,8 +596,47 @@ export const UserManagementPage: React.FC = () => {
                 <div className="text-sm font-bold text-white capitalize">{selectedUser.status}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-                <div className="text-[11px] text-slate-400">Role</div>
-                <div className="text-sm font-bold text-amber-400 capitalize">{selectedUser.role}</div>
+                <div className="text-[11px] text-slate-400">Current Role</div>
+                <div className="text-sm font-bold text-amber-400 capitalize">{selectedUser.role || 'user'}</div>
+              </div>
+            </div>
+
+            {/* Role & Access Management Section */}
+            <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-amber-400" />
+                    Administrative Role Assignment
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    Grant or revoke admin access for this specific user.
+                  </div>
+                </div>
+
+                {selectedUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com' ? (
+                  <span className="text-xs text-amber-400 font-semibold bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
+                    Primary Super Admin (Protected)
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedUser.role || 'user'}
+                      disabled={updatingRoleUid === selectedUser.uid}
+                      onChange={(e) =>
+                        handleUpdateRole(
+                          selectedUser,
+                          e.target.value as 'user' | 'admin' | 'support'
+                        )
+                      }
+                      className="bg-slate-900 border border-slate-700 text-xs text-white px-3 py-1.5 rounded-lg focus:outline-none focus:border-amber-500/50 cursor-pointer"
+                    >
+                      <option value="user">User (Standard)</option>
+                      <option value="admin">Admin (Full Access)</option>
+                      <option value="support">Support (Tickets Only)</option>
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -301,16 +648,18 @@ export const UserManagementPage: React.FC = () => {
                   Suspended accounts are instantly logged out and blocked from ordering.
                 </div>
               </div>
-              <button
-                onClick={() => handleToggleStatus(selectedUser)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  selectedUser.status === 'active'
-                    ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30'
-                    : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30'
-                }`}
-              >
-                {selectedUser.status === 'active' ? 'Suspend Account' : 'Reactivate Account'}
-              </button>
+              {selectedUser.email?.toLowerCase() !== 'vinayaksharmaji43@gmail.com' && (
+                <button
+                  onClick={() => handleToggleStatus(selectedUser)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    selectedUser.status === 'active'
+                      ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30'
+                      : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30'
+                  }`}
+                >
+                  {selectedUser.status === 'active' ? 'Suspend Account' : 'Reactivate Account'}
+                </button>
+              )}
             </div>
 
             {/* Internal Admin Notes */}

@@ -23,6 +23,15 @@ export const AdminLoadingScreen: React.FC = () => (
 export const AdminProtectedRoute: React.FC = () => {
   const { user, userProfile, loading } = useAuth();
   const location = useLocation();
+  const [verifying, setVerifying] = React.useState(true);
+
+  React.useEffect(() => {
+    // Give background profile sync a short 800ms window to resolve role
+    const timer = setTimeout(() => {
+      setVerifying(false);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [userProfile?.role]);
 
   if (loading) {
     return <AdminLoadingScreen />;
@@ -38,6 +47,10 @@ export const AdminProtectedRoute: React.FC = () => {
   const hasAdminRole = Boolean(
     userProfile && ADMIN_ROLES.includes(userProfile.role)
   );
+
+  if (verifying && !isExplicitAdmin && !hasAdminRole) {
+    return <AdminLoadingScreen />;
+  }
 
   if (!isExplicitAdmin && !hasAdminRole) {
     return <Navigate to="/dashboard" replace />;

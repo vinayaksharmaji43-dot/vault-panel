@@ -16,10 +16,11 @@ service cloud.firestore {
     //   - email: string (required, immutable, valid email, must equal request.auth.token.email)
     //   - displayName: string (required, 0..100 chars)
     //   - photoURL: string (required, 0..500 chars, empty or valid http/https URL)
-    //   - role: string (required, immutable for clients, 'user' | 'admin', must be 'user' on create)
+    //   - role: string (required, 'user' | 'admin' | 'super_admin' | 'support', must be 'user' on create for non-admins)
     //   - status: string (required, immutable for clients, 'active' | 'suspended', must be 'active' on create)
     //   - notificationsEnabled: bool (required)
     //   - emailAlerts: bool (required)
+    //   - adminNotes: string (optional, admin-managed, 0..5000 chars)
     //   - createdAt: timestamp (required, immutable)
     //   - updatedAt: timestamp (required)
     //
@@ -111,9 +112,11 @@ service cloud.firestore {
     // Check if the authenticated user has administrative privileges
     function isAdmin() {
       return isAuthenticated() && (
+        (request.auth.token.email != null && request.auth.token.email.lower() == 'vinayaksharmaji43@gmail.com') ||
         request.auth.token.role in ['admin', 'super_admin'] ||
         exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid)) ||
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin', 'support']
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin', 'support'])
       );
     }
 
@@ -156,7 +159,7 @@ service cloud.firestore {
 
     // Validate user profile document schema and field constraints
     function isValidUser(data, userId) {
-      let allowedFields = [
+      let requiredFields = [
         'uid',
         'email',
         'displayName',
@@ -168,17 +171,31 @@ service cloud.firestore {
         'createdAt',
         'updatedAt'
       ];
+      let allowedFields = [
+        'uid',
+        'email',
+        'displayName',
+        'photoURL',
+        'role',
+        'status',
+        'notificationsEnabled',
+        'emailAlerts',
+        'createdAt',
+        'updatedAt',
+        'adminNotes'
+      ];
       return hasOnlyAllowedFields(allowedFields) &&
-        hasRequiredFields(allowedFields) &&
+        hasRequiredFields(requiredFields) &&
         data.uid is string && data.uid == userId &&
         isValidEmail(data.email) &&
         isValidString(data.displayName, 0, 100) &&
         data.photoURL is string && data.photoURL.size() <= 500 &&
         (data.photoURL == '' || isValidUrl(data.photoURL)) &&
-        data.role in ['user', 'admin'] &&
+        data.role in ['user', 'admin', 'super_admin', 'support'] &&
         data.status in ['active', 'suspended'] &&
         data.notificationsEnabled is bool &&
         data.emailAlerts is bool &&
+        (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 5000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -239,14 +256,15 @@ service cloud.firestore {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
 
-      allow create: if isOwner(userId) &&
+      allow create: if (isOwner(userId) &&
         isValidUser(request.resource.data, userId) &&
         request.resource.data.uid == request.auth.uid &&
-        request.resource.data.email == request.auth.token.email;
+        request.resource.data.email == request.auth.token.email &&
+        (request.resource.data.role == 'user' || isAdmin())) || isAdmin();
 
       allow update: if (isOwner(userId) &&
         isValidUser(request.resource.data, userId) &&
-        areImmutableFieldsUnchanged(['uid', 'email', 'role', 'status', 'createdAt']) &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'role', 'status', 'createdAt', 'adminNotes']) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'displayName',
           'photoURL',

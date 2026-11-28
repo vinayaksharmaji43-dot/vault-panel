@@ -35,35 +35,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   const syncAndVerifyUser = useCallback(async (firebaseUser: User) => {
+    const isSuperAdminEmail = firebaseUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com';
     try {
-      // Force-check token validity (catches revoked/expired sessions)
-      const idToken = await firebaseUser.getIdToken(false);
-
-      // Verify user access and account status on Cloudflare Worker backend if available
-      try {
-        const res = await fetch('/api/auth/verify', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-        });
-        if (res.status === 401 || res.status === 403) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          setSessionError(data.error || 'Your session has expired or access was revoked.');
-          await signOutUser();
-          setUser(null);
-          setUserProfile(null);
-          return;
-        }
-      } catch {
-        // Fallback when running under Vite dev/preview without Worker proxy
+      // Check if user has pre-granted or assigned admin role in adminUsers
+      let assignedAdminRole: string | null = null;
+      if (!isSuperAdminEmail) {
+        try {
+          const adminSnap = await getDoc(doc(db, 'adminUsers', firebaseUser.uid));
+          if (adminSnap.exists() && adminSnap.data().role) {
+            assignedAdminRole = adminSnap.data().role;
+          } else if (firebaseUser.email) {
+            const emailKey = firebaseUser.email.toLowerCase().replace(/[^a-z0-9]/g, '_');
+            const emailSnap = await getDoc(doc(db, 'adminUsers', emailKey));
+            if (emailSnap.exists() && emailSnap.data().role) {
+              assignedAdminRole = emailSnap.data().role;
+              // Link to user's UID doc
+              await setDoc(
+                doc(db, 'adminUsers', firebaseUser.uid),
+                {
+                  uid: firebaseUser.uid,
+                  email: firebaseUser.email,
+                  role: assignedAdminRole,
+                  linkedAt: serverTimestamp(),
+                },
+                { merge: true }
+              );
+            }
+          }
+        } catch {}
       }
 
-      // Check if user is the designated primary super admin
-      const isSuperAdminEmail = firebaseUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com';
-
-      // Sync or create user profile in Firestore (respecting firestore.rules)
+      // Sync or create user profile in Firestore
       const userRef = doc(db, 'users', firebaseUser.uid);
       const snap = await getDoc(userRef);
 
@@ -74,20 +76,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await signOutUser();
           setUser(null);
           setUserProfile(null);
+          try { localStorage.removeItem(`vp_profile_${firebaseUser.uid}`); } catch {}
           return;
         }
         if (isSuperAdminEmail && data.role !== 'super_admin') {
           await setDoc(userRef, { role: 'super_admin', updatedAt: serverTimestamp() }, { merge: true });
           data.role = 'super_admin';
+        } else if (assignedAdminRole && data.role !== assignedAdminRole) {
+          await setDoc(userRef, { role: assignedAdminRole, updatedAt: serverTimestamp() }, { merge: true });
+          data.role = assignedAdminRole as any;
         }
         setUserProfile(data);
+        try { localStorage.setItem(`vp_profile_${firebaseUser.uid}`, JSON.stringify(data)); } catch {}
       } else {
+        const targetRole = isSuperAdminEmail
+          ? 'super_admin'
+          : (assignedAdminRole as any) || 'user';
+
         const newProfile: UserProfile = {
           uid: firebaseUser.uid,
           email: firebaseUser.email || '',
           displayName: firebaseUser.displayName || 'Vault Panel User',
           photoURL: firebaseUser.photoURL || '',
-          role: isSuperAdminEmail ? 'super_admin' : 'user',
+          role: targetRole,
           status: 'active',
           notificationsEnabled: true,
           emailAlerts: true,
@@ -98,6 +109,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           updatedAt: serverTimestamp(),
         });
         setUserProfile(newProfile);
+        try { localStorage.setItem(`vp_profile_${firebaseUser.uid}`, JSON.stringify(newProfile)); } catch {}
       }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
@@ -110,18 +122,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await signOutUser();
         setUser(null);
         setUserProfile(null);
+        try { localStorage.removeItem(`vp_profile_${firebaseUser.uid}`); } catch {}
       } else {
-        // Keep authenticated user even if Firestore rules/network temporarily fail
-        setUserProfile({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || '',
-          displayName: firebaseUser.displayName || 'Vault Panel User',
-          photoURL: firebaseUser.photoURL || '',
-          role: 'user',
-          status: 'active',
-          notificationsEnabled: true,
-          emailAlerts: true,
-        });
+        // Fallback: check cached profile from localStorage first
+        let cached: UserProfile | null = null;
+        try {
+          const raw = localStorage.getItem(`vp_profile_${firebaseUser.uid}`);
+          if (raw) cached = JSON.parse(raw);
+        } catch {}
+
+        if (cached) {
+          if (isSuperAdminEmail) cached.role = 'super_admin';
+          setUserProfile(cached);
+        } else {
+          setUserProfile({
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || '',
+            displayName: firebaseUser.displayName || 'Vault Panel User',
+            photoURL: firebaseUser.photoURL || '',
+            role: isSuperAdminEmail ? 'super_admin' : 'user',
+            status: 'active',
+            notificationsEnabled: true,
+            emailAlerts: true,
+          });
+        }
       }
     }
   }, []);
@@ -141,14 +165,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (firebaseUser) {
         setUser(firebaseUser);
         const isSuperAdminEmail = firebaseUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com';
-        // Build an instant profile from the Firebase user object so the
-        // dashboard can render immediately — no network wait.
+        let initialRole: UserProfile['role'] = isSuperAdminEmail ? 'super_admin' : 'user';
+        try {
+          const raw = localStorage.getItem(`vp_profile_${firebaseUser.uid}`);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed.role) initialRole = isSuperAdminEmail ? 'super_admin' : parsed.role;
+          }
+        } catch {}
+
+        // Build an instant profile from the cached data / Firebase user object so the
+        // dashboard renders instantly — zero network wait.
         setUserProfile({
           uid: firebaseUser.uid,
           email: firebaseUser.email || '',
           displayName: firebaseUser.displayName || 'Vault Panel User',
           photoURL: firebaseUser.photoURL || '',
-          role: isSuperAdminEmail ? 'super_admin' : 'user',
+          role: initialRole,
           status: 'active',
           notificationsEnabled: true,
           emailAlerts: true,

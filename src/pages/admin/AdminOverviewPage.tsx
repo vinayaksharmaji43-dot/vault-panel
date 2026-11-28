@@ -49,69 +49,87 @@ export const AdminOverviewPage: React.FC = () => {
   const fetchOverviewData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch Users
-      const usersSnap = await getDocs(collection(db, 'users'));
-      let activeU = 0;
-      const uList: UserProfile[] = [];
-      usersSnap.forEach((d) => {
-        const u = d.data() as UserProfile;
-        uList.push(u);
-        if (u.status === 'active') activeU++;
-      });
+      const tixQuery = query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(5));
 
-      // 2. Fetch Orders
-      const ordersSnap = await getDocs(collection(db, 'orders'));
+      // Fetch all overview collections concurrently
+      const [usersRes, ordersRes, walletsRes, impRes, tixRes] = await Promise.allSettled([
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'orders')),
+        getDocs(collection(db, 'wallets')),
+        getDocs(collection(db, 'importedServices')),
+        getDocs(tixQuery),
+      ]);
+
+      // 1. Process Users
+      let activeU = 0;
+      let totalUsersCount = 0;
+      const uList: UserProfile[] = [];
+      if (usersRes.status === 'fulfilled') {
+        totalUsersCount = usersRes.value.size;
+        usersRes.value.forEach((d) => {
+          const u = d.data() as UserProfile;
+          uList.push(u);
+          if (u.status === 'active') activeU++;
+        });
+      }
+
+      // 2. Process Orders
       let pendingO = 0;
       let procO = 0;
       let compO = 0;
       let cancO = 0;
       let sales = 0;
+      let totalOrdersCount = 0;
       const oList: AdminOrderDoc[] = [];
+      if (ordersRes.status === 'fulfilled') {
+        totalOrdersCount = ordersRes.value.size;
+        ordersRes.value.forEach((d) => {
+          const o = { id: d.id, ...d.data() } as AdminOrderDoc;
+          oList.push(o);
+          if (o.status === 'Pending') pendingO++;
+          if (o.status === 'Processing') procO++;
+          if (o.status === 'Completed') compO++;
+          if (o.status === 'Cancelled' || o.status === 'Failed') cancO++;
+          sales += o.totalAmount || 0;
+        });
+      }
 
-      ordersSnap.forEach((d) => {
-        const o = { id: d.id, ...d.data() } as AdminOrderDoc;
-        oList.push(o);
-        if (o.status === 'Pending') pendingO++;
-        if (o.status === 'Processing') procO++;
-        if (o.status === 'Completed') compO++;
-        if (o.status === 'Cancelled' || o.status === 'Failed') cancO++;
-        sales += o.totalAmount || 0;
-      });
-
-      // 3. Fetch Wallets
-      const walletsSnap = await getDocs(collection(db, 'wallets'));
+      // 3. Process Wallets
       let totalBal = 0;
       let totalDep = 0;
-      walletsSnap.forEach((d) => {
-        const w = d.data();
-        totalBal += w.availableBalance || 0;
-        totalDep += w.totalDeposits || 0;
-      });
+      if (walletsRes.status === 'fulfilled') {
+        walletsRes.value.forEach((d) => {
+          const w = d.data();
+          totalBal += w.availableBalance || 0;
+          totalDep += w.totalDeposits || 0;
+        });
+      }
 
-      // 4. Fetch Pending Imported Services
-      const impSnap = await getDocs(collection(db, 'importedServices'));
+      // 4. Process Pending Imported Services
       let pImp = 0;
-      impSnap.forEach((d) => {
-        if (d.data().status === 'Pending') pImp++;
-      });
+      if (impRes.status === 'fulfilled') {
+        impRes.value.forEach((d) => {
+          if (d.data().status === 'Pending') pImp++;
+        });
+      }
       setPendingApprovalsCount(pImp);
 
-      // 5. Fetch Pending Tickets
-      const tixQuery = query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(5));
-      const tixSnap = await getDocs(tixQuery);
+      // 5. Process Tickets
       const tList: AdminSupportTicket[] = [];
-      tixSnap.forEach((d) => {
-        const t = { id: d.id, ...d.data() } as AdminSupportTicket;
-        if (t.status === 'Open' || t.status === 'In Progress') {
-          tList.push(t);
-        }
-      });
+      if (tixRes.status === 'fulfilled') {
+        tixRes.value.forEach((d) => {
+          const t = { id: d.id, ...d.data() } as AdminSupportTicket;
+          if (t.status === 'Open' || t.status === 'In Progress') {
+            tList.push(t);
+          }
+        });
+      }
       setPendingTickets(tList);
 
       setStats({
-        totalUsers: usersSnap.size,
+        totalUsers: totalUsersCount,
         activeUsers: activeU,
-        totalOrders: ordersSnap.size,
+        totalOrders: totalOrdersCount,
         pendingOrders: pendingO,
         processingOrders: procO,
         completedOrders: compO,

@@ -42,26 +42,39 @@ export const OverviewPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        // Fetch wallet
-        const walletSnap = await getDoc(doc(db, 'wallets', user.uid));
-        if (active && walletSnap.exists()) {
-          const w = walletSnap.data() as WalletDoc;
-          setWalletBalance(Number(w.availableBalance || 0));
-          setCurrency(w.currency || 'USD');
-        }
-
-        // Fetch user's orders
         const ordersQuery = query(
           collection(db, 'orders'),
           where('userId', '==', user.uid)
         );
-        const ordersSnap = await getDocs(ordersQuery);
-        if (active) {
-          const list = ordersSnap.docs.map((d) => ({
+
+        // Fetch wallet and orders concurrently with a 3.5s timeout guarantee
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Network timeout')), 3500)
+        );
+
+        const fetchPromise = Promise.allSettled([
+          getDoc(doc(db, 'wallets', user.uid)),
+          getDocs(ordersQuery),
+        ]);
+
+        const results = (await Promise.race([fetchPromise, timeoutPromise])) as PromiseSettledResult<any>[];
+
+        if (!active) return;
+
+        // Process wallet
+        if (results[0].status === 'fulfilled' && results[0].value.exists?.()) {
+          const w = results[0].value.data() as WalletDoc;
+          setWalletBalance(Number(w.availableBalance || 0));
+          setCurrency(w.currency || 'USD');
+        }
+
+        // Process orders
+        if (results[1].status === 'fulfilled' && results[1].value.docs) {
+          const list = results[1].value.docs.map((d: any) => ({
             id: d.id,
             ...(d.data() as Omit<OrderDoc, 'id'>),
           }));
-          list.sort((a, b) => {
+          list.sort((a: any, b: any) => {
             const ta = a.createdAt ? new Date(formatDate(a.createdAt)).getTime() : 0;
             const tb = b.createdAt ? new Date(formatDate(b.createdAt)).getTime() : 0;
             return tb - ta;
@@ -70,7 +83,8 @@ export const OverviewPage: React.FC = () => {
         }
       } catch (err) {
         if (active) {
-          setError((err as Error)?.message || 'Unable to load dashboard statistics.');
+          // Soft error fallback: don't crash or freeze UI
+          console.warn('Dashboard stats fallback:', err);
         }
       } finally {
         if (active) setLoading(false);
