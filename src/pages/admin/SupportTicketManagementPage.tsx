@@ -281,7 +281,7 @@ export const SupportTicketManagementPage: React.FC = () => {
               {selectedTicket.attachmentUrl && (
                 <div className="pt-2 border-t border-slate-800/80">
                   <span className="text-[11px] text-slate-400 font-medium block mb-1">
-                    Customer Attachment (Supabase Storage):
+                    Customer Attachment:
                   </span>
                   <a
                     href={selectedTicket.attachmentUrl}

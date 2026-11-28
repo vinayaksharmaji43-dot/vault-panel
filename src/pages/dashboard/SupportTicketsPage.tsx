@@ -37,6 +37,7 @@ export const SupportTicketsPage: React.FC = () => {
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -61,8 +62,13 @@ export const SupportTicketsPage: React.FC = () => {
 
     // Fast instant upload in the background right when chosen
     setUploadingAttachment(true);
+    setUploadProgress(15);
     try {
-      const res = await uploadFileToSupabase(file, 'vault-assets', 'tickets');
+      const res = await uploadFileToSupabase(file, {
+        bucket: 'vault-assets',
+        folder: 'tickets',
+        onProgress: (p) => setUploadProgress(p),
+      });
       setUploadedUrl(res.url);
     } catch {
       // Fallback already handled inside helper
@@ -251,7 +257,7 @@ export const SupportTicketsPage: React.FC = () => {
                 </span>
                 {uploadingAttachment ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-cyan-400 font-medium ml-1">
-                    <Loader2 className="w-3 h-3 animate-spin" /> Uploading...
+                    <Loader2 className="w-3 h-3 animate-spin" /> Uploading ({uploadProgress}%)...
                   </span>
                 ) : uploadedUrl ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-semibold ml-1">

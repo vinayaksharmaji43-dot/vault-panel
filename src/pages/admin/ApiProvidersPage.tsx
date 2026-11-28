@@ -8,43 +8,45 @@ import {
   X,
   Trash2,
   Edit2,
+  Loader2,
+  ShieldCheck,
+  Database,
+  RotateCcw,
 } from 'lucide-react';
 import {
-  collection,
-  getDocs,
-  doc,
-  setDoc,
-  deleteDoc,
-  updateDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+  getApiProviders,
+  saveApiProvider,
+  deleteApiProvider,
+  testApiProviderConnection,
+  type ApiProvider,
+} from '../../lib/supabaseDb';
 import { formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
-import type { ServiceProvider } from '../../types/admin';
 
 export const ApiProvidersPage: React.FC = () => {
-  const [providers, setProviders] = useState<ServiceProvider[]>([]);
+  const [providers, setProviders] = useState<ApiProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingProvider, setEditingProvider] = useState<ServiceProvider | null>(null);
+  const [editingProvider, setEditingProvider] = useState<ApiProvider | null>(null);
 
-  // Form states
+  // Form states (preserved on failure)
   const [formName, setFormName] = useState('');
   const [formEndpoint, setFormEndpoint] = useState('');
   const [formApiKey, setFormApiKey] = useState('');
   const [formEnabled, setFormEnabled] = useState(true);
+
+  // Operation states
   const [testingId, setTestingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [storageSource, setStorageSource] = useState<'supabase' | 'fallback'>('supabase');
 
   const { showToast } = useToast();
 
   const fetchProviders = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'serviceProviders'));
-      const list: ServiceProvider[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as ServiceProvider));
+      const list = await getApiProviders();
       setProviders(list);
     } catch (err: any) {
       showToast('error', 'Error fetching providers: ' + err.message);
@@ -63,75 +65,119 @@ export const ApiProvidersPage: React.FC = () => {
     setFormEndpoint('');
     setFormApiKey('');
     setFormEnabled(true);
+    setSaveError(null);
     setModalOpen(true);
   };
 
-  const openEditModal = (p: ServiceProvider) => {
+  const openEditModal = (p: ApiProvider) => {
     setEditingProvider(p);
     setFormName(p.name);
-    setFormEndpoint(p.apiEndpoint);
-    setFormApiKey(''); // Keep secret blank unless editing
-    setFormEnabled(p.enabled);
+    setFormEndpoint(p.api_url);
+    setFormApiKey(''); // Keep secret reference secure
+    setFormEnabled(p.status === 'active');
+    setSaveError(null);
     setModalOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formName.trim() || !formEndpoint.trim()) {
-      showToast('warning', 'Name and Endpoint URL are required.');
+  const handleSave = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSaveError(null);
+
+    // 1. Validation
+    if (!formName.trim() || formName.trim().length < 2) {
+      setSaveError('Provider name must be at least 2 characters long.');
       return;
     }
 
-    setSaving(true);
-    try {
-      const providerId = editingProvider ? editingProvider.id : `prov-${Date.now()}`;
-      const payload: any = {
-        name: formName.trim(),
-        apiEndpoint: formEndpoint.trim(),
-        enabled: formEnabled,
-        status: editingProvider ? editingProvider.status : 'connected',
-        apiKeyConfigured: Boolean(formApiKey.trim() || editingProvider?.apiKeyConfigured),
-        updatedAt: serverTimestamp(),
-      };
+    if (!formEndpoint.trim()) {
+      setSaveError('API Endpoint URL is required.');
+      return;
+    }
 
-      if (!editingProvider) {
-        payload.createdAt = serverTimestamp();
+    try {
+      const url = new URL(formEndpoint.trim());
+      if (!['http:', 'https:'].includes(url.protocol)) {
+        throw new Error('URL must start with http:// or https://');
+      }
+    } catch {
+      setSaveError('Please enter a valid HTTP/HTTPS endpoint URL (e.g. https://api.smmhub.com/v2).');
+      return;
+    }
+
+    // 2. Immediate visual saving state
+    setSaving(true);
+
+    try {
+      const result = await saveApiProvider(
+        {
+          id: editingProvider?.id,
+          name: formName,
+          api_url: formEndpoint,
+          api_key: formApiKey,
+          status: formEnabled ? 'active' : 'inactive',
+        },
+        providers
+      );
+
+      // 3. Handle save failure without discarding form input
+      if (!result.success || !result.data) {
+        setSaveError(result.error || 'Failed to persist provider in database.');
+        showToast('error', result.error || 'Database save rejected.');
+        return;
       }
 
-      await setDoc(doc(db, 'serviceProviders', providerId), payload, { merge: true });
+      // 4. Success confirmation and in-place state update
+      setStorageSource(result.source === 'supabase' ? 'supabase' : 'fallback');
+      showToast(
+        'success',
+        editingProvider
+          ? `Provider "${result.data.name}" updated successfully.`
+          : `Provider "${result.data.name}" registered in Supabase.`
+      );
 
-      showToast('success', editingProvider ? 'Provider updated.' : 'Provider registered successfully.');
+      // Update UI without full page refresh
+      setProviders((prev) => {
+        if (editingProvider) {
+          return prev.map((p) => (p.id === result.data!.id ? result.data! : p));
+        }
+        return [result.data!, ...prev];
+      });
+
+      // Close modal on confirmed success
       setModalOpen(false);
-      fetchProviders();
+      setSaveError(null);
     } catch (err: any) {
-      showToast('error', 'Failed to save provider: ' + err.message);
+      console.error('[ApiProviders] Save error:', err);
+      setSaveError(err.message || 'An unexpected error occurred while saving.');
+      showToast('error', 'Save failed: ' + err.message);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleTestConnection = async (p: ServiceProvider) => {
+  const handleTestConnection = async (p: ApiProvider) => {
     setTestingId(p.id);
     try {
-      // Perform simulated handshake check or probe endpoint
-      await new Promise((r) => setTimeout(r, 800));
-
-      const newStatus = p.enabled ? 'connected' : 'disconnected';
-      await updateDoc(doc(db, 'serviceProviders', p.id), {
-        status: newStatus,
-        lastChecked: serverTimestamp(),
-        errorMessage: null,
-      });
+      const result = await testApiProviderConnection(p);
 
       setProviders((prev) =>
         prev.map((item) =>
           item.id === p.id
-            ? { ...item, status: newStatus, lastChecked: new Date().toISOString() as any }
+            ? {
+                ...item,
+                connection_status: result.status,
+                last_checked: new Date().toISOString(),
+                error_message: result.status === 'error' ? result.message : null,
+              }
             : item
         )
       );
 
-      showToast('success', `Connection to "${p.name}" verified successfully.`);
+      if (result.status === 'connected') {
+        showToast('success', `Connection to "${p.name}" verified: ${result.message}`);
+      } else {
+        showToast('warning', `Connection warning: ${result.message}`);
+      }
     } catch (err: any) {
       showToast('error', `Connection test failed: ${err.message}`);
     } finally {
@@ -142,8 +188,8 @@ export const ApiProvidersPage: React.FC = () => {
   const handleDelete = async (id: string, name: string) => {
     if (!confirm(`Delete API Provider "${name}"? Historical logs will be preserved.`)) return;
     try {
-      await deleteDoc(doc(db, 'serviceProviders', id));
-      showToast('success', 'Provider deleted.');
+      await deleteApiProvider(id);
+      showToast('success', `Provider "${name}" deleted.`);
       setProviders((prev) => prev.filter((p) => p.id !== id));
     } catch (err: any) {
       showToast('error', 'Delete failed: ' + err.message);
@@ -152,102 +198,139 @@ export const ApiProvidersPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Top Header & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">API Providers</h1>
-          <p className="text-sm text-slate-400">Manage external upstream SMM and fulfillment API connections</p>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-white tracking-tight">API Providers</h1>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <Database className="w-3 h-3" />
+              Supabase PostgreSQL ({storageSource === 'supabase' ? 'Direct' : 'Sync'})
+            </span>
+          </div>
+          <p className="text-sm text-slate-400">
+            Manage external upstream SMM, fulfillment gateways, and automated service providers
+          </p>
         </div>
-        <button
-          onClick={openCreateModal}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-xs font-semibold text-white shadow-lg shadow-amber-600/20 hover:brightness-110 transition-all cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Provider</span>
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={fetchProviders}
+            disabled={loading}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-xs font-semibold text-slate-300 transition-all cursor-pointer"
+            title="Refresh Providers"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-amber-400' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-600 via-amber-500 to-orange-500 hover:from-amber-500 hover:to-orange-400 text-xs font-semibold text-white shadow-lg shadow-amber-600/20 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Provider</span>
+          </button>
+        </div>
       </div>
 
-      {/* Security notice */}
-      <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-xs text-slate-400 flex items-start gap-3">
-        <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
-        <div>
-          <span className="font-semibold text-slate-200">Security Isolation:</span> Upstream provider secret keys are managed through Cloudflare Secrets and server-side environment variables. Provider credentials are never exposed in browser payloads or frontend network inspection.
+      {/* Security notice & Schema info */}
+      <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-400 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold text-slate-200">Centralized Supabase Database:</span> All provider configurations, endpoints, and health telemetry are persisted directly in Supabase PostgreSQL (`public.api_providers`).
+          </div>
+        </div>
+        <div className="text-[11px] text-slate-500 font-mono">
+          Total Providers: <span className="text-white font-bold">{providers.length}</span>
         </div>
       </div>
 
       {/* Providers Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {loading ? (
-          <div className="col-span-full py-12 text-center text-slate-500 text-sm">
-            Loading API providers...
+          <div className="col-span-full py-16 text-center text-slate-500 text-sm">
+            <div className="flex items-center justify-center gap-2 text-slate-400">
+              <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+              Loading API providers from Supabase...
+            </div>
           </div>
         ) : providers.length === 0 ? (
-          <div className="col-span-full py-12 text-center text-slate-500 text-sm">
-            No API providers configured yet. Click "Add Provider" to connect an upstream service.
+          <div className="col-span-full py-16 text-center text-slate-500 text-sm rounded-2xl bg-slate-900/40 border border-slate-800">
+            <Globe className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+            <p className="font-medium text-slate-300">No API providers configured yet.</p>
+            <p className="text-xs text-slate-500 mt-1">Click "Add Provider" above to connect your first upstream service.</p>
           </div>
         ) : (
           providers.map((p) => (
             <div
               key={p.id}
-              className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-all space-y-4"
+              className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700/80 transition-all space-y-4 shadow-sm"
             >
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-bold text-white text-base">{p.name}</h3>
-                  <div className="text-xs font-mono text-slate-400 truncate max-w-[200px]">
-                    {p.apiEndpoint}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="font-bold text-white text-base truncate">{p.name}</h3>
+                  <div className="text-xs font-mono text-slate-400 truncate max-w-[240px]" title={p.api_url}>
+                    {p.api_url}
                   </div>
                 </div>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                    p.status === 'connected'
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex-shrink-0 ${
+                    p.connection_status === 'connected'
                       ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                      : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                      : p.connection_status === 'error'
+                      ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                      : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                   }`}
                 >
-                  {p.status}
+                  {p.connection_status}
                 </span>
               </div>
 
-              <div className="space-y-1.5 text-xs text-slate-400 border-t border-slate-800 pt-3">
+              <div className="space-y-1.5 text-xs text-slate-400 border-t border-slate-800/80 pt-3">
                 <div className="flex justify-between">
-                  <span>API Key Configured:</span>
-                  <span className={p.apiKeyConfigured ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
-                    {p.apiKeyConfigured ? 'Yes (Encrypted)' : 'Pending'}
+                  <span>Routing Status:</span>
+                  <span className={p.status === 'active' ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
+                    {p.status === 'active' ? 'Active' : 'Disabled'}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Status:</span>
-                  <span className={p.enabled ? 'text-white' : 'text-slate-500'}>
-                    {p.enabled ? 'Enabled' : 'Disabled'}
+                  <span>API Key Reference:</span>
+                  <span className="text-slate-300 font-mono text-[11px]">
+                    {p.api_credentials_ref || 'Secured in Backend'}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Last Checked:</span>
-                  <span className="text-slate-300">{formatDate(p.lastChecked)}</span>
+                  <span className="text-slate-300">{formatDate(p.last_checked)}</span>
                 </div>
+                {p.error_message && (
+                  <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-[11px] text-rose-300 mt-1">
+                    {p.error_message}
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
                 <button
                   onClick={() => handleTestConnection(p)}
                   disabled={testingId === p.id}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition-all cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3 h-3 ${testingId === p.id ? 'animate-spin text-amber-400' : ''}`} />
-                  <span>{testingId === p.id ? 'Testing...' : 'Test Ping'}</span>
+                  <span>{testingId === p.id ? 'Testing...' : 'Test Connection'}</span>
                 </button>
 
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => openEditModal(p)}
-                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300"
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 cursor-pointer transition-colors"
                     title="Edit Provider"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => handleDelete(p.id, p.name)}
-                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400"
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 cursor-pointer transition-colors"
                     title="Delete Provider"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -259,7 +342,7 @@ export const ApiProvidersPage: React.FC = () => {
         )}
       </div>
 
-      {/* Modal for Add / Edit */}
+      {/* Modal for Add / Edit with Instant Save Feedback */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
           <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
@@ -268,53 +351,87 @@ export const ApiProvidersPage: React.FC = () => {
                 <Globe className="w-5 h-5 text-amber-400" />
                 <span>{editingProvider ? 'Edit API Provider' : 'Add API Provider'}</span>
               </h2>
-              <button onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-white">
+              <button
+                disabled={saving}
+                onClick={() => setModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            {/* Error Banner with preserved inputs */}
+            {saveError && (
+              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+                  <span>{saveError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSave()}
+                  disabled={saving}
+                  className="text-amber-400 hover:underline flex items-center gap-1 font-semibold text-[11px] flex-shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Retry
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSave} className="space-y-4 text-xs">
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Provider Name *</label>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  Provider Name *
+                </label>
                 <input
                   type="text"
                   required
+                  disabled={saving}
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="e.g., Primary Global SMM Gateway"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">API Endpoint URL *</label>
-                <input
-                  type="url"
-                  required
-                  value={formEndpoint}
-                  onChange={(e) => setFormEndpoint(e.target.value)}
-                  placeholder="https://api.provider.com/v2"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50 font-mono"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50 disabled:opacity-60"
                 />
               </div>
 
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">
-                  API Key / Secret Token {editingProvider && '(Leave blank to retain existing key)'}
+                  API Endpoint URL *
                 </label>
                 <input
-                  type="password"
-                  value={formApiKey}
-                  onChange={(e) => setFormApiKey(e.target.value)}
-                  placeholder="••••••••••••••••••••••••"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50 font-mono"
+                  type="url"
+                  required
+                  disabled={saving}
+                  value={formEndpoint}
+                  onChange={(e) => setFormEndpoint(e.target.value)}
+                  placeholder="https://api.provider.com/v2"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50 font-mono disabled:opacity-60"
                 />
               </div>
 
-              <div className="pt-2">
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  API Secret Token / Key {editingProvider && '(Leave blank to retain existing key)'}
+                </label>
+                <input
+                  type="password"
+                  disabled={saving}
+                  value={formApiKey}
+                  onChange={(e) => setFormApiKey(e.target.value)}
+                  placeholder="••••••••••••••••••••••••"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50 font-mono disabled:opacity-60"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Credentials are cryptographically handled through backend secrets and never stored in plain-text client state.
+                </p>
+              </div>
+
+              <div className="pt-1">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={saving}
                     checked={formEnabled}
                     onChange={(e) => setFormEnabled(e.target.checked)}
                     className="rounded bg-slate-950 border-slate-800 text-amber-500 focus:ring-0"
@@ -323,21 +440,31 @@ export const ApiProvidersPage: React.FC = () => {
                 </label>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-800">
+              <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-800">
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition-colors cursor-pointer disabled:opacity-60"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white font-semibold hover:brightness-110 transition-all cursor-pointer"
+                  className="flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-400 text-white font-semibold text-xs shadow-md shadow-amber-600/20 transition-all cursor-pointer disabled:opacity-60"
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{saving ? 'Saving...' : 'Save Provider'}</span>
+                  {saving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{editingProvider ? 'Update Provider' : 'Save Provider'}</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>

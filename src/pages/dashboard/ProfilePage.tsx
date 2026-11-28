@@ -39,7 +39,7 @@ export const ProfilePage: React.FC = () => {
 
         // 3. Refresh profile state
         await refreshProfile();
-        setStatusMessage('Profile photo updated via Supabase Storage!');
+        setStatusMessage('Profile photo updated successfully!');
       }
     } catch (err: any) {
       alert('Avatar upload error: ' + err.message);

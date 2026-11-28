@@ -34,7 +34,7 @@ function getFriendlyAuthError(err: unknown): string {
     case 'auth/popup-blocked':
       return 'Popup was blocked by your browser. Please allow popups for this site and try again.';
     case 'auth/unauthorized-domain':
-      return 'This domain is not authorized in Firebase Console. Add it under Authentication → Settings → Authorized domains.';
+      return 'Domain not authorized! Please add "vinayaksharmaji43-dot.github.io" in Firebase Console → Authentication → Settings → Authorized domains.';
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
