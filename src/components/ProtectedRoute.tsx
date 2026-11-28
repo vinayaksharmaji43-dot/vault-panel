@@ -1,0 +1,33 @@
+import React from 'react';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Shield, Loader2 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+
+export const AuthLoadingScreen: React.FC = () => (
+  <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
+    <div className="relative flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 shadow-xl shadow-indigo-600/30 mb-4">
+      <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
+        <Shield className="w-7 h-7 text-cyan-400" />
+      </div>
+    </div>
+    <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-200">
+      <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+      <span>Verifying your VAULT PANEL session...</span>
+    </div>
+  </div>
+);
+
+export const ProtectedRoute: React.FC = () => {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return <AuthLoadingScreen />;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  return <Outlet />;
+};

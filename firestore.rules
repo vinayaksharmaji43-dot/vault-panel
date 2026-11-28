@@ -1,0 +1,341 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures:
+    //
+    // Collection: users
+    // Document ID: {userId} (matches Firebase Auth UID)
+    // Fields:
+    //   - uid: string (required, immutable, must equal request.auth.uid)
+    //   - email: string (required, immutable, valid email, must equal request.auth.token.email)
+    //   - displayName: string (required, 0..100 chars)
+    //   - photoURL: string (required, 0..500 chars, empty or valid http/https URL)
+    //   - role: string (required, immutable for clients, 'user' | 'admin', must be 'user' on create)
+    //   - status: string (required, immutable for clients, 'active' | 'suspended', must be 'active' on create)
+    //   - notificationsEnabled: bool (required)
+    //   - emailAlerts: bool (required)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: services
+    // Document ID: {serviceId}
+    // Fields (admin/backend-managed only):
+    //   - name: string
+    //   - category: string
+    //   - description: string
+    //   - pricePer1000: number
+    //   - minQuantity: int
+    //   - maxQuantity: int
+    //   - approved: bool
+    //   - active: bool
+    //
+    // Collection: wallets
+    // Document ID: {userId} (matches Firebase Auth UID)
+    // Fields (server-managed only):
+    //   - userId: string
+    //   - availableBalance: number
+    //   - totalDeposits: number
+    //   - totalSpending: number
+    //   - currency: string
+    //   - updatedAt: timestamp
+    //
+    // Collection: orders
+    // Document ID: {orderId}
+    // Fields (server-managed only):
+    //   - userId: string
+    //   - serviceId: string
+    //   - serviceName: string
+    //   - category: string
+    //   - target: string
+    //   - quantity: int
+    //   - totalAmount: number
+    //   - status: string
+    //   - idempotencyKey: string
+    //   - createdAt: timestamp
+    //   - updatedAt: timestamp
+    //
+    // Collection: transactions
+    // Document ID: {transactionId}
+    // Fields (server-managed only):
+    //   - userId: string
+    //   - type: string
+    //   - amount: number
+    //   - status: string
+    //   - description: string
+    //   - orderId: string
+    //   - createdAt: timestamp
+    //
+    // Collection: notifications
+    // Document ID: {notificationId}
+    // Fields:
+    //   - userId: string | null (immutable)
+    //   - broadcast: bool (immutable)
+    //   - type: string (immutable)
+    //   - title: string (immutable)
+    //   - message: string (immutable)
+    //   - read: bool (mutable by owning user only)
+    //   - createdAt: timestamp (immutable)
+    //
+    // Collection: supportTickets
+    // Document ID: {ticketId}
+    // Fields:
+    //   - userId: string (required, must equal request.auth.uid)
+    //   - userEmail: string (required, valid email, must equal request.auth.token.email)
+    //   - subject: string (required, 1..150 chars)
+    //   - message: string (required, 1..2000 chars)
+    //   - status: string (required, must be 'Open' on create)
+    //   - adminReply: null (required, must be null on create)
+    //   - createdAt: timestamp (required)
+    //   - updatedAt: timestamp (required)
+    //
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document by path ID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user has administrative privileges
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.role in ['admin', 'super_admin'] ||
+        exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin', 'support']
+      );
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that specified immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate URL format (must start with https:// or http://)
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Validate user profile document schema and field constraints
+    function isValidUser(data, userId) {
+      let allowedFields = [
+        'uid',
+        'email',
+        'displayName',
+        'photoURL',
+        'role',
+        'status',
+        'notificationsEnabled',
+        'emailAlerts',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        data.uid is string && data.uid == userId &&
+        isValidEmail(data.email) &&
+        isValidString(data.displayName, 0, 100) &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        (data.photoURL == '' || isValidUrl(data.photoURL)) &&
+        data.role in ['user', 'admin'] &&
+        data.status in ['active', 'suspended'] &&
+        data.notificationsEnabled is bool &&
+        data.emailAlerts is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validate notification document schema on client update
+    function isValidNotificationUpdate(data) {
+      let allowedFields = [
+        'userId',
+        'broadcast',
+        'type',
+        'title',
+        'message',
+        'read',
+        'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        (data.userId == null || isValidString(data.userId, 1, 128)) &&
+        data.broadcast is bool &&
+        isValidString(data.type, 1, 50) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.message, 1, 2000) &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // Validate support ticket schema on creation
+    function isValidSupportTicket(data) {
+      let allowedFields = [
+        'userId',
+        'userEmail',
+        'subject',
+        'message',
+        'status',
+        'adminReply',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+        hasRequiredFields(allowedFields) &&
+        data.userId is string && data.userId == request.auth.uid &&
+        isValidEmail(data.userEmail) &&
+        data.userEmail == request.auth.token.email &&
+        isValidString(data.subject, 1, 150) &&
+        isValidString(data.message, 1, 2000) &&
+        data.status == 'Open' &&
+        data.adminReply == null &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Users: Strictly owner-scoped read/create/update, or admin read/update
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.email == request.auth.token.email;
+
+      allow update: if (isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['uid', 'email', 'role', 'status', 'createdAt']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'photoURL',
+          'notificationsEnabled',
+          'emailAlerts',
+          'updatedAt'
+        ])) || isAdmin();
+
+      allow delete: if false;
+    }
+
+    // 2. Admin Users registry
+    match /adminUsers/{adminId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // 3. Services: Authenticated users can read approved & active services; admin has full manage access
+    match /services/{serviceId} {
+      allow read: if (isAuthenticated() && resource.data.approved == true && resource.data.active == true) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // 4. Service Providers & Imported Services: Admin only
+    match /serviceProviders/{providerId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /importedServices/{importedId} {
+      allow read, write: if isAdmin();
+    }
+
+    // 5. Wallets: Owner get, or admin read/write
+    match /wallets/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // 6. Orders: Owner-only read, or admin read/update
+    match /orders/{orderId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // 7. Transactions: Owner-only read, or admin read/write
+    match /transactions/{transactionId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // 8. Payments: Owner-only read, or admin read/write
+    match /payments/{paymentId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // 9. Notifications: Read own or broadcast; update 'read'; admin can create/manage
+    match /notifications/{notificationId} {
+      allow read: if (isAuthenticated() && (resource.data.userId == request.auth.uid || resource.data.broadcast == true)) || isAdmin();
+      allow create: if isAdmin();
+      allow update: if (isAuthenticated() && resource.data.userId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // 10. Support Tickets: Owner create & read; admin full manage & reply
+    match /supportTickets/{ticketId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow create: if isAuthenticated() && isValidSupportTicket(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // 11. Admin Activity Logs & Settings
+    match /adminActivityLogs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

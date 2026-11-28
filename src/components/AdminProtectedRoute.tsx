@@ -1,0 +1,47 @@
+import React from 'react';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Shield, Loader2 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+
+const ADMIN_ROLES = ['admin', 'super_admin', 'support'];
+export const ADMIN_EMAILS = ['vinayaksharmaji43@gmail.com'];
+
+export const AdminLoadingScreen: React.FC = () => (
+  <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
+    <div className="relative flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-rose-600 via-orange-500 to-amber-400 p-0.5 shadow-xl shadow-rose-600/30 mb-4">
+      <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
+        <Shield className="w-7 h-7 text-amber-400" />
+      </div>
+    </div>
+    <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-200">
+      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+      <span>Verifying Admin Access...</span>
+    </div>
+  </div>
+);
+
+export const AdminProtectedRoute: React.FC = () => {
+  const { user, userProfile, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return <AdminLoadingScreen />;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  const isExplicitAdmin = Boolean(
+    user?.email && ADMIN_EMAILS.includes(user.email.toLowerCase())
+  );
+  const hasAdminRole = Boolean(
+    userProfile && ADMIN_ROLES.includes(userProfile.role)
+  );
+
+  if (!isExplicitAdmin && !hasAdminRole) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <Outlet />;
+};

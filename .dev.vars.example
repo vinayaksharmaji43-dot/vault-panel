@@ -1,0 +1,6 @@
+# Cloudflare Worker Secrets (do NOT commit real values)
+# Set in production via: npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+FIREBASE_PROJECT_ID=vault-panel-ca732
+# FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
+# PROVIDER_API_URL=
+# PROVIDER_API_KEY=

@@ -1,0 +1,200 @@
+import type { Timestamp } from 'firebase/firestore';
+import type { OrderStatus } from './dashboard';
+
+/* ───── Roles & Auth ───── */
+export type AdminRole = 'super_admin' | 'admin' | 'support';
+
+export interface AdminUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  role: AdminRole;
+  status: 'active' | 'suspended';
+  permissions: string[];
+  createdAt?: Timestamp | string | null;
+  updatedAt?: Timestamp | string | null;
+  lastLogin?: Timestamp | string | null;
+}
+
+/* ───── Service Providers ───── */
+export interface ServiceProvider {
+  id: string;
+  name: string;
+  apiEndpoint: string;
+  apiKeyConfigured: boolean; // never expose actual key to frontend
+  enabled: boolean;
+  status: 'connected' | 'disconnected' | 'error';
+  lastChecked?: Timestamp | string | null;
+  errorMessage?: string;
+  createdAt?: Timestamp | string | null;
+  updatedAt?: Timestamp | string | null;
+}
+
+/* ───── Imported Services ───── */
+export interface ImportedService {
+  id: string;
+  providerId: string;
+  providerName: string;
+  externalServiceId: string;
+  name: string;
+  category: string;
+  description: string;
+  providerCost: number;
+  sellingPrice: number;
+  minQuantity: number;
+  maxQuantity: number;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  active: boolean;
+  createdAt?: Timestamp | string | null;
+  updatedAt?: Timestamp | string | null;
+}
+
+/* ───── Extended Order for Admin ───── */
+export interface AdminOrderDoc {
+  id: string;
+  orderId: string;
+  userId: string;
+  userEmail?: string;
+  serviceId: string;
+  serviceName: string;
+  category: string;
+  target: string;
+  quantity: number;
+  totalAmount: number;
+  providerCost?: number;
+  providerOrderId?: string;
+  status: OrderStatus;
+  providerStatus?: string;
+  providerError?: string;
+  idempotencyKey?: string;
+  createdAt?: Timestamp | string | null;
+  updatedAt?: Timestamp | string | null;
+}
+
+/* ───── Payments ───── */
+export interface PaymentDoc {
+  id: string;
+  userId: string;
+  userEmail?: string;
+  amount: number;
+  currency: string;
+  gatewayOrderId: string;
+  gatewayPaymentId?: string;
+  gatewaySignature?: string;
+  status: 'Pending' | 'Success' | 'Failed';
+  failureReason?: string;
+  webhookProcessed: boolean;
+  webhookId?: string;
+  createdAt?: Timestamp | string | null;
+  updatedAt?: Timestamp | string | null;
+}
+
+/* ───── Wallet Transactions (extended) ───── */
+export interface AdminWalletTransaction {
+  id: string;
+  transactionId: string;
+  userId: string;
+  userEmail?: string;
+  type: 'Deposit' | 'Order' | 'Refund' | 'Manual Credit' | 'Manual Debit';
+  amount: number;
+  status: 'Pending' | 'Completed' | 'Failed';
+  description?: string;
+  orderId?: string;
+  paymentId?: string;
+  adjustedBy?: string;    // admin UID who made manual adjustment
+  adjustmentReason?: string;
+  createdAt?: Timestamp | string | null;
+}
+
+/* ───── Support Tickets (extended) ───── */
+export type TicketStatus = 'Open' | 'In Progress' | 'Resolved' | 'Closed';
+
+export interface AdminSupportTicket {
+  id: string;
+  ticketId?: string;
+  userId: string;
+  userEmail: string;
+  subject: string;
+  message: string;
+  status: TicketStatus;
+  assignedTo?: string;
+  assignedToName?: string;
+  adminReply: string | null;
+  internalNotes?: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  createdAt?: Timestamp | string | null;
+  updatedAt?: Timestamp | string | null;
+}
+
+/* ───── Announcements ───── */
+export interface AnnouncementDoc {
+  id: string;
+  title: string;
+  message: string;
+  targetType: 'all' | 'selected';
+  targetUserIds?: string[];
+  sentBy: string;
+  sentByName?: string;
+  createdAt?: Timestamp | string | null;
+}
+
+/* ───── Admin Activity Log ───── */
+export interface AdminActivityLog {
+  id: string;
+  adminUid: string;
+  adminEmail: string;
+  action: string;
+  details: string;
+  targetCollection?: string;
+  targetDocId?: string;
+  createdAt?: Timestamp | string | null;
+}
+
+/* ───── Settings ───── */
+export interface SiteSettings {
+  siteName: string;
+  maintenanceMode: boolean;
+  registrationEnabled: boolean;
+  minDepositAmount: number;
+  maxDepositAmount: number;
+  addFundsEnabled: boolean;
+  serviceVisibility: 'all' | 'approved_only';
+  orderEnabled: boolean;
+  notificationsEnabled: boolean;
+  updatedAt?: Timestamp | string | null;
+  updatedBy?: string;
+}
+
+/* ───── Dashboard Stats ───── */
+export interface AdminDashboardStats {
+  totalUsers: number;
+  activeUsers: number;
+  totalOrders: number;
+  pendingOrders: number;
+  processingOrders: number;
+  completedOrders: number;
+  cancelledOrders: number;
+  totalDeposits: number;
+  totalWalletBalance: number;
+  totalSales: number;
+}
+
+/* ───── Pricing & Profit ───── */
+export interface PricingEntry {
+  serviceId: string;
+  serviceName: string;
+  category: string;
+  providerCost: number;
+  sellingPrice: number;
+  grossMargin: number;
+  grossMarginPercent: number;
+}
+
+export interface ProfitSummary {
+  totalRevenue: number;
+  totalProviderCosts: number;
+  totalRefunds: number;
+  estimatedGrossMargin: number;
+}
