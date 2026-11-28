@@ -2,10 +2,10 @@ import { createClient } from '@supabase/supabase-js';
 
 // Environment variables or defaults for Supabase
 const supabaseUrl =
-  import.meta.env.VITE_SUPABASE_URL || 'https://jxiermbsrpzifxmtlfjq.supabase.co';
+  import.meta.env.VITE_SUPABASE_URL || 'https://lkjrmqidmadpttnrbumh.supabase.co';
 const supabaseAnonKey =
   import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  'sb_publishable_O0GOywAFoxbIne6YV12Ybg_2dWH2xKV';
+  'sb_publishable_So-M-mvEexZrJUxV8VJdgA_qM0XkzHi';
 
 export const isSupabaseConfigured = true;
 

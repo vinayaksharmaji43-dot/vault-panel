@@ -617,6 +617,45 @@ async function handleAdminVerify(request: Request, env: Env): Promise<Response> 
   }
 }
 
+async function handleProviderProxy(request: Request, env: Env, action: string): Promise<Response> {
+  const apiUrl = env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
+  const apiKey = env.PROVIDER_API_KEY || 'np_live_43a083ac782905471ac3698900e98a77';
+
+  const url = new URL(request.url);
+  const params = new URLSearchParams();
+  params.set('key', apiKey);
+  params.set('action', action);
+
+  if (action === 'services') {
+    const lang = url.searchParams.get('language');
+    if (lang) params.set('language', lang);
+  } else if (action === 'status') {
+    const orderId = url.searchParams.get('order') || '';
+    if (!orderId) return jsonResponse({ error: 'Order ID is required' }, 400);
+    params.set('order', orderId);
+  } else if (action === 'add') {
+    if (request.method !== 'POST') return jsonResponse({ error: 'POST required for add order' }, 405);
+    const body = (await request.json().catch(() => null)) as any;
+    if (!body || !body.service || !body.link || !body.quantity) {
+      return jsonResponse({ error: 'Missing required order fields: service, link, quantity' }, 400);
+    }
+    params.set('service', String(body.service));
+    params.set('link', String(body.link));
+    params.set('quantity', String(body.quantity));
+    if (body.requestId) params.set('request_id', String(body.requestId));
+    if (body.comments) params.set('comments', String(body.comments));
+  }
+
+  const upstreamRes = await fetch(apiUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  });
+
+  const data = await upstreamRes.json();
+  return jsonResponse(data, upstreamRes.status);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -641,6 +680,23 @@ export default {
 
     if (url.pathname === '/api/orders/create' && request.method === 'POST') {
       return handleCreateOrder(request, env);
+    }
+
+    // Upstream Provider (NotPanel) Endpoints
+    if (url.pathname === '/api/provider/balance') {
+      return handleProviderProxy(request, env, 'balance');
+    }
+
+    if (url.pathname === '/api/provider/services') {
+      return handleProviderProxy(request, env, 'services');
+    }
+
+    if (url.pathname === '/api/provider/order' && request.method === 'POST') {
+      return handleProviderProxy(request, env, 'add');
+    }
+
+    if (url.pathname === '/api/provider/status') {
+      return handleProviderProxy(request, env, 'status');
     }
 
     // Pass all other traffic to static assets handler (SPA routing)

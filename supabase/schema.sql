@@ -164,3 +164,35 @@ CREATE POLICY "Allow all for transactions" ON public.transactions
     TO anon, authenticated
     USING (true)
     WITH CHECK (true);
+
+-- ==============================================================================
+-- 8. STORAGE BUCKET & STORAGE RLS POLICIES FOR 'vault-assets'
+-- ==============================================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('vault-assets', 'vault-assets', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Allow public uploads on vault-assets" ON storage.objects;
+CREATE POLICY "Allow public uploads on vault-assets" ON storage.objects
+    FOR INSERT
+    TO anon, authenticated
+    WITH CHECK (bucket_id = 'vault-assets');
+
+DROP POLICY IF EXISTS "Allow public read on vault-assets" ON storage.objects;
+CREATE POLICY "Allow public read on vault-assets" ON storage.objects
+    FOR SELECT
+    TO anon, authenticated
+    USING (bucket_id = 'vault-assets');
+
+DROP POLICY IF EXISTS "Allow public update on vault-assets" ON storage.objects;
+CREATE POLICY "Allow public update on vault-assets" ON storage.objects
+    FOR UPDATE
+    TO anon, authenticated
+    USING (bucket_id = 'vault-assets')
+    WITH CHECK (bucket_id = 'vault-assets');
+
+DROP POLICY IF EXISTS "Allow public delete on vault-assets" ON storage.objects;
+CREATE POLICY "Allow public delete on vault-assets" ON storage.objects
+    FOR DELETE
+    TO anon, authenticated
+    USING (bucket_id = 'vault-assets');
