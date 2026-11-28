@@ -8,7 +8,6 @@ import {
 import {
   auth,
   db,
-  persistenceReady,
   onAuthStateChanged,
   onIdTokenChanged,
   signOutUser,
@@ -155,11 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubToken: (() => void) | undefined;
     let mounted = true;
 
-    // Attach auth listener immediately — don't block on persistenceReady
-    // (setPersistence resolves almost instantly but the .then() pattern
-    //  delays the listener attachment unnecessarily)
-    persistenceReady.catch(() => {});  // swallow — persistence is best-effort
-
+    // Attach auth listener immediately
     unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       if (!mounted) return;
       if (firebaseUser) {

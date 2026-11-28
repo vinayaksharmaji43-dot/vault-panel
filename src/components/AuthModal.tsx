@@ -8,9 +8,11 @@ import {
   AlertCircle,
   Loader2,
   LogOut,
+  Globe,
 } from 'lucide-react';
 import {
   signInWithGoogle,
+  signInWithGoogleRedirect,
   signInWithEmail,
   registerWithEmail,
   signOutUser,
@@ -238,6 +240,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )}
               <span>{loading ? 'Connecting to Google...' : 'Continue with Google'}</span>
             </button>
+
+            {/* Direct fallback for slow/blocked popup windows */}
+            <div className="mt-2 text-center">
+              <button
+                type="button"
+                onClick={async () => {
+                  setError(null);
+                  setLoading(true);
+                  try {
+                    await signInWithGoogleRedirect();
+                  } catch (err) {
+                    setError(getFriendlyAuthError(err));
+                    setLoading(false);
+                  }
+                }}
+                disabled={loading}
+                className="text-[11px] text-slate-400 hover:text-cyan-400 transition-colors inline-flex items-center gap-1.5 cursor-pointer underline underline-offset-2"
+              >
+                <Globe className="w-3 h-3" />
+                Popup stuck or slow? Click to Sign In directly
+              </button>
+            </div>
 
             {/* Divider */}
             <div className="relative my-5 flex items-center justify-center">

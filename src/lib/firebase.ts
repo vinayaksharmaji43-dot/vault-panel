@@ -6,6 +6,8 @@ import {
   setPersistence,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signOut,
@@ -29,15 +31,13 @@ const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 
-// Ensure persistent login across browser restarts and page refreshes
-export const persistenceReady = setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.error('Failed to set browserLocalPersistence:', err);
+// Set persistence in background without blocking user gestures
+setPersistence(auth, browserLocalPersistence).catch((err) => {
+  console.warn('browserLocalPersistence initialization:', err);
 });
 
+// Configure Google provider without forced account picker delay
 const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({
-  prompt: 'select_account',
-});
 
 // Initialize Analytics safely in supported browser environments
 if (typeof window !== 'undefined') {
@@ -52,18 +52,32 @@ if (typeof window !== 'undefined') {
     });
 }
 
+/**
+ * Fast Google Sign-in via popup (synchronous invocation preserves user gesture)
+ */
 export async function signInWithGoogle() {
-  await persistenceReady;
   return signInWithPopup(auth, googleProvider);
 }
 
+/**
+ * Direct Google Sign-in via redirect (immune to popup blocking or cross-domain popup lag)
+ */
+export async function signInWithGoogleRedirect() {
+  return signInWithRedirect(auth, googleProvider);
+}
+
+/**
+ * Checks if returning from a Google redirect sign-in
+ */
+export async function checkRedirectResult() {
+  return getRedirectResult(auth);
+}
+
 export async function signInWithEmail(email: string, password: string) {
-  await persistenceReady;
   return signInWithEmailAndPassword(auth, email, password);
 }
 
 export async function registerWithEmail(email: string, password: string) {
-  await persistenceReady;
   return createUserWithEmailAndPassword(auth, email, password);
 }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Shield,
@@ -6,9 +6,12 @@ import {
   AlertCircle,
   Loader2,
   ArrowLeft,
+  Globe,
 } from 'lucide-react';
 import {
   signInWithGoogle,
+  signInWithGoogleRedirect,
+  checkRedirectResult,
   signInWithEmail,
   registerWithEmail,
 } from '../lib/firebase';
@@ -46,13 +49,33 @@ export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/dashboard';
+
+  // Handle returning from a direct Google redirect sign-in
+  useEffect(() => {
+    let mounted = true;
+    checkRedirectResult()
+      .then((result) => {
+        if (mounted && result?.user) {
+          navigate(from, { replace: true });
+        }
+      })
+      .catch((err) => {
+        if (mounted) {
+          setError(getFriendlyAuthError(err));
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [from, navigate]);
 
   if (loading) {
     return <AuthLoadingScreen />;
   }
-
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/dashboard';
 
   if (user) {
     return <Navigate to={from} replace />;
@@ -65,10 +88,28 @@ export const LoginPage: React.FC = () => {
     try {
       await signInWithGoogle();
       navigate(from, { replace: true });
-    } catch (err) {
-      setError(getFriendlyAuthError(err));
+    } catch (err: any) {
+      // If popup was blocked by browser or failed cross-origin, notify user and provide direct redirect
+      const code = err?.code || '';
+      if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
+        setError('Popup was blocked by your browser. Use Direct Google Login below.');
+      } else {
+        setError(getFriendlyAuthError(err));
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGoogleDirectRedirect = async () => {
+    clearSessionError();
+    setError(null);
+    setRedirecting(true);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      setError(getFriendlyAuthError(err));
+      setRedirecting(false);
     }
   };
 
@@ -133,7 +174,7 @@ export const LoginPage: React.FC = () => {
           <button
             type="button"
             onClick={handleGoogleLogin}
-            disabled={submitting}
+            disabled={submitting || redirecting}
             className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
           >
             {submitting ? (
@@ -160,6 +201,28 @@ export const LoginPage: React.FC = () => {
             )}
             <span>{submitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
           </button>
+
+          {/* Direct fallback for slow/blocked popup windows */}
+          <div className="mt-2.5 text-center">
+            <button
+              type="button"
+              onClick={handleGoogleDirectRedirect}
+              disabled={submitting || redirecting}
+              className="text-[11px] text-slate-400 hover:text-cyan-400 transition-colors inline-flex items-center gap-1.5 cursor-pointer underline underline-offset-2"
+            >
+              {redirecting ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin text-cyan-400" />
+                  Redirecting to Google...
+                </>
+              ) : (
+                <>
+                  <Globe className="w-3 h-3" />
+                  Popup stuck or slow? Click to Sign In directly
+                </>
+              )}
+            </button>
+          </div>
 
           <div className="relative my-5 flex items-center justify-center">
             <div className="absolute inset-0 flex items-center">
