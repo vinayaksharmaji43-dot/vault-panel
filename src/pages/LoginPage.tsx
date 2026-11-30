@@ -50,6 +50,7 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
+  const [popupSlow, setPopupSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/dashboard';
@@ -85,11 +86,19 @@ export const LoginPage: React.FC = () => {
     clearSessionError();
     setError(null);
     setSubmitting(true);
+    setPopupSlow(false);
+
+    // Watchdog timer: If popup hangs on white screen for >3.5s, notify user
+    const slowTimer = setTimeout(() => {
+      setPopupSlow(true);
+    }, 3500);
+
     try {
       await signInWithGoogle();
+      clearTimeout(slowTimer);
       navigate(from, { replace: true });
     } catch (err: any) {
-      // If popup was blocked by browser or failed cross-origin, notify user and provide direct redirect
+      clearTimeout(slowTimer);
       const code = err?.code || '';
       if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
         setError('Popup was blocked by your browser. Use Direct Google Login below.');
@@ -97,6 +106,7 @@ export const LoginPage: React.FC = () => {
         setError(getFriendlyAuthError(err));
       }
     } finally {
+      clearTimeout(slowTimer);
       setSubmitting(false);
     }
   };
@@ -171,6 +181,24 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
+          {popupSlow && (
+            <div className="mb-5 p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200 flex flex-col gap-2.5 animate-in fade-in">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                <span className="leading-snug">
+                  Google popup is stuck white or loading slowly? Use Direct Sign-In below — it opens Google directly in your browser with zero popups.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleGoogleDirectRedirect}
+                className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer text-center"
+              >
+                ⚡ Switch to Direct Google Sign-In Now
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleGoogleLogin}
@@ -199,26 +227,26 @@ export const LoginPage: React.FC = () => {
                 />
               </svg>
             )}
-            <span>{submitting ? 'Connecting to Google...' : 'Continue with Google'}</span>
+            <span>{submitting ? 'Connecting to Google...' : 'Continue with Google (Popup)'}</span>
           </button>
 
           {/* Direct fallback for slow/blocked popup windows */}
-          <div className="mt-2.5 text-center">
+          <div className="mt-2.5">
             <button
               type="button"
               onClick={handleGoogleDirectRedirect}
               disabled={submitting || redirecting}
-              className="text-[11px] text-slate-400 hover:text-cyan-400 transition-colors inline-flex items-center gap-1.5 cursor-pointer underline underline-offset-2"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
             >
               {redirecting ? (
                 <>
-                  <Loader2 className="w-3 h-3 animate-spin text-cyan-400" />
-                  Redirecting to Google...
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                  <span>Redirecting directly to Google...</span>
                 </>
               ) : (
                 <>
-                  <Globe className="w-3 h-3" />
-                  Popup stuck or slow? Click to Sign In directly
+                  <Globe className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Direct Google Sign-In (No Popup / Recommended)</span>
                 </>
               )}
             </button>

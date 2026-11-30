@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider } from './context/AuthContext';
@@ -9,83 +9,85 @@ import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { PublicOverviewPage } from './pages/PublicOverviewPage';
 import { LoginPage } from './pages/LoginPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 
-// User Dashboard Pages (Lazy loaded for fast initial bundle)
-const OverviewPage = lazy(() =>
+// User Dashboard Pages (Lazy loaded with auto-retry on stale chunks)
+const OverviewPage = lazyWithRetry(() =>
   import('./pages/dashboard/OverviewPage').then((m) => ({ default: m.OverviewPage }))
 );
-const AllServicesPage = lazy(() =>
+const AllServicesPage = lazyWithRetry(() =>
   import('./pages/dashboard/AllServicesPage').then((m) => ({ default: m.AllServicesPage }))
 );
-const NewOrderPage = lazy(() =>
+const NewOrderPage = lazyWithRetry(() =>
   import('./pages/dashboard/NewOrderPage').then((m) => ({ default: m.NewOrderPage }))
 );
-const MyOrdersPage = lazy(() =>
+const MyOrdersPage = lazyWithRetry(() =>
   import('./pages/dashboard/MyOrdersPage').then((m) => ({ default: m.MyOrdersPage }))
 );
-const WalletPage = lazy(() =>
+const WalletPage = lazyWithRetry(() =>
   import('./pages/dashboard/WalletPage').then((m) => ({ default: m.WalletPage }))
 );
-const TransactionHistoryPage = lazy(() =>
+const TransactionHistoryPage = lazyWithRetry(() =>
   import('./pages/dashboard/TransactionHistoryPage').then((m) => ({ default: m.TransactionHistoryPage }))
 );
-const SupportTicketsPage = lazy(() =>
+const SupportTicketsPage = lazyWithRetry(() =>
   import('./pages/dashboard/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage }))
 );
-const NotificationsPage = lazy(() =>
+const NotificationsPage = lazyWithRetry(() =>
   import('./pages/dashboard/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
 );
-const ProfilePage = lazy(() =>
+const ProfilePage = lazyWithRetry(() =>
   import('./pages/dashboard/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import('./pages/dashboard/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
 
-// Admin Panel Pages (Lazy loaded)
-const AdminOverviewPage = lazy(() =>
+// Admin Panel Pages (Lazy loaded with auto-retry)
+const AdminOverviewPage = lazyWithRetry(() =>
   import('./pages/admin/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage }))
 );
-const UserManagementPage = lazy(() =>
+const UserManagementPage = lazyWithRetry(() =>
   import('./pages/admin/UserManagementPage').then((m) => ({ default: m.UserManagementPage }))
 );
-const ManualServicesPage = lazy(() =>
+const ManualServicesPage = lazyWithRetry(() =>
   import('./pages/admin/ManualServicesPage').then((m) => ({ default: m.ManualServicesPage }))
 );
-const ApiProvidersPage = lazy(() =>
+const ApiProvidersPage = lazyWithRetry(() =>
   import('./pages/admin/ApiProvidersPage').then((m) => ({ default: m.ApiProvidersPage }))
 );
-const ImportServicesPage = lazy(() =>
+const ImportServicesPage = lazyWithRetry(() =>
   import('./pages/admin/ImportServicesPage').then((m) => ({ default: m.ImportServicesPage }))
 );
-const OrderManagementPage = lazy(() =>
+const OrderManagementPage = lazyWithRetry(() =>
   import('./pages/admin/OrderManagementPage').then((m) => ({ default: m.OrderManagementPage }))
 );
-const WalletManagementPage = lazy(() =>
+const WalletManagementPage = lazyWithRetry(() =>
   import('./pages/admin/WalletManagementPage').then((m) => ({ default: m.WalletManagementPage }))
 );
-const PaymentManagementPage = lazy(() =>
+const PaymentManagementPage = lazyWithRetry(() =>
   import('./pages/admin/PaymentManagementPage').then((m) => ({ default: m.PaymentManagementPage }))
 );
-const PricingProfitPage = lazy(() =>
+const PricingProfitPage = lazyWithRetry(() =>
   import('./pages/admin/PricingProfitPage').then((m) => ({ default: m.PricingProfitPage }))
 );
-const SupportTicketManagementPage = lazy(() =>
+const SupportTicketManagementPage = lazyWithRetry(() =>
   import('./pages/admin/SupportTicketManagementPage').then((m) => ({ default: m.SupportTicketManagementPage }))
 );
-const AdminNotificationsPage = lazy(() =>
+const AdminNotificationsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminNotificationsPage').then((m) => ({ default: m.AdminNotificationsPage }))
 );
-const ReportsAnalyticsPage = lazy(() =>
+const ReportsAnalyticsPage = lazyWithRetry(() =>
   import('./pages/admin/ReportsAnalyticsPage').then((m) => ({ default: m.ReportsAnalyticsPage }))
 );
-const BlogComingSoonPage = lazy(() =>
+const BlogComingSoonPage = lazyWithRetry(() =>
   import('./pages/admin/BlogComingSoonPage').then((m) => ({ default: m.BlogComingSoonPage }))
 );
-const AdminSettingsPage = lazy(() =>
+const AdminSettingsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage }))
 );
-const AdminActivityLogsPage = lazy(() =>
+const AdminActivityLogsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminActivityLogsPage').then((m) => ({ default: m.AdminActivityLogsPage }))
 );
 
@@ -100,10 +102,11 @@ const ViewFallback = () => (
 
 export function App() {
   return (
-    <AuthProvider>
-      <ToastProvider>
-        <BrowserRouter basename={import.meta.env.BASE_URL}>
-          <Routes>
+    <ErrorBoundary>
+      <AuthProvider>
+        <ToastProvider>
+          <BrowserRouter basename={import.meta.env.BASE_URL}>
+            <Routes>
             {/* Public Overview Page */}
             <Route path="/" element={<PublicOverviewPage />} />
 
@@ -328,6 +331,7 @@ export function App() {
         </BrowserRouter>
       </ToastProvider>
     </AuthProvider>
+    </ErrorBoundary>
   );
 }
 
