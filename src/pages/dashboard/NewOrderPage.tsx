@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import {
   PlusCircle,
   Wallet,
@@ -13,6 +13,7 @@ import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
+import { fetchApprovedServices } from '../../lib/servicesManager';
 import type { ServiceDoc, WalletDoc } from '../../types/dashboard';
 
 export const NewOrderPage: React.FC = () => {
@@ -42,32 +43,21 @@ export const NewOrderPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [servicesSnap, walletSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'services'),
-              where('approved', '==', true),
-              where('active', '==', true)
-            )
-          ),
+        const [loadedServices, walletSnap] = await Promise.all([
+          fetchApprovedServices(),
           getDoc(doc(db, 'wallets', user.uid)),
         ]);
 
         if (!active) return;
-
-        const list = servicesSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<ServiceDoc, 'id'>),
-        }));
-        setServices(list);
+        setServices(loadedServices);
 
         if (walletSnap.exists()) {
           const w = walletSnap.data() as WalletDoc;
           setWalletBalance(Number(w.availableBalance || 0));
         }
 
-        if (list.length > 0) {
-          const pre = list.find((s) => s.id === preselectedId) || list[0];
+        if (loadedServices.length > 0) {
+          const pre = loadedServices.find((s) => s.id === preselectedId) || loadedServices[0];
           setSelectedCategory(pre.category);
           setSelectedServiceId(pre.id);
           setQuantity(String(pre.minQuantity));

@@ -15,6 +15,7 @@ import {
 import { db } from '../../lib/firebase';
 import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+import { fetchApprovedServices } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
 interface PricingRow extends ServiceDoc {
@@ -61,6 +62,21 @@ export const PricingProfitPage: React.FC = () => {
           grossMarginPercent: gMarginPct,
         });
       });
+
+      if (rows.length === 0) {
+        const fallback = await fetchApprovedServices();
+        fallback.forEach((s) => {
+          const pCost = s.providerCost ?? Math.round(s.pricePer1000 * 0.5 * 100) / 100;
+          const gMargin = Math.round((s.pricePer1000 - pCost) * 100) / 100;
+          const gMarginPct = pCost > 0 ? Math.round((gMargin / s.pricePer1000) * 100) : 100;
+          rows.push({
+            ...s,
+            providerCost: pCost,
+            grossMargin: gMargin,
+            grossMarginPercent: gMarginPct,
+          });
+        });
+      }
       setServices(rows);
 
       // 2. Fetch Orders for Revenue and Provider Cost aggregates

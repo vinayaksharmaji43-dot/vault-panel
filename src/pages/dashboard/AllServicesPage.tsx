@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, query, where, getDocs } from 'firebase/firestore';
 import {
   Search,
   Layers,
@@ -8,9 +7,9 @@ import {
   AlertCircle,
   CheckCircle2,
 } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { formatCurrency } from '../../lib/formatters';
 import { CardsSkeleton } from '../../components/dashboard/LoadingSkeleton';
+import { fetchApprovedServices } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
 export const AllServicesPage: React.FC = () => {
@@ -24,21 +23,12 @@ export const AllServicesPage: React.FC = () => {
   useEffect(() => {
     let active = true;
 
-    async function fetchServices() {
+    async function load() {
       setLoading(true);
       setError(null);
       try {
-        const q = query(
-          collection(db, 'services'),
-          where('approved', '==', true),
-          where('active', '==', true)
-        );
-        const snap = await getDocs(q);
+        const list = await fetchApprovedServices();
         if (active) {
-          const list = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ServiceDoc, 'id'>),
-          }));
           setServices(list);
         }
       } catch (err) {
@@ -50,7 +40,7 @@ export const AllServicesPage: React.FC = () => {
       }
     }
 
-    fetchServices();
+    load();
     return () => {
       active = false;
     };
@@ -70,7 +60,12 @@ export const AllServicesPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white">All Approved Services</h2>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-xl font-bold text-white">All Approved Services</h2>
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              NotPanel v3 SMM Live
+            </span>
+          </div>
           <p className="text-xs sm:text-sm text-slate-400">
             Browse active, admin-approved digital services available for ordering.
           </p>

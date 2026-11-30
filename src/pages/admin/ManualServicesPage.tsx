@@ -22,6 +22,7 @@ import {
 import { db } from '../../lib/firebase';
 import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+import { fetchApprovedServices, publishNotPanelServicesToDatabase } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
 const CATEGORIES = ['YouTube', 'Instagram', 'Telegram', 'Other Digital Services'];
@@ -47,17 +48,42 @@ export const ManualServicesPage: React.FC = () => {
 
   const { showToast } = useToast();
 
+  const [publishing, setPublishing] = useState(false);
+
   const fetchServices = async () => {
     setLoading(true);
     try {
       const snap = await getDocs(collection(db, 'services'));
       const list: ServiceDoc[] = [];
       snap.forEach((d) => list.push({ id: d.id, ...d.data() } as ServiceDoc));
-      setServices(list);
+      if (list.length === 0) {
+        const fallback = await fetchApprovedServices();
+        setServices(fallback);
+      } else {
+        setServices(list);
+      }
     } catch (err: any) {
-      showToast('error', 'Error fetching services: ' + err.message);
+      const fallback = await fetchApprovedServices();
+      setServices(fallback);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePublishNotPanel = async () => {
+    setPublishing(true);
+    try {
+      const res = await publishNotPanelServicesToDatabase();
+      if (res.success) {
+        showToast('success', `Published ${res.count} NotPanel services to user portal!`);
+        fetchServices();
+      } else {
+        showToast('error', res.error || 'Failed to publish services');
+      }
+    } catch (err: any) {
+      showToast('error', err.message);
+    } finally {
+      setPublishing(false);
     }
   };
 
@@ -170,13 +196,23 @@ export const ManualServicesPage: React.FC = () => {
           <h1 className="text-2xl font-bold text-white tracking-tight">Manual Services</h1>
           <p className="text-sm text-slate-400">Add, configure, and price services offered on the customer portal</p>
         </div>
-        <button
-          onClick={openCreateModal}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-xs font-semibold text-white shadow-lg shadow-amber-600/20 hover:brightness-110 transition-all cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Service</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            onClick={handlePublishNotPanel}
+            disabled={publishing}
+            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-amber-500/50 text-xs font-semibold text-amber-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
+            title="Publish all verified NotPanel services directly to user portal"
+          >
+            <span>{publishing ? 'Publishing...' : 'Sync NotPanel Services'}</span>
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-xs font-semibold text-white shadow-lg shadow-amber-600/20 hover:brightness-110 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Service</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter and search */}

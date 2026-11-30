@@ -31,6 +31,9 @@ export interface ServiceDoc {
   maxQuantity: number;
   approved: boolean;
   active: boolean;
+  providerId?: string;
+  providerCost?: number;
+  externalServiceId?: string;
 }
 
 export interface WalletDoc {
