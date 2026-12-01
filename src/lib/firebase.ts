@@ -15,7 +15,7 @@ import {
   onIdTokenChanged,
   type User,
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyB90dexxharddcTt3G8KvDiEZ6BSCFWHwA',
@@ -29,7 +29,9 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+export const db = initializeFirestore(app, {
+  experimentalAutoDetectLongPolling: true,
+});
 
 // Set persistence in background without blocking user gestures
 setPersistence(auth, browserLocalPersistence).catch((err) => {

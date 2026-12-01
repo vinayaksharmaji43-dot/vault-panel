@@ -20,12 +20,26 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
-import { fetchApprovedServices, publishNotPanelServicesToDatabase } from '../../lib/servicesManager';
+import {
+  clearServicesCache,
+  fetchApprovedServices,
+  publishNotPanelServicesToDatabase,
+} from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
-const CATEGORIES = ['YouTube', 'Instagram', 'Telegram', 'Other Digital Services'];
+const CATEGORIES = ['YouTube', 'Instagram', 'Telegram', 'Facebook', 'TikTok', 'Other Digital Services'];
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error('Operation timed out')), ms)
+    ),
+  ]);
+}
 
 export const ManualServicesPage: React.FC = () => {
   const [services, setServices] = useState<ServiceDoc[]>([]);
@@ -53,16 +67,23 @@ export const ManualServicesPage: React.FC = () => {
   const fetchServices = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'services'));
-      const list: ServiceDoc[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as ServiceDoc));
+      const firestorePromise = withTimeout(
+        getDocs(collection(db, 'services')).then((snap) => {
+          const list: ServiceDoc[] = [];
+          snap.forEach((d) => list.push({ id: d.id, ...d.data() } as ServiceDoc));
+          return list;
+        }),
+        2500
+      ).catch(() => [] as ServiceDoc[]);
+
+      const list = await firestorePromise;
       if (list.length === 0) {
         const fallback = await fetchApprovedServices();
         setServices(fallback);
       } else {
         setServices(list);
       }
-    } catch (err: any) {
+    } catch {
       const fallback = await fetchApprovedServices();
       setServices(fallback);
     } finally {
@@ -140,29 +161,91 @@ export const ManualServicesPage: React.FC = () => {
     setSaving(true);
     try {
       const serviceId = editingService ? editingService.id : `srv-${Date.now()}`;
-      const payload: Partial<ServiceDoc> & { updatedAt?: any; createdAt?: any } = {
+      const nowIso = new Date().toISOString();
+      const computedProviderCost =
+        editingService?.providerCost && editingService.providerCost > 0
+          ? editingService.providerCost
+          : Math.round((price / 1.25) * 100) / 100;
+
+      const savedService: ServiceDoc = {
+        ...(editingService || {}),
+        id: serviceId,
         name: formName.trim(),
         category: formCat,
         description: formDesc.trim(),
         pricePer1000: price,
+        providerCost: computedProviderCost,
         minQuantity: min,
         maxQuantity: max,
         approved: formApproved,
         active: formActive,
-        updatedAt: serverTimestamp(),
+        markupPercent: 25,
       };
 
+      const firestorePayload: Partial<ServiceDoc> & { updatedAt?: any; createdAt?: any } = {
+        id: serviceId,
+        name: savedService.name,
+        category: savedService.category,
+        description: savedService.description,
+        pricePer1000: savedService.pricePer1000,
+        providerCost: savedService.providerCost,
+        minQuantity: savedService.minQuantity,
+        maxQuantity: savedService.maxQuantity,
+        approved: savedService.approved,
+        active: savedService.active,
+        markupPercent: 25,
+        updatedAt: serverTimestamp(),
+      };
       if (!editingService) {
-        payload.createdAt = serverTimestamp();
+        firestorePayload.createdAt = serverTimestamp();
       }
 
-      await setDoc(doc(db, 'services', serviceId), payload, { merge: true });
+      const firestoreSave = withTimeout(
+        setDoc(doc(db, 'services', serviceId), firestorePayload, { merge: true }).then(() => 'firestore'),
+        4000
+      );
+
+      const supabaseSave = withTimeout(
+        Promise.resolve(
+          supabase.from('services').upsert(
+            {
+              id: serviceId,
+              name: savedService.name,
+              category: savedService.category,
+              description: savedService.description,
+              price_per_1000: savedService.pricePer1000,
+              min_quantity: savedService.minQuantity,
+              max_quantity: savedService.maxQuantity,
+              approved: savedService.approved,
+              active: savedService.active,
+              updated_at: nowIso,
+              ...(editingService ? {} : { created_at: nowIso }),
+            },
+            { onConflict: 'id' }
+          )
+        ).then(({ error }) => {
+          if (error) throw new Error(error.message);
+          return 'supabase';
+        }),
+        4000
+      );
+
+      // Keep both databases in sync without blocking UI on whichever is slower
+      await Promise.any([firestoreSave, supabaseSave]);
+
+      clearServicesCache();
+      setServices((prev) => {
+        if (editingService) {
+          return prev.map((s) => (s.id === serviceId ? savedService : s));
+        }
+        return [savedService, ...prev];
+      });
 
       showToast('success', editingService ? 'Service updated successfully.' : 'New service created.');
       setModalOpen(false);
-      fetchServices();
     } catch (err: any) {
-      showToast('error', 'Failed to save service: ' + err.message);
+      const detail = err?.errors?.[0]?.message || err?.message || 'Network timeout';
+      showToast('error', 'Failed to save service: ' + detail);
     } finally {
       setSaving(false);
     }
@@ -173,11 +256,19 @@ export const ManualServicesPage: React.FC = () => {
       return;
     }
     try {
-      await deleteDoc(doc(db, 'services', id));
+      const firestoreDel = withTimeout(deleteDoc(doc(db, 'services', id)), 3500);
+      const supabaseDel = withTimeout(
+        Promise.resolve(supabase.from('services').delete().eq('id', id)).then(({ error }) => {
+          if (error) throw new Error(error.message);
+        }),
+        3500
+      );
+      await Promise.any([firestoreDel, supabaseDel]);
+      clearServicesCache();
       showToast('success', 'Service deleted.');
       setServices((prev) => prev.filter((s) => s.id !== id));
     } catch (err: any) {
-      showToast('error', 'Delete failed: ' + err.message);
+      showToast('error', 'Delete failed: ' + (err?.message || 'Network error'));
     }
   };
 
@@ -370,6 +461,9 @@ export const ManualServicesPage: React.FC = () => {
                   onChange={(e) => setFormCat(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
                 >
+                  {!CATEGORIES.includes(formCat) && formCat && (
+                    <option value={formCat}>{formCat}</option>
+                  )}
                   {CATEGORIES.map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
