@@ -191,112 +191,196 @@ export const NOTPANEL_CORE_MAP = new Map(
   RAW_NOTPANEL_CORE_SERVICES.map((s) => [s.externalServiceId, s])
 );
 
+const SERVICES_CACHE_TTL_MS = 2 * 60 * 1000;
+const SERVICES_FETCH_TIMEOUT_MS = 1800;
+
+let cachedApprovedServices: ServiceDoc[] | null = null;
+let lastServicesFetchTime = 0;
+let inFlightServicesPromise: Promise<ServiceDoc[]> | null = null;
+
+export function getCachedApprovedServices(): ServiceDoc[] | null {
+  if (cachedApprovedServices && Date.now() - lastServicesFetchTime < SERVICES_CACHE_TTL_MS) {
+    return cachedApprovedServices;
+  }
+  return null;
+}
+
+export function clearServicesCache(): void {
+  cachedApprovedServices = null;
+  lastServicesFetchTime = 0;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error('Service fetch timeout')), ms)
+    ),
+  ]);
+}
+
+function normalizeServicePricing(
+  raw: {
+    id: string;
+    name?: string;
+    category?: string;
+    description?: string;
+    pricePer1000?: number;
+    minQuantity?: number;
+    maxQuantity?: number;
+    providerId?: string;
+    providerCost?: number;
+    providerRateUSD?: number;
+    externalServiceId?: string;
+  },
+  exchangeRate: number
+): ServiceDoc {
+  const extId = raw.externalServiceId || '';
+  const coreItem = extId ? NOTPANEL_CORE_MAP.get(extId) : null;
+  const rateUSD = Number(raw.providerRateUSD || coreItem?.rateUSD || 0);
+
+  let providerCost = Number(raw.providerCost || 0);
+  let sellingPrice = Number(raw.pricePer1000 || 0);
+
+  if (rateUSD > 0) {
+    const pricing = calculateServicePricing(rateUSD, exchangeRate);
+    providerCost = pricing.providerCostPer1000INR;
+    sellingPrice = pricing.sellingPricePer1000INR;
+  } else if (providerCost > 0) {
+    sellingPrice = ceilTo2Decimals(providerCost * 1.25);
+  }
+
+  return {
+    id: raw.id,
+    name: raw.name || 'Service',
+    category: raw.category || 'General',
+    description: raw.description || '',
+    pricePer1000: sellingPrice,
+    minQuantity: Number(raw.minQuantity || 1),
+    maxQuantity: Number(raw.maxQuantity || 100000),
+    approved: true,
+    active: true,
+    providerId: raw.providerId || 'prov_notpanel_v3',
+    providerCost,
+    providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
+    externalServiceId: extId,
+    markupPercent: MARKUP_PERCENT,
+  };
+}
+
 /**
- * Fetch approved and active services with multi-source fallback
- * (Supabase -> Firestore -> NotPanel Core Services)
- * Normalizes all prices using the centralized 25% profit rule and active exchange rate.
+ * Fetch approved and active services with parallel lookup, fast timeout, and caching.
+ * (Supabase || Firestore -> Core Services fallback)
  */
 export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
-  const config = await getPricingConfig().catch(() => ({
-    usdInrRate: DEFAULT_USD_INR_RATE,
-    markupPercent: MARKUP_PERCENT,
-  }));
-  const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
+  const now = Date.now();
+  if (cachedApprovedServices && now - lastServicesFetchTime < SERVICES_CACHE_TTL_MS) {
+    return cachedApprovedServices;
+  }
 
-  // 1. Try Supabase PostgreSQL services table
-  try {
-    const { data, error } = await supabase
-      .from('services')
-      .select('*')
-      .eq('approved', true)
-      .eq('active', true);
+  if (inFlightServicesPromise) {
+    return inFlightServicesPromise;
+  }
 
-    if (!error && Array.isArray(data) && data.length > 0) {
-      return data.map((d: any) => {
-        const extId = d.external_service_id || d.externalServiceId || '';
-        const coreItem = extId ? NOTPANEL_CORE_MAP.get(extId) : null;
-        const rateUSD = Number(d.provider_rate_usd || d.providerRateUSD || coreItem?.rateUSD || 0);
+  inFlightServicesPromise = (async () => {
+    try {
+      const configPromise = getPricingConfig().catch(() => ({
+        usdInrRate: DEFAULT_USD_INR_RATE,
+        markupPercent: MARKUP_PERCENT,
+      }));
 
-        let providerCost = Number(d.provider_cost || d.providerCost || 0);
-        let sellingPrice = Number(d.price_per_1000 || d.pricePer1000 || 0);
+      const supabasePromise = withTimeout(
+        Promise.resolve(
+          supabase
+            .from('services')
+            .select('*')
+            .eq('approved', true)
+            .eq('active', true)
+        ).then(({ data, error }) => {
+          if (error || !Array.isArray(data) || data.length === 0) {
+            throw new Error('No Supabase services');
+          }
+          return { source: 'supabase' as const, rows: data };
+        }),
+        SERVICES_FETCH_TIMEOUT_MS
+      );
 
-        if (rateUSD > 0) {
-          const pricing = calculateServicePricing(rateUSD, exchangeRate);
-          providerCost = pricing.providerCostPer1000INR;
-          sellingPrice = pricing.sellingPricePer1000INR;
-        } else if (providerCost > 0) {
-          sellingPrice = ceilTo2Decimals(providerCost * 1.25);
-        }
+      const firestorePromise = withTimeout(
+        getDocs(
+          query(
+            collection(db, 'services'),
+            where('approved', '==', true),
+            where('active', '==', true)
+          )
+        ).then((snap) => {
+          if (snap.empty) {
+            throw new Error('No Firestore services');
+          }
+          return { source: 'firestore' as const, docs: snap.docs };
+        }),
+        SERVICES_FETCH_TIMEOUT_MS
+      );
 
-        return {
-          id: d.id,
-          name: d.name,
-          category: d.category,
-          description: d.description || '',
-          pricePer1000: sellingPrice,
-          minQuantity: Number(d.min_quantity || d.minQuantity || 1),
-          maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
-          approved: true,
-          active: true,
-          providerId: d.provider_id || d.providerId || 'prov_notpanel_v3',
-          providerCost,
-          providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
-          externalServiceId: extId,
-          markupPercent: MARKUP_PERCENT,
-        };
-      });
+      const [config, fastest] = await Promise.all([
+        configPromise,
+        Promise.any([supabasePromise, firestorePromise]).catch(() => null),
+      ]);
+
+      const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
+
+      let result: ServiceDoc[];
+      if (fastest?.source === 'supabase') {
+        result = fastest.rows.map((d: any) =>
+          normalizeServicePricing(
+            {
+              id: d.id,
+              name: d.name,
+              category: d.category,
+              description: d.description,
+              pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
+              minQuantity: Number(d.min_quantity || d.minQuantity || 1),
+              maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
+              providerId: d.provider_id || d.providerId,
+              providerCost: Number(d.provider_cost || d.providerCost || 0),
+              providerRateUSD: Number(d.provider_rate_usd || d.providerRateUSD || 0),
+              externalServiceId: d.external_service_id || d.externalServiceId,
+            },
+            exchangeRate
+          )
+        );
+      } else if (fastest?.source === 'firestore') {
+        result = fastest.docs.map((d) => {
+          const data = d.data() as Partial<ServiceDoc>;
+          return normalizeServicePricing(
+            {
+              id: d.id,
+              name: data.name,
+              category: data.category,
+              description: data.description,
+              pricePer1000: data.pricePer1000,
+              minQuantity: data.minQuantity,
+              maxQuantity: data.maxQuantity,
+              providerId: data.providerId,
+              providerCost: data.providerCost,
+              providerRateUSD: data.providerRateUSD,
+              externalServiceId: data.externalServiceId,
+            },
+            exchangeRate
+          );
+        });
+      } else {
+        result = buildCoreServicesList(exchangeRate);
+      }
+
+      cachedApprovedServices = result;
+      lastServicesFetchTime = Date.now();
+      return result;
+    } finally {
+      inFlightServicesPromise = null;
     }
-  } catch {}
+  })();
 
-  // 2. Try Firestore 'services' collection
-  try {
-    const q = query(
-      collection(db, 'services'),
-      where('approved', '==', true),
-      where('active', '==', true)
-    );
-    const snap = await getDocs(q);
-    if (!snap.empty) {
-      return snap.docs.map((d) => {
-        const data = d.data() as Partial<ServiceDoc>;
-        const extId = data.externalServiceId || '';
-        const coreItem = extId ? NOTPANEL_CORE_MAP.get(extId) : null;
-        const rateUSD = Number(data.providerRateUSD || coreItem?.rateUSD || 0);
-
-        let providerCost = Number(data.providerCost || 0);
-        let sellingPrice = Number(data.pricePer1000 || 0);
-
-        if (rateUSD > 0) {
-          const pricing = calculateServicePricing(rateUSD, exchangeRate);
-          providerCost = pricing.providerCostPer1000INR;
-          sellingPrice = pricing.sellingPricePer1000INR;
-        } else if (providerCost > 0) {
-          sellingPrice = ceilTo2Decimals(providerCost * 1.25);
-        }
-
-        return {
-          id: d.id,
-          ...data,
-          name: data.name || 'Service',
-          category: data.category || 'General',
-          description: data.description || '',
-          pricePer1000: sellingPrice,
-          minQuantity: Number(data.minQuantity || 1),
-          maxQuantity: Number(data.maxQuantity || 100000),
-          approved: true,
-          active: true,
-          providerId: data.providerId || 'prov_notpanel_v3',
-          providerCost,
-          providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
-          externalServiceId: extId,
-          markupPercent: MARKUP_PERCENT,
-        } as ServiceDoc;
-      });
-    }
-  } catch {}
-
-  // 3. Fallback: Return verified NotPanel core services with active exchange rate
-  return buildCoreServicesList(exchangeRate);
+  return inFlightServicesPromise;
 }
 
 /**
@@ -361,6 +445,7 @@ export async function publishNotPanelServicesToDatabase(): Promise<{
       console.warn('Supabase services sync notice:', sbErr);
     }
 
+    clearServicesCache();
     return { success: true, count };
   } catch (err: any) {
     return { success: false, count, error: err.message || 'Publishing failed' };

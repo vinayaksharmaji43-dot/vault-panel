@@ -13,7 +13,7 @@ import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
-import { fetchApprovedServices } from '../../lib/servicesManager';
+import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import {
   calculateOrderPricing,
   calculateOrderPricingFromINR,
@@ -27,15 +27,21 @@ export const NewOrderPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const preselectedId = searchParams.get('serviceId') || '';
 
-  const [services, setServices] = useState<ServiceDoc[]>([]);
+  const initialCached = getCachedApprovedServices();
+  const initialPre =
+    initialCached && initialCached.length > 0
+      ? initialCached.find((s) => s.id === preselectedId) || initialCached[0]
+      : null;
+
+  const [services, setServices] = useState<ServiceDoc[]>(initialCached || []);
   const [walletBalance, setWalletBalance] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCached);
   const [submitting, setSubmitting] = useState(false);
 
-  const [selectedCategory, setSelectedCategory] = useState('');
-  const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState(initialPre?.category || '');
+  const [selectedServiceId, setSelectedServiceId] = useState(initialPre?.id || '');
   const [target, setTarget] = useState('');
-  const [quantity, setQuantity] = useState<string>('');
+  const [quantity, setQuantity] = useState<string>(initialPre ? String(initialPre.minQuantity) : '');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_USD_INR_RATE);
@@ -47,12 +53,19 @@ export const NewOrderPage: React.FC = () => {
 
     async function loadOrderForm() {
       if (!user) return;
-      setLoading(true);
+      if (!getCachedApprovedServices()) {
+        setLoading(true);
+      }
       setError(null);
       try {
+        const walletTimeout = Promise.race([
+          getDoc(doc(db, 'wallets', user.uid)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]).catch(() => null);
+
         const [loadedServices, walletSnap, pricingConfig] = await Promise.all([
           fetchApprovedServices(),
-          getDoc(doc(db, 'wallets', user.uid)),
+          walletTimeout,
           getPricingConfig().catch(() => ({ usdInrRate: DEFAULT_USD_INR_RATE })),
         ]);
 
@@ -62,7 +75,7 @@ export const NewOrderPage: React.FC = () => {
           setExchangeRate(pricingConfig.usdInrRate);
         }
 
-        if (walletSnap.exists()) {
+        if (walletSnap && walletSnap.exists()) {
           const w = walletSnap.data() as WalletDoc;
           setWalletBalance(Number(w.availableBalance || 0));
         }

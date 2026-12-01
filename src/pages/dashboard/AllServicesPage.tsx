@@ -9,13 +9,14 @@ import {
 } from 'lucide-react';
 import { formatCurrency } from '../../lib/formatters';
 import { CardsSkeleton } from '../../components/dashboard/LoadingSkeleton';
-import { fetchApprovedServices } from '../../lib/servicesManager';
+import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
 export const AllServicesPage: React.FC = () => {
   const navigate = useNavigate();
-  const [services, setServices] = useState<ServiceDoc[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedApprovedServices();
+  const [services, setServices] = useState<ServiceDoc[]>(initialCached || []);
+  const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -60,12 +61,7 @@ export const AllServicesPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-xl font-bold text-white">All Approved Services</h2>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              NotPanel v3 SMM Live
-            </span>
-          </div>
+          <h2 className="text-xl font-bold text-white">All Approved Services</h2>
           <p className="text-xs sm:text-sm text-slate-400">
             Browse active, admin-approved digital services available for ordering.
           </p>

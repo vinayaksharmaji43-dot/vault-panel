@@ -20,6 +20,7 @@ import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
 import {
   buildCoreServicesList,
+  clearServicesCache,
   NOTPANEL_CORE_MAP,
 } from '../../lib/servicesManager';
 import {
@@ -216,6 +217,7 @@ export const PricingProfitPage: React.FC = () => {
         }
       }
 
+      clearServicesCache();
       showToast(
         'success',
         `Exchange rate updated to ₹${rateNum.toFixed(2)}. All service prices recalculated with exact 25% markup.`
@@ -275,6 +277,7 @@ export const PricingProfitPage: React.FC = () => {
         lastSyncedAt: new Date().toISOString(),
       });
 
+      clearServicesCache();
       showToast(
         'success',
         `Synchronized rates for verified NotPanel services at ₹${rateNum.toFixed(2)}/USD with 25% markup.`
