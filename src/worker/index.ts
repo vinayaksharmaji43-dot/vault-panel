@@ -1,3 +1,12 @@
+import {
+  calculateOrderPricing,
+  calculateOrderPricingFromINR,
+  calculateServicePricing,
+  ceilTo2Decimals,
+  DEFAULT_USD_INR_RATE,
+  MARKUP_PERCENT,
+} from '../lib/pricingCore';
+
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 }
@@ -13,6 +22,22 @@ export interface Env {
 const DEFAULT_PROJECT_ID = 'vault-panel-ca732';
 const JWK_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+const KNOWN_NOTPANEL_RATES: Record<string, number> = {
+  '2828': 0.06,
+  '2817': 0.04,
+  '2829': 0.10,
+  '31890': 0.12,
+  '21254': 0.90,
+  '31918': 0.006,
+  '42380': 1.43,
+  '42547': 0.13,
+  '37341': 1.37,
+  '37576': 0.06,
+  '32118': 0.31,
+  '36886': 0.15,
+  '36879': 0.02,
+};
 
 interface JwkKey {
   kid: string;
@@ -447,7 +472,6 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
 
   const minQty = Number(readFirestoreValue(serviceDoc.fields?.minQuantity) || 1);
   const maxQty = Number(readFirestoreValue(serviceDoc.fields?.maxQuantity) || 1000000);
-  const pricePer1000 = Number(readFirestoreValue(serviceDoc.fields?.pricePer1000) || 0);
   const serviceName = String(readFirestoreValue(serviceDoc.fields?.name) || 'Service');
   const category = String(readFirestoreValue(serviceDoc.fields?.category) || 'General');
 
@@ -459,10 +483,47 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
   }
 
   // Server-side cost calculation (never trust client price)
-  const totalAmount = Math.round(((pricePer1000 / 1000) * quantity) * 100) / 100;
-  if (totalAmount <= 0) {
+  // 1. Fetch active pricing settings (USD-INR exchange rate)
+  let exchangeRate = DEFAULT_USD_INR_RATE;
+  try {
+    const pricingSettingsRes = await firestoreRequest(projectId, saToken, '/settings/pricing');
+    if (pricingSettingsRes.ok) {
+      const pDoc = (await pricingSettingsRes.json()) as { fields?: Record<string, FirestoreValue> };
+      const rateVal = Number(readFirestoreValue(pDoc.fields?.usdInrRate));
+      if (rateVal > 0) exchangeRate = rateVal;
+    }
+  } catch (err) {
+    console.warn('[Worker] Pricing settings read notice:', err);
+  }
+
+  // 2. Validate latest provider cost / rate
+  const extId = String(readFirestoreValue(serviceDoc.fields?.externalServiceId) || '');
+  let providerRateUSD = Number(readFirestoreValue(serviceDoc.fields?.providerRateUSD) || 0);
+  let providerCost = Number(readFirestoreValue(serviceDoc.fields?.providerCost) || 0);
+
+  if (providerRateUSD <= 0 && extId && KNOWN_NOTPANEL_RATES[extId]) {
+    providerRateUSD = KNOWN_NOTPANEL_RATES[extId];
+  }
+
+  if (providerRateUSD <= 0 && providerCost <= 0) {
+    return jsonResponse(
+      { error: 'Provider rate or exchange rate is unavailable for this service. Unverified orders cannot be accepted.' },
+      400
+    );
+  }
+
+  // Calculate pricing using centralized 25% profit rule: Selling Price = Provider Cost * 1.25 (rounded UP)
+  const pricing = providerRateUSD > 0
+    ? calculateOrderPricing(providerRateUSD, quantity, exchangeRate)
+    : calculateOrderPricingFromINR(providerCost, quantity, 0, exchangeRate);
+
+  if (pricing.sellingPrice <= 0 || pricing.providerCost <= 0) {
     return jsonResponse({ error: 'Invalid service pricing configuration' }, 400);
   }
+
+  const totalAmount = pricing.sellingPrice;
+  const lockedProviderCost = pricing.providerCost;
+  const expectedProfit = pricing.expectedProfit;
 
   // 4. Verify wallet balance
   const walletRes = await firestoreRequest(projectId, saToken, `/wallets/${verified.uid}`);
@@ -512,6 +573,11 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
         target: { stringValue: target },
         quantity: { integerValue: String(quantity) },
         totalAmount: { doubleValue: totalAmount },
+        providerCost: { doubleValue: lockedProviderCost },
+        providerRateUSD: { doubleValue: pricing.providerRateUSD },
+        exchangeRate: { doubleValue: exchangeRate },
+        markupPercent: { integerValue: '25' },
+        expectedProfit: { doubleValue: expectedProfit },
         status: { stringValue: 'Pending' },
         idempotencyKey: { stringValue: idempotencyKey },
         createdAt: { timestampValue: nowIso },
@@ -558,6 +624,9 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
       success: true,
       orderId,
       totalAmount,
+      providerCost: lockedProviderCost,
+      expectedProfit,
+      markupPercent: 25,
       remainingBalance: newBalance,
       status: 'Pending',
     },
@@ -656,6 +725,252 @@ async function handleProviderProxy(request: Request, env: Env, action: string): 
   return jsonResponse(data, upstreamRes.status);
 }
 
+async function handleGetPricingConfig(_request: Request, env: Env): Promise<Response> {
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  let exchangeRate = DEFAULT_USD_INR_RATE;
+  let lastSyncedAt: string | null = null;
+
+  if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      const res = await firestoreRequest(projectId, saToken, '/settings/pricing');
+      if (res.ok) {
+        const doc = (await res.json()) as { fields?: Record<string, FirestoreValue> };
+        const rate = Number(readFirestoreValue(doc.fields?.usdInrRate));
+        if (rate > 0) exchangeRate = rate;
+        lastSyncedAt = String(readFirestoreValue(doc.fields?.lastSyncedAt) || '') || null;
+      }
+    } catch (err) {
+      console.warn('[Worker] Get pricing config warning:', err);
+    }
+  }
+
+  return jsonResponse({
+    usdInrRate: exchangeRate,
+    markupPercent: MARKUP_PERCENT,
+    markupMultiplier: 1.25,
+    lastSyncedAt,
+  });
+}
+
+async function handlePricingSync(request: Request, env: Env): Promise<Response> {
+  await verifyAdminCaller(request, env);
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: 'FIREBASE_SERVICE_ACCOUNT_JSON secret required for pricing sync' }, 503);
+  }
+
+  const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+
+  // 1. Get current exchange rate
+  let exchangeRate = DEFAULT_USD_INR_RATE;
+  const pRes = await firestoreRequest(projectId, saToken, '/settings/pricing');
+  if (pRes.ok) {
+    const pDoc = (await pRes.json()) as { fields?: Record<string, FirestoreValue> };
+    const rateVal = Number(readFirestoreValue(pDoc.fields?.usdInrRate));
+    if (rateVal > 0) exchangeRate = rateVal;
+  }
+
+  // 2. Fetch live services from NotPanel API
+  const apiUrl = env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
+  const apiKey = env.PROVIDER_API_KEY || 'np_live_43a083ac782905471ac3698900e98a77';
+
+  const remoteMap = new Map<string, number>();
+  try {
+    const upstreamRes = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ key: apiKey, action: 'services' }).toString(),
+    });
+    if (upstreamRes.ok) {
+      const remoteServices = (await upstreamRes.json()) as any[];
+      if (Array.isArray(remoteServices)) {
+        for (const s of remoteServices) {
+          const r = Number(s.rate);
+          if (s.service && !isNaN(r) && r > 0) {
+            remoteMap.set(String(s.service), r);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[PricingSync] Direct NotPanel API fetch notice:', err);
+  }
+
+  // 3. Query all services from Firestore
+  const listRes = await firestoreRequest(projectId, saToken, '/services');
+  let updatedCount = 0;
+  const nowIso = new Date().toISOString();
+
+  if (listRes.ok) {
+    const listData = (await listRes.json()) as {
+      documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
+    };
+    const docs = listData.documents || [];
+    for (const doc of docs) {
+      const docPath = doc.name.split('/documents')[1];
+      const extId = String(readFirestoreValue(doc.fields?.externalServiceId) || '');
+      const currentRateUSD = Number(readFirestoreValue(doc.fields?.providerRateUSD) || 0);
+
+      const newRateUSD =
+        (extId && remoteMap.has(extId))
+          ? remoteMap.get(extId)!
+          : (currentRateUSD > 0
+              ? currentRateUSD
+              : (extId && KNOWN_NOTPANEL_RATES[extId] ? KNOWN_NOTPANEL_RATES[extId] : 0));
+
+      if (newRateUSD > 0) {
+        const pricing = calculateServicePricing(newRateUSD, exchangeRate);
+        await firestoreRequest(
+          projectId,
+          saToken,
+          `${docPath}?updateMask.fieldPaths=providerRateUSD&updateMask.fieldPaths=providerCost&updateMask.fieldPaths=pricePer1000&updateMask.fieldPaths=markupPercent&updateMask.fieldPaths=lastRateSyncAt&updateMask.fieldPaths=updatedAt`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              fields: {
+                providerRateUSD: { doubleValue: newRateUSD },
+                providerCost: { doubleValue: pricing.providerCostPer1000INR },
+                pricePer1000: { doubleValue: pricing.sellingPricePer1000INR },
+                markupPercent: { integerValue: '25' },
+                lastRateSyncAt: { timestampValue: nowIso },
+                updatedAt: { timestampValue: nowIso },
+              },
+            }),
+          }
+        );
+        updatedCount++;
+      }
+    }
+  }
+
+  // 4. Update /settings/pricing
+  await firestoreRequest(
+    projectId,
+    saToken,
+    '/settings/pricing?updateMask.fieldPaths=lastSyncedAt&updateMask.fieldPaths=usdInrRate&updateMask.fieldPaths=markupPercent&updateMask.fieldPaths=updatedAt',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        fields: {
+          usdInrRate: { doubleValue: exchangeRate },
+          markupPercent: { integerValue: '25' },
+          lastSyncedAt: { timestampValue: nowIso },
+          updatedAt: { timestampValue: nowIso },
+        },
+      }),
+    }
+  );
+
+  return jsonResponse({
+    success: true,
+    message: `Synchronized ${updatedCount} services with live NotPanel provider rates at USD/INR ${exchangeRate}.`,
+    updatedCount,
+    exchangeRate,
+    lastSyncedAt: nowIso,
+  });
+}
+
+async function handlePricingRecalculate(request: Request, env: Env): Promise<Response> {
+  await verifyAdminCaller(request, env);
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: 'FIREBASE_SERVICE_ACCOUNT_JSON secret required for price recalculation' }, 503);
+  }
+
+  const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const body = (await request.json().catch(() => ({}))) as { usdInrRate?: number };
+  let exchangeRate = Number(body.usdInrRate) || 0;
+
+  if (exchangeRate <= 0) {
+    const pRes = await firestoreRequest(projectId, saToken, '/settings/pricing');
+    if (pRes.ok) {
+      const pDoc = (await pRes.json()) as { fields?: Record<string, FirestoreValue> };
+      exchangeRate = Number(readFirestoreValue(pDoc.fields?.usdInrRate)) || DEFAULT_USD_INR_RATE;
+    } else {
+      exchangeRate = DEFAULT_USD_INR_RATE;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+
+  // Update /settings/pricing
+  await firestoreRequest(
+    projectId,
+    saToken,
+    '/settings/pricing?updateMask.fieldPaths=usdInrRate&updateMask.fieldPaths=markupPercent&updateMask.fieldPaths=updatedAt',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        fields: {
+          usdInrRate: { doubleValue: exchangeRate },
+          markupPercent: { integerValue: '25' },
+          updatedAt: { timestampValue: nowIso },
+        },
+      }),
+    }
+  );
+
+  // Recalculate all services in Firestore
+  const listRes = await firestoreRequest(projectId, saToken, '/services');
+  let recalculatedCount = 0;
+
+  if (listRes.ok) {
+    const listData = (await listRes.json()) as {
+      documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
+    };
+    const docs = listData.documents || [];
+    for (const doc of docs) {
+      const docPath = doc.name.split('/documents')[1];
+      const extId = String(readFirestoreValue(doc.fields?.externalServiceId) || '');
+      let rateUSD = Number(readFirestoreValue(doc.fields?.providerRateUSD) || 0);
+      if (rateUSD <= 0 && extId && KNOWN_NOTPANEL_RATES[extId]) {
+        rateUSD = KNOWN_NOTPANEL_RATES[extId];
+      }
+
+      let costINR = Number(readFirestoreValue(doc.fields?.providerCost) || 0);
+      let newCostINR = costINR;
+      let newSellingPriceINR = 0;
+
+      if (rateUSD > 0) {
+        const pricing = calculateServicePricing(rateUSD, exchangeRate);
+        newCostINR = pricing.providerCostPer1000INR;
+        newSellingPriceINR = pricing.sellingPricePer1000INR;
+      } else if (costINR > 0) {
+        newSellingPriceINR = ceilTo2Decimals(costINR * 1.25);
+      }
+
+      if (newSellingPriceINR > 0) {
+        await firestoreRequest(
+          projectId,
+          saToken,
+          `${docPath}?updateMask.fieldPaths=pricePer1000&updateMask.fieldPaths=providerCost&updateMask.fieldPaths=providerRateUSD&updateMask.fieldPaths=markupPercent&updateMask.fieldPaths=updatedAt`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              fields: {
+                pricePer1000: { doubleValue: newSellingPriceINR },
+                providerCost: { doubleValue: newCostINR },
+                providerRateUSD: { doubleValue: rateUSD },
+                markupPercent: { integerValue: '25' },
+                updatedAt: { timestampValue: nowIso },
+              },
+            }),
+          }
+        );
+        recalculatedCount++;
+      }
+    }
+  }
+
+  return jsonResponse({
+    success: true,
+    message: `Recalculated prices for ${recalculatedCount} services at USD/INR ${exchangeRate} with 25% profit markup.`,
+    recalculatedCount,
+    exchangeRate,
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -682,6 +997,19 @@ export default {
       return handleCreateOrder(request, env);
     }
 
+    // Centralized Pricing Endpoints
+    if (url.pathname === '/api/pricing/config' && request.method === 'GET') {
+      return handleGetPricingConfig(request, env);
+    }
+
+    if (url.pathname === '/api/pricing/sync' && request.method === 'POST') {
+      return handlePricingSync(request, env);
+    }
+
+    if (url.pathname === '/api/pricing/recalculate' && request.method === 'POST') {
+      return handlePricingRecalculate(request, env);
+    }
+
     // Upstream Provider (NotPanel) Endpoints
     if (url.pathname === '/api/provider/balance') {
       return handleProviderProxy(request, env, 'balance');
@@ -701,5 +1029,23 @@ export default {
 
     // Pass all other traffic to static assets handler (SPA routing)
     return env.ASSETS.fetch(request);
+  },
+
+  /**
+   * Periodic background cron handler: automatically syncs provider rates and recalculates prices
+   */
+  async scheduled(_controller: any, env: Env, ctx: any): Promise<void> {
+    try {
+      const mockReq = new Request('https://edge.internal/api/pricing/sync', {
+        method: 'POST',
+        headers: { 'X-Scheduled-Worker': 'true' },
+      });
+      // Run background sync if service account is provisioned
+      if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+        ctx.waitUntil(handlePricingSync(mockReq, env).catch((err) => console.error('[Cron] Rate sync error:', err)));
+      }
+    } catch (err) {
+      console.error('[Worker Cron] Scheduled event failure:', err);
+    }
   },
 };

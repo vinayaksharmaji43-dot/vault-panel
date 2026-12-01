@@ -26,14 +26,17 @@ export interface ServiceDoc {
   name: string;
   category: string;
   description: string;
-  pricePer1000: number;
+  pricePer1000: number; // Selling price in INR per 1,000 units (Provider Cost * 1.25)
   minQuantity: number;
   maxQuantity: number;
   approved: boolean;
   active: boolean;
   providerId?: string;
-  providerCost?: number;
+  providerCost?: number; // Provider cost in INR per 1,000 units
+  providerRateUSD?: number; // Raw provider rate in USD per 1,000 units from NotPanel API
   externalServiceId?: string;
+  markupPercent?: number; // 25
+  lastRateSyncAt?: string;
 }
 
 export interface WalletDoc {
@@ -55,6 +58,11 @@ export interface OrderDoc {
   target: string;
   quantity: number;
   totalAmount: number;
+  providerCost?: number;
+  providerRateUSD?: number;
+  exchangeRate?: number;
+  expectedProfit?: number;
+  markupPercent?: number;
   status: OrderStatus;
   idempotencyKey?: string;
   createdAt?: Timestamp | string | null;

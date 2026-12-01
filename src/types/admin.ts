@@ -63,6 +63,10 @@ export interface AdminOrderDoc {
   quantity: number;
   totalAmount: number;
   providerCost?: number;
+  providerRateUSD?: number;
+  exchangeRate?: number;
+  expectedProfit?: number;
+  markupPercent?: number;
   providerOrderId?: string;
   status: OrderStatus;
   providerStatus?: string;

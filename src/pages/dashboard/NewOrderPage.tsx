@@ -14,6 +14,12 @@ import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import { fetchApprovedServices } from '../../lib/servicesManager';
+import {
+  calculateOrderPricing,
+  calculateOrderPricingFromINR,
+  getPricingConfig,
+  DEFAULT_USD_INR_RATE,
+} from '../../lib/pricing';
 import type { ServiceDoc, WalletDoc } from '../../types/dashboard';
 
 export const NewOrderPage: React.FC = () => {
@@ -32,6 +38,7 @@ export const NewOrderPage: React.FC = () => {
   const [quantity, setQuantity] = useState<string>('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
+  const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_USD_INR_RATE);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -43,13 +50,17 @@ export const NewOrderPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [loadedServices, walletSnap] = await Promise.all([
+        const [loadedServices, walletSnap, pricingConfig] = await Promise.all([
           fetchApprovedServices(),
           getDoc(doc(db, 'wallets', user.uid)),
+          getPricingConfig().catch(() => ({ usdInrRate: DEFAULT_USD_INR_RATE })),
         ]);
 
         if (!active) return;
         setServices(loadedServices);
+        if (pricingConfig?.usdInrRate) {
+          setExchangeRate(pricingConfig.usdInrRate);
+        }
 
         if (walletSnap.exists()) {
           const w = walletSnap.data() as WalletDoc;
@@ -82,9 +93,20 @@ export const NewOrderPage: React.FC = () => {
   const currentService = services.find((s) => s.id === selectedServiceId) || null;
 
   const qtyNum = Number(quantity) || 0;
-  const estimatedTotal = currentService
-    ? Math.round(((currentService.pricePer1000 / 1000) * qtyNum) * 100) / 100
-    : 0;
+
+  // Centralized Pricing Rule: Selling Price = Provider Cost × 1.25 (rounded UP to 2 decimal places)
+  const orderPricing = currentService
+    ? (currentService.providerRateUSD
+        ? calculateOrderPricing(currentService.providerRateUSD, qtyNum, exchangeRate)
+        : calculateOrderPricingFromINR(
+            currentService.providerCost || (currentService.pricePer1000 / 1.25),
+            qtyNum,
+            0,
+            exchangeRate
+          ))
+    : null;
+
+  const estimatedTotal = orderPricing ? orderPricing.sellingPrice : 0;
 
   const handleCategoryChange = (cat: string) => {
     setSelectedCategory(cat);
@@ -307,7 +329,7 @@ export const NewOrderPage: React.FC = () => {
           <div className="flex items-center justify-between text-slate-400">
             <span>Service Price (per 1,000):</span>
             <span className="font-semibold text-slate-200">
-              {currentService ? formatCurrency(currentService.pricePer1000) : '$0.00'}
+              {currentService ? formatCurrency(currentService.pricePer1000) : formatCurrency(0)}
             </span>
           </div>
           <div className="flex items-center justify-between border-t border-slate-800 pt-2">

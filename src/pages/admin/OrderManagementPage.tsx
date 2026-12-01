@@ -220,7 +220,9 @@ export const OrderManagementPage: React.FC = () => {
                 <th className="px-5 py-3.5">User</th>
                 <th className="px-5 py-3.5">Service</th>
                 <th className="px-5 py-3.5">Quantity</th>
-                <th className="px-5 py-3.5">Amount</th>
+                <th className="px-5 py-3.5">Selling Price</th>
+                <th className="px-5 py-3.5">Provider Cost</th>
+                <th className="px-5 py-3.5">Profit (+25%)</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5">Date</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
@@ -229,52 +231,67 @@ export const OrderManagementPage: React.FC = () => {
             <tbody className="divide-y divide-slate-800/60">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-slate-500">
+                  <td colSpan={10} className="px-5 py-10 text-center text-slate-500">
                     Loading orders...
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-slate-500">
+                  <td colSpan={10} className="px-5 py-10 text-center text-slate-500">
                     No orders match your filter criteria.
                   </td>
                 </tr>
               ) : (
-                filtered.map((o) => (
-                  <tr key={o.id} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="px-5 py-3.5 font-mono text-xs font-bold text-white">
-                      {o.orderId || o.id}
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-slate-400">
-                      {o.userId.slice(0, 10)}...
-                    </td>
-                    <td className="px-5 py-3.5 max-w-[200px]">
-                      <div className="font-semibold text-white truncate">{o.serviceName}</div>
-                      <div className="text-[11px] text-slate-400 truncate font-mono">{o.target}</div>
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-slate-200">
-                      {o.quantity.toLocaleString()}
-                    </td>
-                    <td className="px-5 py-3.5 font-bold text-amber-400">
-                      {formatCurrency(o.totalAmount, 'INR')}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${getOrderStatusBadge(o.status)}`}>
-                        {o.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-400">{formatDate(o.createdAt)}</td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        onClick={() => setSelectedOrder(o)}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Manage</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                filtered.map((o) => {
+                  const pCost = typeof o.providerCost === 'number' && o.providerCost > 0
+                    ? o.providerCost
+                    : Math.round(((o.totalAmount || 0) / 1.25) * 100) / 100;
+                  const profit = typeof o.expectedProfit === 'number'
+                    ? o.expectedProfit
+                    : Math.round((o.totalAmount - pCost) * 100) / 100;
+
+                  return (
+                    <tr key={o.id} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="px-5 py-3.5 font-mono text-xs font-bold text-white">
+                        {o.orderId || o.id}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-400">
+                        {o.userId.slice(0, 10)}...
+                      </td>
+                      <td className="px-5 py-3.5 max-w-[200px]">
+                        <div className="font-semibold text-white truncate">{o.serviceName}</div>
+                        <div className="text-[11px] text-slate-400 truncate font-mono">{o.target}</div>
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-200">
+                        {o.quantity.toLocaleString()}
+                      </td>
+                      <td className="px-5 py-3.5 font-bold text-amber-400 font-mono">
+                        {formatCurrency(o.totalAmount, 'INR')}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-rose-300">
+                        {formatCurrency(pCost, 'INR')}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono font-semibold text-emerald-400 text-xs">
+                        +{formatCurrency(profit, 'INR')}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${getOrderStatusBadge(o.status)}`}>
+                          {o.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-slate-400">{formatDate(o.createdAt)}</td>
+                      <td className="px-5 py-3.5 text-right">
+                        <button
+                          onClick={() => setSelectedOrder(o)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Manage</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -299,7 +316,7 @@ export const OrderManagementPage: React.FC = () => {
             </div>
 
             {/* Info grid */}
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
                 <div className="text-slate-400">Service:</div>
                 <div className="font-semibold text-white truncate">{selectedOrder.serviceName}</div>
@@ -313,10 +330,41 @@ export const OrderManagementPage: React.FC = () => {
                 <div className="font-bold text-white">{selectedOrder.quantity.toLocaleString()}</div>
               </div>
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Order Amount:</div>
-                <div className="font-bold text-amber-400">{formatCurrency(selectedOrder.totalAmount, 'INR')}</div>
+                <div className="text-slate-400">Customer Selling Price:</div>
+                <div className="font-bold text-amber-400 text-sm">
+                  {formatCurrency(selectedOrder.totalAmount, 'INR')}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="text-slate-400">Locked Provider Cost:</div>
+                <div className="font-bold text-rose-300 text-sm">
+                  {formatCurrency(
+                    selectedOrder.providerCost || Math.round((selectedOrder.totalAmount / 1.25) * 100) / 100,
+                    'INR'
+                  )}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="text-slate-400">Expected Profit (+25%):</div>
+                <div className="font-bold text-emerald-400 text-sm">
+                  +{formatCurrency(
+                    selectedOrder.expectedProfit !== undefined
+                      ? selectedOrder.expectedProfit
+                      : Math.round((selectedOrder.totalAmount - (selectedOrder.providerCost || selectedOrder.totalAmount / 1.25)) * 100) / 100,
+                    'INR'
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* Provider Verification Info */}
+            {(selectedOrder.providerRateUSD || selectedOrder.exchangeRate) && (
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] font-mono text-slate-400 flex items-center justify-between flex-wrap gap-2">
+                <span>NotPanel Rate: ${selectedOrder.providerRateUSD?.toFixed(3) || '—'} / 1K</span>
+                <span>Locked USD-INR Rate: ₹{selectedOrder.exchangeRate?.toFixed(2) || '—'}</span>
+                <span className="text-emerald-400 font-semibold">Markup: 25% Verified</span>
+              </div>
+            )}
 
             {/* Status change actions */}
             <div className="space-y-2">

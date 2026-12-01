@@ -54,7 +54,10 @@ export const ReportsAnalyticsPage: React.FC = () => {
 
   filteredOrders.forEach((o) => {
     const amt = o.totalAmount || 0;
-    const cost = o.providerCost || amt * 0.6;
+    const cost =
+      typeof o.providerCost === 'number' && o.providerCost > 0
+        ? o.providerCost
+        : Math.round((amt / 1.25) * 100) / 100;
 
     if (o.status === 'Completed') {
       completedCount++;
