@@ -11,10 +11,11 @@ import {
   collection,
   getDocs,
   doc,
-  updateDoc,
+  writeBatch,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
@@ -39,6 +40,15 @@ interface PricingRow extends ServiceDoc {
   providerCost: number;
   expectedProfit?: number;
   grossMarginPercent?: number;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error('Operation timed out')), ms)
+    ),
+  ]);
 }
 
 export const PricingProfitPage: React.FC = () => {
@@ -74,11 +84,15 @@ export const PricingProfitPage: React.FC = () => {
       setExchangeRate(String(activeRate));
       setLastSyncedAt(config.lastSyncedAt || null);
 
-      // 2. Fetch Services from Firestore
-      const sSnap = await getDocs(collection(db, 'services'));
+      // 2. Fetch Services & Orders concurrently with fast timeouts
+      const [sSnap, oSnap] = await Promise.all([
+        withTimeout(getDocs(collection(db, 'services')), 2500).catch(() => null),
+        withTimeout(getDocs(collection(db, 'orders')), 2500).catch(() => null),
+      ]);
+
       let rows: PricingRow[] = [];
 
-      sSnap.forEach((d) => {
+      sSnap?.forEach((d) => {
         const s = { id: d.id, ...d.data() } as ServiceDoc;
         const extId = s.externalServiceId || '';
         const core = extId ? NOTPANEL_CORE_MAP.get(extId) : null;
@@ -124,13 +138,12 @@ export const PricingProfitPage: React.FC = () => {
 
       setServices(rows);
 
-      // 3. Fetch Orders for Realized Financial Aggregates
-      const oSnap = await getDocs(collection(db, 'orders'));
+      // 3. Process Orders for Realized Financial Aggregates
       let rev = 0;
       let cost = 0;
       let ref = 0;
 
-      oSnap.forEach((d) => {
+      oSnap?.forEach((d) => {
         const o = d.data();
         if (o.status === 'Completed' || o.status === 'Processing') {
           rev += o.totalAmount || 0;
@@ -176,20 +189,23 @@ export const PricingProfitPage: React.FC = () => {
 
     setSavingRate(true);
     try {
-      // 1. Try server-side worker recalculate endpoint
+      // 1. Try server-side worker recalculate endpoint (verify JSON content-type so static SPA HTML isn't treated as API)
       let serverUpdated = false;
       if (user) {
         try {
           const idToken = await user.getIdToken();
-          const res = await fetch('/api/pricing/recalculate', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({ usdInrRate: rateNum }),
-          });
-          if (res.ok) {
+          const res = await withTimeout(
+            fetch('/api/pricing/recalculate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ usdInrRate: rateNum }),
+            }),
+            3000
+          );
+          if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
             serverUpdated = true;
           }
         } catch {}
@@ -198,22 +214,60 @@ export const PricingProfitPage: React.FC = () => {
       // 2. Persist to Firestore & Supabase settings
       await savePricingConfig({ usdInrRate: rateNum });
 
-      // 3. Client-side update for loaded services to guarantee instant sync
+      // 3. Batch-update loaded services in Firestore & Supabase
       if (!serverUpdated) {
+        const nowIso = new Date().toISOString();
+        const batch = writeBatch(db);
+        const sbRows: any[] = [];
+        let batchCount = 0;
+
         for (const s of services) {
           const rateUSD = s.providerRateUSD || (s.externalServiceId ? NOTPANEL_CORE_MAP.get(s.externalServiceId)?.rateUSD : 0);
           if (rateUSD && rateUSD > 0) {
             const pricing = calculateServicePricing(rateUSD, rateNum);
-            try {
-              await updateDoc(doc(db, 'services', s.id), {
+            batch.set(
+              doc(db, 'services', s.id),
+              {
                 providerRateUSD: rateUSD,
                 providerCost: pricing.providerCostPer1000INR,
                 pricePer1000: pricing.sellingPricePer1000INR,
                 markupPercent: MARKUP_PERCENT,
                 updatedAt: serverTimestamp(),
-              });
-            } catch {}
+              },
+              { merge: true }
+            );
+            batchCount++;
+            sbRows.push({
+              id: s.id,
+              name: s.name,
+              category: s.category,
+              description: s.description || '',
+              price_per_1000: pricing.sellingPricePer1000INR,
+              min_quantity: s.minQuantity,
+              max_quantity: s.maxQuantity,
+              approved: s.approved,
+              active: s.active,
+              updated_at: nowIso,
+            });
           }
+        }
+
+        const saves: Promise<any>[] = [];
+        if (batchCount > 0) {
+          saves.push(withTimeout(batch.commit(), 4000));
+        }
+        if (sbRows.length > 0) {
+          saves.push(
+            withTimeout(
+              Promise.resolve(supabase.from('services').upsert(sbRows, { onConflict: 'id' })).then(({ error }) => {
+                if (error) throw new Error(error.message);
+              }),
+              4000
+            )
+          );
+        }
+        if (saves.length > 0) {
+          await Promise.any(saves).catch(() => {});
         }
       }
 
@@ -234,53 +288,82 @@ export const PricingProfitPage: React.FC = () => {
   const handleSyncNotPanelRates = async () => {
     setSyncingRates(true);
     try {
-      let syncedCount = 0;
       const rateNum = parseFloat(exchangeRate) || DEFAULT_USD_INR_RATE;
 
-      // 1. Try Worker API endpoint
+      // 1. Try Worker API endpoint (only accept real JSON responses)
       if (user) {
         try {
           const idToken = await user.getIdToken();
-          const res = await fetch('/api/pricing/sync', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${idToken}`,
-            },
-          });
-          if (res.ok) {
+          const res = await withTimeout(
+            fetch('/api/pricing/sync', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+              },
+            }),
+            3500
+          );
+          if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
             const data = await res.json();
-            showToast('success', data.message || 'Rates synced from NotPanel.');
+            clearServicesCache();
+            showToast('success', data.message || 'Rates synced from provider.');
             fetchPricingData();
             return;
           }
         } catch {}
       }
 
-      // 2. Client-side fallback sync
+      // 2. Client-side atomic batch sync
+      const nowIso = new Date().toISOString();
       const fallbackList = buildCoreServicesList(rateNum);
+      const batch = writeBatch(db);
       for (const s of fallbackList) {
-        try {
-          await updateDoc(doc(db, 'services', s.id), {
-            providerRateUSD: s.providerRateUSD,
-            providerCost: s.providerCost,
-            pricePer1000: s.pricePer1000,
-            markupPercent: MARKUP_PERCENT,
-            lastRateSyncAt: new Date().toISOString(),
+        batch.set(
+          doc(db, 'services', s.id),
+          {
+            ...s,
+            lastRateSyncAt: nowIso,
             updatedAt: serverTimestamp(),
-          });
-          syncedCount++;
-        } catch {}
+          },
+          { merge: true }
+        );
       }
+
+      const fsSave = withTimeout(batch.commit(), 4000);
+      const sbSave = withTimeout(
+        Promise.resolve(
+          supabase.from('services').upsert(
+            fallbackList.map((s) => ({
+              id: s.id,
+              name: s.name,
+              category: s.category,
+              description: s.description,
+              price_per_1000: s.pricePer1000,
+              min_quantity: s.minQuantity,
+              max_quantity: s.maxQuantity,
+              approved: true,
+              active: true,
+              updated_at: nowIso,
+            })),
+            { onConflict: 'id' }
+          )
+        ).then(({ error }) => {
+          if (error) throw new Error(error.message);
+        }),
+        4000
+      );
+
+      await Promise.any([fsSave, sbSave]).catch(() => {});
 
       await savePricingConfig({
         usdInrRate: rateNum,
-        lastSyncedAt: new Date().toISOString(),
+        lastSyncedAt: nowIso,
       });
 
       clearServicesCache();
       showToast(
         'success',
-        `Synchronized rates for verified NotPanel services at ₹${rateNum.toFixed(2)}/USD with 25% markup.`
+        `Synchronized rates for ${fallbackList.length} services at ₹${rateNum.toFixed(2)}/USD with 25% markup.`
       );
       fetchPricingData();
     } catch (err: any) {

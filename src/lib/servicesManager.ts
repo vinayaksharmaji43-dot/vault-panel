@@ -1,4 +1,4 @@
-import { collection, query, where, getDocs, doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { supabase } from './supabase';
 import {
@@ -392,7 +392,6 @@ export async function publishNotPanelServicesToDatabase(): Promise<{
   count: number;
   error?: string;
 }> {
-  let count = 0;
   try {
     const config = await getPricingConfig().catch(() => ({
       usdInrRate: DEFAULT_USD_INR_RATE,
@@ -400,54 +399,54 @@ export async function publishNotPanelServicesToDatabase(): Promise<{
     }));
     const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
     const servicesToPublish = buildCoreServicesList(exchangeRate);
+    const nowIso = new Date().toISOString();
 
-    // 1. Save to Firestore
+    // 1. Atomic Firestore batch commit (single roundtrip instead of 13 sequential writes)
+    const batch = writeBatch(db);
     for (const s of servicesToPublish) {
-      try {
-        await setDoc(
-          doc(db, 'services', s.id),
-          {
-            ...s,
-            updatedAt: serverTimestamp(),
-            createdAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-        count++;
-      } catch (err) {
-        console.warn(`Firestore save notice for ${s.id}:`, err);
-      }
-    }
-
-    // 2. Save to Supabase
-    try {
-      await supabase.from('services').upsert(
-        servicesToPublish.map((s) => ({
-          id: s.id,
-          name: s.name,
-          category: s.category,
-          description: s.description,
-          price_per_1000: s.pricePer1000,
-          provider_cost: s.providerCost,
-          provider_rate_usd: s.providerRateUSD,
-          external_service_id: s.externalServiceId,
-          min_quantity: s.minQuantity,
-          max_quantity: s.maxQuantity,
-          approved: true,
-          active: true,
-          provider_id: 'prov_notpanel_v3',
-          updated_at: new Date().toISOString(),
-          created_at: new Date().toISOString(),
-        })),
-        { onConflict: 'id' }
+      batch.set(
+        doc(db, 'services', s.id),
+        {
+          ...s,
+          updatedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
       );
-    } catch (sbErr) {
-      console.warn('Supabase services sync notice:', sbErr);
     }
+    const firestoreBatchSave = withTimeout(batch.commit(), 4000);
+
+    // 2. Bulk upsert to Supabase using guaranteed schema columns
+    const supabaseBulkSave = withTimeout(
+      Promise.resolve(
+        supabase.from('services').upsert(
+          servicesToPublish.map((s) => ({
+            id: s.id,
+            name: s.name,
+            category: s.category,
+            description: s.description,
+            price_per_1000: s.pricePer1000,
+            min_quantity: s.minQuantity,
+            max_quantity: s.maxQuantity,
+            approved: true,
+            active: true,
+            updated_at: nowIso,
+            created_at: nowIso,
+          })),
+          { onConflict: 'id' }
+        )
+      ).then(({ error }) => {
+        if (error) throw new Error(error.message);
+      }),
+      4000
+    );
+
+    await Promise.any([firestoreBatchSave, supabaseBulkSave]);
 
     clearServicesCache();
-    return { success: true, count };
+    return { success: true, count: servicesToPublish.length };
   } catch (err: any) {
-    return { success: false, count, error: err.message || 'Publishing failed' };
+    const detail = err?.errors?.[0]?.message || err?.message || 'Publishing failed';
+    return { success: false, count: 0, error: detail };
   }
 }

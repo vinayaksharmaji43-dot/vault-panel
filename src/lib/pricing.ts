@@ -119,30 +119,35 @@ export async function savePricingConfig(
       throw new Error('USD-INR exchange rate must be a positive number.');
     }
 
-    // Save to Firestore
-    try {
-      await setDoc(
+    // Save to Firestore and Supabase in parallel with fast timeout
+    const fsSave = withTimeout(
+      setDoc(
         doc(db, 'settings', 'pricing'),
         {
           ...updated,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
-      );
-    } catch (fsErr) {
-      console.warn('[Pricing] Firestore save warning:', fsErr);
-    }
+      ),
+      3500
+    );
 
-    // Save to Supabase
-    try {
-      await supabase.from('admin_settings').upsert({
-        key: 'pricing',
-        value: updated,
-        updated_at: new Date().toISOString(),
-      });
-    } catch (sbErr) {
-      console.warn('[Pricing] Supabase save warning:', sbErr);
-    }
+    const sbSave = withTimeout(
+      Promise.resolve(
+        supabase.from('admin_settings').upsert({
+          key: 'pricing',
+          value: updated,
+          updated_at: new Date().toISOString(),
+        })
+      ).then(({ error }) => {
+        if (error) throw new Error(error.message);
+      }),
+      3500
+    );
+
+    await Promise.any([fsSave, sbSave]).catch((err) => {
+      console.warn('[Pricing] Save warning:', err);
+    });
 
     cachedPricingConfig = updated;
     lastConfigFetchTime = Date.now();

@@ -180,6 +180,13 @@ export const NewOrderPage: React.FC = () => {
         }),
       });
 
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          'Server-side order API (/api/orders/create) is unavailable on static hosting. Please deploy via Cloudflare Workers.'
+        );
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         orderId?: string;

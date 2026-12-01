@@ -11,14 +11,15 @@ import {
   collection,
   getDocs,
   doc,
-  setDoc,
   updateDoc,
+  writeBatch,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
 import { fetchNotPanelServices } from '../../lib/notpanelApi';
+import { clearServicesCache } from '../../lib/servicesManager';
 import {
   calculateServicePricing,
   getPricingConfig,
@@ -26,6 +27,15 @@ import {
   MARKUP_PERCENT,
 } from '../../lib/pricing';
 import type { ImportedService } from '../../types/admin';
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error('Operation timed out')), ms)
+    ),
+  ]);
+}
 
 export const ImportServicesPage: React.FC = () => {
   const [importedServices, setImportedServices] = useState<ImportedService[]>([]);
@@ -45,7 +55,7 @@ export const ImportServicesPage: React.FC = () => {
   const fetchImported = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'importedServices'));
+      const snap = await withTimeout(getDocs(collection(db, 'importedServices')), 3000);
       const list: ImportedService[] = [];
       snap.forEach((d) => list.push({ id: d.id, ...d.data() } as ImportedService));
       setImportedServices(list);
@@ -66,7 +76,7 @@ export const ImportServicesPage: React.FC = () => {
     try {
       let remoteServices: any[] = [];
       try {
-        remoteServices = await fetchNotPanelServices(lang);
+        remoteServices = await withTimeout(fetchNotPanelServices(lang), 3500);
       } catch (e) {
         console.warn('[NotPanel] Direct API fetch fell back to verified catalog:', e);
       }
@@ -149,8 +159,9 @@ export const ImportServicesPage: React.FC = () => {
         }
       }
 
+      const batch = writeBatch(db);
       for (const item of servicesToImport) {
-        await setDoc(
+        batch.set(
           doc(db, 'importedServices', item.id!),
           {
             ...item,
@@ -160,8 +171,9 @@ export const ImportServicesPage: React.FC = () => {
           { merge: true }
         );
       }
+      await withTimeout(batch.commit(), 4500);
 
-      showToast('success', `Synced ${servicesToImport.length} verified services from NotPanel API.`);
+      showToast('success', `Synced ${servicesToImport.length} verified services.`);
       fetchImported();
     } catch (err: any) {
       showToast('error', 'Sync failed: ' + err.message);
@@ -186,15 +198,13 @@ export const ImportServicesPage: React.FC = () => {
 
   const handleApprove = async (service: ImportedService) => {
     try {
-      // 1. Mark importedService as Approved
-      await updateDoc(doc(db, 'importedServices', service.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'importedServices', service.id), {
         status: 'Approved',
         active: true,
         updatedAt: serverTimestamp(),
       });
-
-      // 2. Publish to customer-facing 'services' collection
-      await setDoc(
+      batch.set(
         doc(db, 'services', service.id),
         {
           id: service.id,
@@ -215,6 +225,8 @@ export const ImportServicesPage: React.FC = () => {
         },
         { merge: true }
       );
+      await withTimeout(batch.commit(), 4000);
+      clearServicesCache();
 
       showToast('success', `"${service.name}" approved and published to user portal.`);
       fetchImported();
@@ -226,14 +238,46 @@ export const ImportServicesPage: React.FC = () => {
   const handleBulkApprove = async () => {
     if (selectedIds.length === 0) return;
     try {
+      const batch = writeBatch(db);
+      let count = 0;
       for (const id of selectedIds) {
-        const item = importedServices.find((i) => i.id === id);
-        if (item) {
-          await handleApprove(item);
+        const service = importedServices.find((i) => i.id === id);
+        if (service) {
+          batch.update(doc(db, 'importedServices', service.id), {
+            status: 'Approved',
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(
+            doc(db, 'services', service.id),
+            {
+              id: service.id,
+              name: service.name,
+              category: service.category,
+              description: service.description,
+              pricePer1000: service.sellingPrice,
+              minQuantity: service.minQuantity,
+              maxQuantity: service.maxQuantity,
+              approved: true,
+              active: true,
+              providerId: service.providerId,
+              providerCost: service.providerCost,
+              providerRateUSD: (service as any).providerRateUSD,
+              externalServiceId: service.externalServiceId,
+              markupPercent: MARKUP_PERCENT,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          count++;
         }
       }
+      if (count > 0) {
+        await withTimeout(batch.commit(), 4500);
+        clearServicesCache();
+      }
       setSelectedIds([]);
-      showToast('success', `Bulk approved ${selectedIds.length} services.`);
+      showToast('success', `Bulk approved ${count} services.`);
       fetchImported();
     } catch (err: any) {
       showToast('error', 'Bulk approval error: ' + err.message);
@@ -243,13 +287,15 @@ export const ImportServicesPage: React.FC = () => {
   const handleBulkReject = async () => {
     if (selectedIds.length === 0) return;
     try {
+      const batch = writeBatch(db);
       for (const id of selectedIds) {
-        await updateDoc(doc(db, 'importedServices', id), {
+        batch.update(doc(db, 'importedServices', id), {
           status: 'Rejected',
           active: false,
           updatedAt: serverTimestamp(),
         });
       }
+      await withTimeout(batch.commit(), 4000);
       setSelectedIds([]);
       showToast('info', `${selectedIds.length} services marked as Rejected.`);
       fetchImported();

@@ -76,12 +76,36 @@ export const ManualServicesPage: React.FC = () => {
         2500
       ).catch(() => [] as ServiceDoc[]);
 
-      const list = await firestorePromise;
-      if (list.length === 0) {
+      const supabasePromise = withTimeout(
+        Promise.resolve(supabase.from('services').select('*')).then(({ data, error }) => {
+          if (error || !Array.isArray(data)) return [] as ServiceDoc[];
+          return data.map((d: any) => ({
+            id: d.id,
+            name: d.name,
+            category: d.category,
+            description: d.description || '',
+            pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
+            minQuantity: Number(d.min_quantity || d.minQuantity || 1),
+            maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
+            approved: Boolean(d.approved ?? true),
+            active: Boolean(d.active ?? true),
+            providerId: d.provider_id || d.providerId,
+          })) as ServiceDoc[];
+        }),
+        2500
+      ).catch(() => [] as ServiceDoc[]);
+
+      const [fsList, sbList] = await Promise.all([firestorePromise, supabasePromise]);
+      const mergedMap = new Map<string, ServiceDoc>();
+      for (const s of sbList) mergedMap.set(s.id, s);
+      for (const s of fsList) mergedMap.set(s.id, s);
+
+      const merged = Array.from(mergedMap.values());
+      if (merged.length === 0) {
         const fallback = await fetchApprovedServices();
         setServices(fallback);
       } else {
-        setServices(list);
+        setServices(merged);
       }
     } catch {
       const fallback = await fetchApprovedServices();
@@ -96,13 +120,13 @@ export const ManualServicesPage: React.FC = () => {
     try {
       const res = await publishNotPanelServicesToDatabase();
       if (res.success) {
-        showToast('success', `Published ${res.count} NotPanel services to user portal!`);
-        fetchServices();
+        showToast('success', `Published ${res.count} verified services to user portal!`);
+        await fetchServices();
       } else {
         showToast('error', res.error || 'Failed to publish services');
       }
     } catch (err: any) {
-      showToast('error', err.message);
+      showToast('error', err?.message || 'Publishing failed');
     } finally {
       setPublishing(false);
     }
