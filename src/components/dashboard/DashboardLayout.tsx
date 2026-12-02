@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -16,8 +16,11 @@ import {
   Menu,
   X,
   ExternalLink,
+  Plus,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { formatCurrency } from '../../lib/formatters';
+import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 
 const NAV_ITEMS = [
   { label: 'Overview', to: '/dashboard', icon: LayoutDashboard, end: true },
@@ -37,6 +40,38 @@ export const DashboardLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
+  const [walletCurrency, setWalletCurrency] = useState('INR');
+
+  const isOverviewPage =
+    location.pathname === '/dashboard' || location.pathname === '/dashboard/';
+
+  const syncHeaderWallet = useCallback(async () => {
+    if (!user) return;
+    try {
+      const { wallet } = await fetchUserWalletAndTransactions(user.uid);
+      setWalletBalance(Number(wallet.availableBalance || 0));
+      setWalletCurrency(wallet.currency || 'INR');
+    } catch {
+      // keep existing value on transient network errors
+    }
+  }, [user]);
+
+  useEffect(() => {
+    syncHeaderWallet();
+  }, [syncHeaderWallet, location.pathname]);
+
+  useEffect(() => {
+    const handleWalletEvent = () => {
+      syncHeaderWallet();
+    };
+    window.addEventListener('vault:wallet-updated', handleWalletEvent);
+    window.addEventListener('focus', handleWalletEvent);
+    return () => {
+      window.removeEventListener('vault:wallet-updated', handleWalletEvent);
+      window.removeEventListener('focus', handleWalletEvent);
+    };
+  }, [syncHeaderWallet]);
 
   const isAdmin =
     user?.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com' ||
@@ -196,7 +231,32 @@ export const DashboardLayout: React.FC = () => {
             </h1>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {!isOverviewPage && (
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <Link
+                  to="/dashboard/wallet"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-emerald-500/35 text-xs font-bold text-white transition-colors"
+                  title="Available Wallet Balance"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                  <span className="text-emerald-400 whitespace-nowrap">
+                    {walletBalance === null
+                      ? '₹...'
+                      : formatCurrency(walletBalance, walletCurrency)}
+                  </span>
+                </Link>
+
+                <Link
+                  to="/dashboard/wallet?addFunds=true"
+                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-xs font-bold text-white shadow-md shadow-emerald-600/20 transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>Add Funds</span>
+                </Link>
+              </div>
+            )}
+
             {isAdmin && (
               <Link
                 to="/admin"

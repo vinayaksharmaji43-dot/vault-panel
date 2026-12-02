@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Wallet,
   ArrowDownCircle,
@@ -60,7 +60,17 @@ export const WalletPage: React.FC = () => {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'Deposit' | 'Order'>('all');
 
   // Deposit flow state
-  const [showAddFunds, setShowAddFunds] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showAddFunds, setShowAddFunds] = useState(
+    () => searchParams.get('addFunds') === 'true'
+  );
+
+  useEffect(() => {
+    if (searchParams.get('addFunds') === 'true') {
+      setShowAddFunds(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const [amountInput, setAmountInput] = useState('100');
   const [depositMode, setDepositMode] = useState<'qr' | 'invoice'>('qr');
   const [generating, setGenerating] = useState(false);
