@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, X, Shield, ArrowRight, LogIn, Sparkles, LogOut, ShieldAlert } from 'lucide-react';
 import type { User } from '../lib/firebase';
 
@@ -18,6 +18,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     const handleScroll = () => {
@@ -27,18 +29,29 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  const navLinks = [
+  const navLinks: Array<{ label: string; href?: string; to?: string }> = [
     { label: 'Home', href: '#home' },
     { label: 'Services', href: '#services' },
+    { label: 'Digital Subscriptions', to: '/subscriptions' },
     { label: 'How It Works', href: '#how-it-works' },
     { label: 'About', href: '#about' },
   ];
 
-  const handleNavClick = (href: string) => {
+  const handleNavClick = (link: { href?: string; to?: string }) => {
     setMobileMenuOpen(false);
-    const element = document.querySelector(href);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth' });
+    if (link.to) {
+      navigate(link.to);
+      return;
+    }
+    if (link.href) {
+      if (location.pathname !== '/') {
+        navigate(`/${link.href}`);
+        return;
+      }
+      const element = document.querySelector(link.href);
+      if (element) {
+        element.scrollIntoView({ behavior: 'smooth' });
+      }
     }
   };
 
@@ -53,8 +66,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between">
           {/* Logo & Brand */}
-          <a
-            href="#home"
+          <Link
+            to="/"
             className="flex items-center gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-lg"
           >
             <div className="relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 shadow-md shadow-indigo-500/20 group-hover:shadow-indigo-500/40 transition-shadow duration-300">
@@ -70,23 +83,30 @@ export const Navbar: React.FC<NavbarProps> = ({
                 Digital Services Hub
               </span>
             </div>
-          </a>
+          </Link>
 
           {/* Desktop Navigation Links */}
           <nav className="hidden md:flex items-center gap-1 rounded-full bg-slate-900/60 border border-slate-800/80 p-1.5 backdrop-blur-sm">
-            {navLinks.map((link) => (
-              <a
-                key={link.label}
-                href={link.href}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleNavClick(link.href);
-                }}
-                className="px-4 py-2 text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800/70 rounded-full transition-all duration-200"
-              >
-                {link.label}
-              </a>
-            ))}
+            {navLinks.map((link) => {
+              const isActiveRoute = link.to && location.pathname.startsWith(link.to);
+              return (
+                <a
+                  key={link.label}
+                  href={link.to || link.href}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNavClick(link);
+                  }}
+                  className={`px-4 py-2 text-sm font-medium rounded-full transition-all duration-200 ${
+                    isActiveRoute
+                      ? 'bg-gradient-to-r from-indigo-600/80 to-cyan-600/80 text-white shadow-sm'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                  }`}
+                >
+                  {link.label}
+                </a>
+              );
+            })}
           </nav>
 
           {/* Action Buttons */}
@@ -191,10 +211,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             {navLinks.map((link) => (
               <a
                 key={link.label}
-                href={link.href}
+                href={link.to || link.href}
                 onClick={(e) => {
                   e.preventDefault();
-                  handleNavClick(link.href);
+                  handleNavClick(link);
                 }}
                 className="px-3 py-2.5 rounded-lg text-base font-medium text-slate-300 hover:text-white hover:bg-slate-900 transition-colors"
               >

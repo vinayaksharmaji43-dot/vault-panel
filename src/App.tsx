@@ -92,6 +92,33 @@ const AdminActivityLogsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminActivityLogsPage').then((m) => ({ default: m.AdminActivityLogsPage }))
 );
 
+// Digital Subscriptions Pages (Lazy loaded with auto-retry)
+const DigitalSubscriptionsPage = lazyWithRetry(() =>
+  import('./pages/subscriptions/DigitalSubscriptionsPage').then((m) => ({
+    default: m.DigitalSubscriptionsPage,
+  }))
+);
+const SubscriptionServiceDetailPage = lazyWithRetry(() =>
+  import('./pages/subscriptions/SubscriptionServiceDetailPage').then((m) => ({
+    default: m.SubscriptionServiceDetailPage,
+  }))
+);
+const MySubscriptionOrdersPage = lazyWithRetry(() =>
+  import('./pages/subscriptions/MySubscriptionOrdersPage').then((m) => ({
+    default: m.MySubscriptionOrdersPage,
+  }))
+);
+const AdminSubscriptionsPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminSubscriptionsPage').then((m) => ({
+    default: m.AdminSubscriptionsPage,
+  }))
+);
+const AdminSubscriptionOrdersPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminSubscriptionOrdersPage').then((m) => ({
+    default: m.AdminSubscriptionOrdersPage,
+  }))
+);
+
 const ViewFallback = () => (
   <div className="flex items-center justify-center min-h-[50vh] p-8">
     <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-400">
@@ -110,6 +137,24 @@ export function App() {
             <Routes>
             {/* Public Overview Page */}
             <Route path="/" element={<PublicOverviewPage />} />
+
+            {/* Public Digital Subscriptions Marketplace */}
+            <Route
+              path="/subscriptions"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <DigitalSubscriptionsPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/subscriptions/:slugOrId"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <SubscriptionServiceDetailPage />
+                </Suspense>
+              }
+            />
 
             {/* Dedicated Login & Google Registration Routes */}
             <Route path="/login" element={<LoginPage />} />
@@ -131,6 +176,30 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <AllServicesPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="subscriptions"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <DigitalSubscriptionsPage embedded />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="subscriptions/:slugOrId"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <SubscriptionServiceDetailPage embedded />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="subscription-orders"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <MySubscriptionOrdersPage />
                     </Suspense>
                   }
                 />
@@ -225,6 +294,22 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <ManualServicesPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="subscriptions"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminSubscriptionsPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="subscription-orders"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminSubscriptionOrdersPage />
                     </Suspense>
                   }
                 />

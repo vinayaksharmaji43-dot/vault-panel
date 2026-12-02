@@ -17,6 +17,10 @@ import {
   verifyFamPayDeposit,
 } from './src/lib/famappGateway.ts';
 import { createOrderWithSupabaseWallet } from './src/lib/orderEngine.ts';
+import {
+  dispatchSubscriptionRoute,
+  parseFileFromJsonOrBody,
+} from './src/lib/subscriptionsRouter.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -52,6 +56,7 @@ const FIREBASE_PROJECT_ID =
   process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'vault-panel-ca732';
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+const SUPABASE_JWT_SECRET = process.env.SUPABASE_JWT_SECRET || '';
 
 const JWK_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -135,7 +140,7 @@ function sendJson(res, status, data) {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
     'access-control-allow-headers': 'Content-Type, Authorization',
   });
   res.end(JSON.stringify(data));
@@ -194,10 +199,48 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
       res.writeHead(204, {
         'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
         'access-control-allow-headers': 'Content-Type, Authorization',
       });
       return res.end();
+    }
+
+    if (pathname.startsWith('/api/subscriptions/')) {
+      let cachedBodyText = null;
+      const getBodyText = async () => {
+        if (cachedBodyText === null) {
+          cachedBodyText = await readBody(req);
+        }
+        return cachedBodyText;
+      };
+      const result = await dispatchSubscriptionRoute({
+        method: req.method || 'GET',
+        pathname,
+        searchParams: reqUrl.searchParams,
+        env: {
+          supabaseUrl: SUPABASE_URL,
+          supabaseKey: SUPABASE_KEY,
+          supabaseJwtSecret: SUPABASE_JWT_SECRET,
+        },
+        readJsonBody: async () => {
+          const txt = await getBodyText();
+          return txt ? JSON.parse(txt) : {};
+        },
+        readFilePayload: async () => parseFileFromJsonOrBody(await getBodyText()),
+        authenticateCaller: async () => {
+          const verified = await verifyNodeFirebaseToken(req);
+          const isSuperAdmin =
+            verified.email && verified.email.toLowerCase() === 'vinayaksharmaji43@gmail.com';
+          return {
+            uid: verified.uid,
+            email: verified.email,
+            name: verified.name,
+            isAdmin: Boolean(isSuperAdmin),
+            role: isSuperAdmin ? 'super_admin' : 'user',
+          };
+        },
+      });
+      return sendJson(res, result.statusCode, result.body);
     }
 
     if (pathname === '/api/health') {

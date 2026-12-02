@@ -6,6 +6,7 @@ import { StatsBanner } from '../components/StatsBanner';
 import { Features } from '../components/Features';
 import { HowItWorks } from '../components/HowItWorks';
 import { ServicesPreview } from '../components/ServicesPreview';
+import { FeaturedSubscriptionsSection } from '../components/subscriptions/FeaturedSubscriptionsSection';
 import { AboutSection } from '../components/AboutSection';
 import { Footer } from '../components/Footer';
 import { AuthModal } from '../components/AuthModal';
@@ -104,6 +105,9 @@ export const PublicOverviewPage: React.FC = () => {
 
         {/* Services Category Preview */}
         <ServicesPreview onOpenGetStarted={handleOpenGetStarted} />
+
+        {/* Featured Digital Subscriptions */}
+        <FeaturedSubscriptionsSection />
 
         {/* About Vault Panel */}
         <AboutSection onOpenContact={() => setContactModalOpen(true)} />

@@ -17,6 +17,11 @@ import {
   type FamPayEnv,
 } from '../lib/famappGateway';
 import { createOrderWithSupabaseWallet } from '../lib/orderEngine';
+import {
+  dispatchSubscriptionRoute,
+  parseFileFromRequest,
+} from '../lib/subscriptionsRouter';
+import type { SubscriptionCaller } from '../lib/subscriptionsEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -33,6 +38,7 @@ export interface Env {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  SUPABASE_JWT_SECRET?: string;
 }
 
 const DEFAULT_PROJECT_ID = 'vault-panel-ca732';
@@ -73,7 +79,7 @@ function jsonResponse(data: unknown, status = 200): Response {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
       'access-control-allow-origin': '*',
-      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
       'access-control-allow-headers': 'Content-Type, Authorization',
     },
   });
@@ -1203,6 +1209,56 @@ async function handlePaymentsRoute(
   return jsonResponse({ status: 'error', error: 'Payment route not found' }, 404);
 }
 
+async function resolveSubscriptionCaller(
+  request: Request,
+  env: Env
+): Promise<SubscriptionCaller> {
+  const authHeader = request.headers.get('Authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    throw new Error('Authentication required');
+  }
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  const verified = await verifyFirebaseIdToken(token, projectId);
+
+  const superAdmins = ['vinayaksharmaji43@gmail.com'];
+  if (verified.email && superAdmins.includes(verified.email.toLowerCase())) {
+    return {
+      uid: verified.uid,
+      email: verified.email,
+      name: verified.name,
+      isAdmin: true,
+      role: 'super_admin',
+    };
+  }
+
+  let role = 'user';
+  if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      const userRes = await firestoreRequest(projectId, saToken, `/users/${verified.uid}`);
+      if (userRes.ok) {
+        const userDoc = (await userRes.json()) as { fields?: Record<string, FirestoreValue> };
+        const status = String(readFirestoreValue(userDoc.fields?.status) || 'active');
+        if (status === 'suspended') {
+          throw new Error('Account is suspended');
+        }
+        role = String(readFirestoreValue(userDoc.fields?.role) || 'user');
+      }
+    } catch (err) {
+      if ((err as Error)?.message === 'Account is suspended') throw err;
+    }
+  }
+
+  return {
+    uid: verified.uid,
+    email: verified.email,
+    name: verified.name,
+    isAdmin: ['admin', 'super_admin', 'support'].includes(role),
+    role,
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -1212,10 +1268,28 @@ export default {
         status: 204,
         headers: {
           'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
           'access-control-allow-headers': 'Content-Type, Authorization',
         },
       });
+    }
+
+    if (url.pathname.startsWith('/api/subscriptions/')) {
+      const result = await dispatchSubscriptionRoute({
+        method: request.method,
+        pathname: url.pathname,
+        searchParams: url.searchParams,
+        env: {
+          supabaseUrl: env.SUPABASE_URL,
+          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+          supabaseJwtSecret: env.SUPABASE_JWT_SECRET,
+        },
+        readJsonBody: async () =>
+          ((await request.json().catch(() => ({}))) as Record<string, unknown>) || {},
+        readFilePayload: () => parseFileFromRequest(request),
+        authenticateCaller: () => resolveSubscriptionCaller(request, env),
+      });
+      return jsonResponse(result.body, result.statusCode);
     }
 
     if (url.pathname.startsWith('/api/payments/')) {
