@@ -339,7 +339,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'content-type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'content-type': MIME_TYPES[ext] || 'application/octet-stream',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'SAMEORIGIN',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+      'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+    });
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {
     sendJson(res, 500, { error: err?.message || 'Internal Server Error' });
