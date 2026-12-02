@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, query, where, getDocs } from 'firebase/firestore';
 import {
   Search,
   ClipboardList,
   AlertCircle,
   PlusCircle,
 } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
+import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { OrderDoc, OrderStatus } from '../../types/dashboard';
 
@@ -39,19 +38,9 @@ export const MyOrdersPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const q = query(collection(db, 'orders'), where('userId', '==', user.uid));
-        const snap = await getDocs(q);
+        const { orders: loadedOrders } = await fetchUserWalletAndTransactions(user.uid);
         if (active) {
-          const list = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<OrderDoc, 'id'>),
-          }));
-          list.sort((a, b) => {
-            const ta = a.createdAt ? new Date(formatDate(a.createdAt)).getTime() : 0;
-            const tb = b.createdAt ? new Date(formatDate(b.createdAt)).getTime() : 0;
-            return tb - ta;
-          });
-          setOrders(list);
+          setOrders(loadedOrders);
         }
       } catch (err) {
         if (active) {

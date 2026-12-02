@@ -1,11 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  collection,
-  query,
-  where,
-  getDocs,
-} from 'firebase/firestore';
 import {
   Wallet,
   ShoppingBag,
@@ -18,9 +12,8 @@ import {
   Sparkles,
   AlertCircle,
 } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
-import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
+import { formatCurrency, getOrderStatusBadge } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import { CardsSkeleton, TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { OrderDoc } from '../../types/dashboard';
@@ -33,68 +26,35 @@ export const OverviewPage: React.FC = () => {
   const [currency, setCurrency] = useState('INR');
   const [orders, setOrders] = useState<OrderDoc[]>([]);
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadDashboardStats() {
-      if (!user) return;
-      setLoading(true);
-      setError(null);
-      try {
-        const ordersQuery = query(
-          collection(db, 'orders'),
-          where('userId', '==', user.uid)
-        );
-
-        // Fetch wallet and orders concurrently with a 3.5s timeout guarantee
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Network timeout')), 3500)
-        );
-
-        const fetchPromise = Promise.allSettled([
-          fetchUserWalletAndTransactions(user.uid),
-          getDocs(ordersQuery),
-        ]);
-
-        const results = (await Promise.race([fetchPromise, timeoutPromise])) as PromiseSettledResult<any>[];
-
-        if (!active) return;
-
-        // Process wallet
-        if (results[0].status === 'fulfilled' && results[0].value?.wallet) {
-          const w = results[0].value.wallet;
-          setWalletBalance(Number(w.availableBalance || 0));
-          setCurrency(w.currency || 'INR');
-        }
-
-        // Process orders
-        if (results[1].status === 'fulfilled' && results[1].value.docs) {
-          const list = results[1].value.docs.map((d: any) => ({
-            id: d.id,
-            ...(d.data() as Omit<OrderDoc, 'id'>),
-          }));
-          list.sort((a: any, b: any) => {
-            const ta = a.createdAt ? new Date(formatDate(a.createdAt)).getTime() : 0;
-            const tb = b.createdAt ? new Date(formatDate(b.createdAt)).getTime() : 0;
-            return tb - ta;
-          });
-          setOrders(list);
-        }
-      } catch (err) {
-        if (active) {
-          // Soft error fallback: don't crash or freeze UI
-          console.warn('Dashboard stats fallback:', err);
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
+  const loadDashboardStats = useCallback(async () => {
+    if (!user) return;
+    setError(null);
+    try {
+      const { wallet, orders: loadedOrders } = await fetchUserWalletAndTransactions(user.uid);
+      setWalletBalance(Number(wallet.availableBalance || 0));
+      setCurrency(wallet.currency || 'INR');
+      setOrders(loadedOrders);
+    } catch (err) {
+      setError((err as Error)?.message || 'Failed to load dashboard data.');
+    } finally {
+      setLoading(false);
     }
-
-    loadDashboardStats();
-    return () => {
-      active = false;
-    };
   }, [user]);
+
+  useEffect(() => {
+    setLoading(true);
+    loadDashboardStats();
+
+    const handleWalletSync = () => {
+      loadDashboardStats();
+    };
+    window.addEventListener('vault:wallet-updated', handleWalletSync);
+    window.addEventListener('focus', handleWalletSync);
+    return () => {
+      window.removeEventListener('vault:wallet-updated', handleWalletSync);
+      window.removeEventListener('focus', handleWalletSync);
+    };
+  }, [loadDashboardStats]);
 
   const totalOrders = orders.length;
   const pendingOrders = orders.filter(

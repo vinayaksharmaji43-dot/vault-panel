@@ -272,7 +272,7 @@ async function creditSupabaseWallet(
     userId: params.userId,
     amount: params.amount,
     status: 'Completed',
-    description: params.description,
+    description: `${params.description} • Updated Balance: ₹${nextWallet.available_balance.toFixed(2)}`,
     orderId: params.transactionId,
     createdAt: nowIso,
   });

@@ -143,6 +143,11 @@ export const WalletPage: React.FC = () => {
       setActiveOrder(null);
       setUtrInput('');
       await loadWalletData();
+      try {
+        window.dispatchEvent(new Event('vault:wallet-updated'));
+      } catch {
+        // ignore
+      }
     },
     [activeOrder, loadWalletData]
   );
@@ -840,6 +845,7 @@ export const WalletPage: React.FC = () => {
                   <th className="px-5 py-3.5">Payment / Order Details</th>
                   <th className="px-5 py-3.5">UTR / Ref ID</th>
                   <th className="px-5 py-3.5">Amount</th>
+                  <th className="px-5 py-3.5">Updated Balance</th>
                   <th className="px-5 py-3.5">Status</th>
                 </tr>
               </thead>
@@ -907,6 +913,11 @@ export const WalletPage: React.FC = () => {
                       >
                         {isCredit ? '+' : '-'}
                         {formatCurrency(tx.amount, currency)}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-300 whitespace-nowrap">
+                        {typeof tx.balanceAfter === 'number'
+                          ? formatCurrency(tx.balanceAfter, currency)
+                          : '—'}
                       </td>
                       <td className="px-5 py-3.5">
                         <span

@@ -16,6 +16,7 @@ import {
   savePaymentSettings,
   verifyFamPayDeposit,
 } from './src/lib/famappGateway.ts';
+import { createOrderWithSupabaseWallet } from './src/lib/orderEngine.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -278,6 +279,33 @@ const server = http.createServer(async (req, res) => {
       }
 
       return sendJson(res, 404, { status: 'error', error: 'Payment route not found' });
+    }
+
+    if (pathname === '/api/orders/create' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      const parsed = JSON.parse((await readBody(req)) || '{}');
+      const result = await createOrderWithSupabaseWallet(
+        {
+          supabaseUrl: SUPABASE_URL,
+          supabaseKey: SUPABASE_KEY,
+          providerApiUrl: PROVIDER_API_URL,
+          providerApiKey: PROVIDER_API_KEY,
+        },
+        {
+          userId: verified.uid,
+          userEmail: verified.email,
+          serviceId: String(parsed.serviceId || ''),
+          target: String(parsed.target || ''),
+          quantity: Number(parsed.quantity || 0),
+          idempotencyKey: String(parsed.idempotencyKey || ''),
+        }
+      );
+      return sendJson(res, result.statusCode, result.body);
     }
 
     if (pathname === '/api/provider/balance') {

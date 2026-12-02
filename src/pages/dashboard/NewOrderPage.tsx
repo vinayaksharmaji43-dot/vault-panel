@@ -219,7 +219,7 @@ export const NewOrderPage: React.FC = () => {
     }
 
     if (walletBalance < estimatedTotal) {
-      setError('Insufficient wallet balance. Please add funds before placing this order.');
+      setError('Insufficient wallet balance. Please add funds.');
       return;
     }
 
@@ -250,6 +250,7 @@ export const NewOrderPage: React.FC = () => {
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         orderId?: string;
+        totalAmount?: number;
         remainingBalance?: number;
       };
 
@@ -260,7 +261,16 @@ export const NewOrderPage: React.FC = () => {
       if (typeof data.remainingBalance === 'number') {
         setWalletBalance(data.remainingBalance);
       }
-      setSuccessMsg(`Order ${data.orderId || ''} placed successfully!`);
+      try {
+        window.dispatchEvent(new Event('vault:wallet-updated'));
+      } catch {
+        // ignore
+      }
+      const deducted = typeof data.totalAmount === 'number' ? data.totalAmount : estimatedTotal;
+      const rem = typeof data.remainingBalance === 'number' ? data.remainingBalance : Math.max(0, walletBalance - deducted);
+      setSuccessMsg(
+        `Order ${data.orderId || ''} placed successfully! ${formatCurrency(deducted, 'INR')} deducted • Remaining balance: ${formatCurrency(rem, 'INR')}`
+      );
       setTarget('');
       setIdempotencyKey(crypto.randomUUID());
     } catch (err) {

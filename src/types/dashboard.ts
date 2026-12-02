@@ -88,6 +88,7 @@ export interface TransactionDoc {
   gatewayType?: 'qr' | 'invoice';
   paidAt?: string | null;
   verifiedAt?: string | null;
+  balanceAfter?: number;
   createdAt?: Timestamp | string | null;
 }
 

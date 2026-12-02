@@ -98,6 +98,7 @@ export const TransactionHistoryPage: React.FC = () => {
                 <th className="px-5 py-3.5">Type</th>
                 <th className="px-5 py-3.5">Details</th>
                 <th className="px-5 py-3.5">Amount</th>
+                <th className="px-5 py-3.5">Updated Balance</th>
                 <th className="px-5 py-3.5">Status</th>
               </tr>
             </thead>
@@ -128,6 +129,11 @@ export const TransactionHistoryPage: React.FC = () => {
                     >
                       {isCredit ? '+' : '-'}
                       {formatCurrency(tx.amount, 'INR')}
+                    </td>
+                    <td className="px-5 py-4 font-mono text-xs text-slate-300 whitespace-nowrap">
+                      {typeof tx.balanceAfter === 'number'
+                        ? formatCurrency(tx.balanceAfter, 'INR')
+                        : '—'}
                     </td>
                     <td className="px-5 py-4">
                       <span

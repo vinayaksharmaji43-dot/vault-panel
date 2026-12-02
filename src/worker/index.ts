@@ -16,6 +16,7 @@ import {
   verifyFamPayDeposit,
   type FamPayEnv,
 } from '../lib/famappGateway';
+import { createOrderWithSupabaseWallet } from '../lib/orderEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -414,6 +415,28 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
   }
   if (!Number.isInteger(quantity) || quantity <= 0) {
     return jsonResponse({ error: 'Quantity must be a positive whole number' }, 400);
+  }
+
+  // Primary atomic wallet & order processing via Supabase PostgreSQL
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+  if (env.SUPABASE_URL && supabaseKey) {
+    const result = await createOrderWithSupabaseWallet(
+      {
+        supabaseUrl: env.SUPABASE_URL,
+        supabaseKey,
+        providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+        providerApiKey: env.PROVIDER_API_KEY || '',
+      },
+      {
+        userId: verified.uid,
+        userEmail: verified.email,
+        serviceId: String(body.serviceId),
+        target,
+        quantity,
+        idempotencyKey,
+      }
+    );
+    return jsonResponse(result.body, result.statusCode);
   }
 
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {

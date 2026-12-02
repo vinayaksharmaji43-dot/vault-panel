@@ -7,11 +7,11 @@
  * the user's Firebase ID token (`Authorization: Bearer <token>`).
  */
 
-import { doc, getDoc, collection, query, where, getDocs, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { supabase } from './supabase';
-import type { WalletDoc, TransactionDoc, OrderDoc, UserProfile } from '../types/dashboard';
-import type { PaymentDoc, AdminWalletTransaction } from '../types/admin';
+import type { WalletDoc, TransactionDoc, OrderDoc, UserProfile, OrderStatus } from '../types/dashboard';
+import type { PaymentDoc, AdminWalletTransaction, AdminOrderDoc } from '../types/admin';
 
 export interface DepositGatewaySettings {
   addFundsEnabled: boolean;
@@ -266,6 +266,14 @@ function toTimestampMs(value: unknown): number {
   return 0;
 }
 
+function extractBalanceAfter(description?: string | null): number | undefined {
+  if (!description) return undefined;
+  const match = description.match(/(?:Updated\s+Balance|Balance)\s*:\s*₹\s*([0-9]+(?:\.[0-9]+)?)/i);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 export async function fetchUserWalletAndTransactions(userId: string): Promise<{
   wallet: WalletDoc;
   transactions: TransactionDoc[];
@@ -280,47 +288,35 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
     currency: 'INR',
   };
 
-  const [sbWalletRes, sbTxRes, sbOrdersRes, sbLedgerRes, fsWalletSnap, fsTxSnap, fsOrdersSnap] =
-    await Promise.all([
-      Promise.resolve(
-        supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
-      ).catch(() => ({ data: null })),
-      Promise.resolve(
-        supabase
-          .from('transactions')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(100)
-      ).catch(() => ({ data: null })),
-      Promise.resolve(
-        supabase
-          .from('orders')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(100)
-      ).catch(() => ({ data: null })),
-      Promise.resolve(
-        supabase
-          .from('admin_settings')
-          .select('value')
-          .eq('key', 'payment_gateway_ledger')
-          .maybeSingle()
-      ).catch(() => ({ data: null })),
-      Promise.race([
-        getDoc(doc(db, 'wallets', userId)),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
-      ]).catch(() => null),
-      Promise.race([
-        getDocs(query(collection(db, 'transactions'), where('userId', '==', userId))),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
-      ]).catch(() => null),
-      Promise.race([
-        getDocs(query(collection(db, 'orders'), where('userId', '==', userId))),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
-      ]).catch(() => null),
-    ]);
+  // Query Supabase PostgreSQL first (authoritative, persistent, fast)
+  const [sbWalletRes, sbTxRes, sbOrdersRes, sbLedgerRes] = await Promise.all([
+    Promise.resolve(
+      supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('transactions')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100)
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('orders')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100)
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'payment_gateway_ledger')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+  ]);
 
   let wallet: WalletDoc = fallbackWallet;
   const sbW = (sbWalletRes as { data?: any })?.data;
@@ -333,12 +329,35 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
       currency: sbW.currency || 'INR',
       updatedAt: sbW.updated_at || null,
     };
-  } else if (fsWalletSnap && fsWalletSnap.exists()) {
-    const fw = fsWalletSnap.data() as WalletDoc;
-    wallet = {
-      ...fw,
-      currency: fw.currency || 'INR',
-    };
+  }
+
+  // Only probe legacy Firestore quickly (max 700ms) if Supabase wallet doesn't exist yet
+  let fsTxSnap: any = null;
+  let fsOrdersSnap: any = null;
+  if (!sbW) {
+    const [fsWalletSnap, fsTx, fsOrd] = await Promise.all([
+      Promise.race([
+        getDoc(doc(db, 'wallets', userId)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 700)),
+      ]).catch(() => null),
+      Promise.race([
+        getDocs(query(collection(db, 'transactions'), where('userId', '==', userId))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 700)),
+      ]).catch(() => null),
+      Promise.race([
+        getDocs(query(collection(db, 'orders'), where('userId', '==', userId))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 700)),
+      ]).catch(() => null),
+    ]);
+    if (fsWalletSnap && (fsWalletSnap as any).exists?.()) {
+      const fw = (fsWalletSnap as any).data() as WalletDoc;
+      wallet = {
+        ...fw,
+        currency: fw.currency || 'INR',
+      };
+    }
+    fsTxSnap = fsTx;
+    fsOrdersSnap = fsOrd;
   }
 
   // Merge user gateway payment records
@@ -372,6 +391,7 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
       gatewayType: gwMeta?.gatewayType,
       paidAt: gwMeta?.paidAt || null,
       verifiedAt: gwMeta?.verifiedAt || null,
+      balanceAfter: extractBalanceAfter(row.description),
       createdAt: row.created_at || null,
     });
   }
@@ -1068,4 +1088,81 @@ export async function executeAdminWalletAdjustment(params: {
   }
 
   return { newBalance: newBal, resolvedUserId: targetUid };
+}
+
+export async function fetchAllOrdersForAdmin(): Promise<AdminOrderDoc[]> {
+  const [sbOrdersRes, sbDirRes, fsOrdersSnap] = await Promise.all([
+    Promise.resolve(
+      supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(500)
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'user_directory')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.race([
+      getDocs(collection(db, 'orders')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]).catch(() => null),
+  ]);
+
+  const dirMap = ((sbDirRes as { data?: { value?: Record<string, DirectoryUserRecord> } })?.data
+    ?.value || {}) as Record<string, DirectoryUserRecord>;
+
+  const orderMap = new Map<string, AdminOrderDoc>();
+  const sbOrders = ((sbOrdersRes as { data?: any[] })?.data || []) as any[];
+  for (const row of sbOrders) {
+    const userRec = dirMap[row.user_id];
+    orderMap.set(row.id, {
+      id: row.id,
+      orderId: row.id,
+      userId: row.user_id,
+      userEmail: userRec?.email,
+      serviceId: row.service_id,
+      serviceName: row.service_name,
+      category: row.category || 'General',
+      target: row.target,
+      quantity: Number(row.quantity || 0),
+      totalAmount: Number(row.total_amount || 0),
+      status: (row.status || 'Pending') as OrderStatus,
+      idempotencyKey: row.idempotency_key || undefined,
+      createdAt: row.created_at || null,
+      updatedAt: row.updated_at || null,
+    });
+  }
+
+  if (fsOrdersSnap && (fsOrdersSnap as any).docs) {
+    for (const d of (fsOrdersSnap as any).docs) {
+      const o = { id: d.id, ...(d.data() as Omit<AdminOrderDoc, 'id'>) } as AdminOrderDoc;
+      if (!orderMap.has(o.orderId || o.id)) {
+        orderMap.set(o.orderId || o.id, o);
+      }
+    }
+  }
+
+  return Array.from(orderMap.values()).sort(
+    (a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt)
+  );
+}
+
+export async function updateAdminOrderStatus(
+  orderId: string,
+  newStatus: OrderStatus
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const dbStatus = newStatus === 'Refunded' ? 'Cancelled' : newStatus;
+  await supabase
+    .from('orders')
+    .update({ status: dbStatus, updated_at: nowIso })
+    .eq('id', orderId);
+
+  Promise.race([
+    updateDoc(doc(db, 'orders', orderId), {
+      status: newStatus,
+      updatedAt: serverTimestamp(),
+    }),
+    new Promise((resolve) => setTimeout(resolve, 1500)),
+  ]).catch(() => undefined);
 }

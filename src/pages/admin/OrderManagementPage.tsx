@@ -8,16 +8,12 @@ import {
   X,
   AlertTriangle,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  doc,
-  updateDoc,
-  serverTimestamp,
-  runTransaction,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
+import {
+  executeAdminWalletAdjustment,
+  fetchAllOrdersForAdmin,
+  updateAdminOrderStatus,
+} from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminOrderDoc } from '../../types/admin';
@@ -47,17 +43,10 @@ export const OrderManagementPage: React.FC = () => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'orders'));
-      const list: AdminOrderDoc[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as AdminOrderDoc));
-      list.sort((a, b) => {
-        const tA = (a.createdAt as any)?.seconds || 0;
-        const tB = (b.createdAt as any)?.seconds || 0;
-        return tB - tA;
-      });
+      const list = await fetchAllOrdersForAdmin();
       setOrders(list);
     } catch (err: any) {
-      showToast('error', 'Failed to fetch orders: ' + err.message);
+      showToast('error', 'Failed to fetch orders: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoading(false);
     }
@@ -70,10 +59,7 @@ export const OrderManagementPage: React.FC = () => {
   const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
     setUpdatingStatus(true);
     try {
-      await updateDoc(doc(db, 'orders', orderId), {
-        status: newStatus,
-        updatedAt: serverTimestamp(),
-      });
+      await updateAdminOrderStatus(orderId, newStatus);
 
       setOrders((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
@@ -84,7 +70,7 @@ export const OrderManagementPage: React.FC = () => {
 
       showToast('success', `Order status updated to "${newStatus}".`);
     } catch (err: any) {
-      showToast('error', 'Status update failed: ' + err.message);
+      showToast('error', 'Status update failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setUpdatingStatus(false);
     }
@@ -108,45 +94,14 @@ export const OrderManagementPage: React.FC = () => {
 
     setProcessingRefund(true);
     try {
-      // Execute atomic transaction: update wallet balance + create refund transaction + set order status to Refunded
-      await runTransaction(db, async (txn) => {
-        const walletRef = doc(db, 'wallets', order.userId);
-        const walletSnap = await txn.get(walletRef);
-        const currentBal = walletSnap.exists()
-          ? walletSnap.data().availableBalance || 0
-          : 0;
-        const newBal = Math.round((currentBal + order.totalAmount) * 100) / 100;
-
-        txn.set(
-          walletRef,
-          {
-            userId: order.userId,
-            availableBalance: newBal,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-
-        const txId = `TX-REFUND-${Date.now().toString().slice(-6)}`;
-        const txRef = doc(db, 'transactions', txId);
-        txn.set(txRef, {
-          transactionId: txId,
-          userId: order.userId,
-          type: 'Refund',
-          amount: order.totalAmount,
-          status: 'Completed',
-          description: `Admin refund for order #${order.orderId || order.id}`,
-          orderId: order.orderId || order.id,
-          adjustedBy: user?.email || 'admin',
-          createdAt: serverTimestamp(),
-        });
-
-        const orderRef = doc(db, 'orders', order.id);
-        txn.update(orderRef, {
-          status: 'Refunded',
-          updatedAt: serverTimestamp(),
-        });
+      await executeAdminWalletAdjustment({
+        userId: order.userId,
+        adjustType: 'credit',
+        amount: order.totalAmount,
+        reason: `Order Refund #${order.orderId || order.id}`,
+        adminEmail: user?.email || 'admin',
       });
+      await updateAdminOrderStatus(order.id, 'Refunded');
 
       setOrders((prev) =>
         prev.map((o) => (o.id === order.id ? { ...o, status: 'Refunded' } : o))
@@ -157,7 +112,7 @@ export const OrderManagementPage: React.FC = () => {
 
       showToast('success', `Refund of ${formatCurrency(order.totalAmount, 'INR')} processed successfully.`);
     } catch (err: any) {
-      showToast('error', 'Refund transaction failed: ' + err.message);
+      showToast('error', 'Refund transaction failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setProcessingRefund(false);
     }
