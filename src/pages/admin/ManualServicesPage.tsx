@@ -23,6 +23,7 @@ import { db } from '../../lib/firebase';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+import { PlatformLogo } from '../../components/PlatformLogo';
 import {
   clearServicesCache,
   fetchAllAdminServices,
@@ -383,9 +384,14 @@ export const ManualServicesPage: React.FC = () => {
               ) : (
                 paginatedServices.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="px-5 py-3.5 font-medium text-white max-w-[240px]">
-                      <div className="truncate font-semibold">{s.name}</div>
-                      <div className="text-[11px] text-slate-400 truncate">{s.description || 'No description'}</div>
+                    <td className="px-5 py-3.5 font-medium text-white max-w-[260px]">
+                      <div className="flex items-center gap-2.5">
+                        <PlatformLogo platform={s.category} size="xs" />
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{s.name}</div>
+                          <div className="text-[11px] text-slate-400 truncate">{s.description || 'No description'}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-5 py-3.5">
                       <span className="text-xs px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">

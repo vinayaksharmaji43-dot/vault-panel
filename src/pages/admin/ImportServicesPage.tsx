@@ -22,6 +22,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+import { PlatformLogo } from '../../components/PlatformLogo';
 import { fetchNotPanelServices } from '../../lib/notpanelApi';
 import { formatPlatformName } from '../../lib/platformUtils';
 import {
@@ -602,12 +603,17 @@ export const ImportServicesPage: React.FC = () => {
                           className="rounded bg-slate-950 border-slate-800 text-amber-500"
                         />
                       </td>
-                      <td className="px-5 py-3.5 max-w-[260px]">
-                        <div className="font-semibold text-white truncate">{item.name}</div>
-                        <div className="text-[11px] text-slate-400 flex items-center gap-2">
-                          <span className="text-amber-400">{item.category}</span>
-                          <span>•</span>
-                          <span className="font-mono text-slate-500">ID #{item.externalServiceId}</span>
+                      <td className="px-5 py-3.5 max-w-[280px]">
+                        <div className="flex items-center gap-2.5">
+                          <PlatformLogo platform={item.category} size="xs" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-white truncate">{item.name}</div>
+                            <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                              <span className="text-amber-400">{item.category}</span>
+                              <span>•</span>
+                              <span className="font-mono text-slate-500">ID #{item.externalServiceId}</span>
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="px-5 py-3.5 text-xs text-slate-300">{item.providerName}</td>

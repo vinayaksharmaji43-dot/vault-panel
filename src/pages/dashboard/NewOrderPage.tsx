@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import {
@@ -8,11 +8,18 @@ import {
   CheckCircle2,
   Loader2,
   Layers,
+  ChevronDown,
+  Search,
+  Check,
+  Clock,
+  RefreshCw,
+  XCircle,
 } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
+import { PlatformLogo } from '../../components/PlatformLogo';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import {
   calculateOrderPricing,
@@ -45,9 +52,28 @@ export const NewOrderPage: React.FC = () => {
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_USD_INR_RATE);
+  const [platformOpen, setPlatformOpen] = useState(false);
+  const [platformSearch, setPlatformSearch] = useState('');
+  const [serviceOpen, setServiceOpen] = useState(false);
   const [serviceSearch, setServiceSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const platformMenuRef = useRef<HTMLDivElement>(null);
+  const serviceMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (platformMenuRef.current && !platformMenuRef.current.contains(e.target as Node)) {
+        setPlatformOpen(false);
+      }
+      if (serviceMenuRef.current && !serviceMenuRef.current.contains(e.target as Node)) {
+        setServiceOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -112,6 +138,14 @@ export const NewOrderPage: React.FC = () => {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [services]);
 
+  const topQuickPlatforms = useMemo(() => categoryStats.slice(0, 8), [categoryStats]);
+
+  const filteredPlatforms = useMemo(() => {
+    const q = platformSearch.trim().toLowerCase();
+    if (!q) return categoryStats;
+    return categoryStats.filter((c) => c.name.toLowerCase().includes(q));
+  }, [categoryStats, platformSearch]);
+
   const categoryServices = useMemo(() => {
     const q = serviceSearch.trim().toLowerCase();
     return services.filter((s) => {
@@ -125,7 +159,14 @@ export const NewOrderPage: React.FC = () => {
     });
   }, [services, selectedCategory, serviceSearch]);
 
+  const visibleServiceOptions = useMemo(
+    () => categoryServices.slice(0, 100),
+    [categoryServices]
+  );
+
   const currentService = services.find((s) => s.id === selectedServiceId) || null;
+  const selectedCategoryCount =
+    categoryStats.find((c) => c.name === selectedCategory)?.count || 0;
 
   const qtyNum = Number(quantity) || 0;
 
@@ -145,6 +186,8 @@ export const NewOrderPage: React.FC = () => {
 
   const handleCategoryChange = (cat: string) => {
     setSelectedCategory(cat);
+    setPlatformOpen(false);
+    setPlatformSearch('');
     setServiceSearch('');
     const first = services.find((s) => s.category === cat);
     if (first) {
@@ -155,6 +198,7 @@ export const NewOrderPage: React.FC = () => {
 
   const handleServiceChange = (id: string) => {
     setSelectedServiceId(id);
+    setServiceOpen(false);
     const svc = services.find((s) => s.id === id);
     if (svc) {
       setQuantity(String(svc.minQuantity));
@@ -243,7 +287,7 @@ export const NewOrderPage: React.FC = () => {
         <Layers className="w-10 h-10 text-slate-600 mx-auto mb-3" />
         <h3 className="text-base font-bold text-white mb-1">No services available to order</h3>
         <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">
-          Once an administrator approves and activates services in Firestore, they will appear here.
+          Once an administrator approves and activates services, they will appear here.
         </p>
       </div>
     );
@@ -254,7 +298,7 @@ export const NewOrderPage: React.FC = () => {
       <div>
         <h2 className="text-xl font-bold text-white">Place a New Order</h2>
         <p className="text-xs sm:text-sm text-slate-400">
-          Select an approved service, specify your target details, and confirm.
+          Choose a platform across {categoryStats.length} networks, select your service, and confirm.
         </p>
       </div>
 
@@ -293,68 +337,283 @@ export const NewOrderPage: React.FC = () => {
 
       <form
         onSubmit={handleConfirmOrder}
-        className="rounded-2xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 space-y-5"
+        className="rounded-2xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 space-y-6"
       >
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-            Select Platform / Category ({categoryStats.length} available)
+        {/* Quick Popular Platforms Bar */}
+        <div className="space-y-2">
+          <label className="block text-xs font-semibold text-slate-300">
+            Popular Platforms
           </label>
-          <select
-            value={selectedCategory}
-            onChange={(e) => handleCategoryChange(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-sm text-white focus:outline-none"
-          >
-            {categoryStats.map((cat) => (
-              <option key={cat.name} value={cat.name}>
-                {cat.name} ({cat.count.toLocaleString()} services)
-              </option>
-            ))}
-          </select>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {topQuickPlatforms.map((plat) => {
+              const isSelected = selectedCategory === plat.name;
+              return (
+                <button
+                  key={plat.name}
+                  type="button"
+                  onClick={() => handleCategoryChange(plat.name)}
+                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-indigo-600/20 border-cyan-500/60 shadow-sm shadow-cyan-500/10 text-white'
+                      : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <PlatformLogo platform={plat.name} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate">{plat.name}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      {plat.count.toLocaleString()}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="space-y-2">
+        {/* Custom Searchable Platform Selector (All 133 Platforms with Logos) */}
+        <div ref={platformMenuRef} className="relative space-y-1.5">
+          <label className="block text-xs font-semibold text-slate-300">
+            Select Platform / Category ({categoryStats.length} available)
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setPlatformOpen((o) => !o);
+              setServiceOpen(false);
+            }}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 focus:border-cyan-500 text-sm text-white flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <PlatformLogo platform={selectedCategory} size="sm" />
+              <span className="font-semibold truncate">{selectedCategory || 'Choose platform'}</span>
+              <span className="text-xs text-slate-400 font-mono flex-shrink-0">
+                ({selectedCategoryCount.toLocaleString()} services)
+              </span>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 transition-transform flex-shrink-0 ${
+                platformOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {platformOpen && (
+            <div className="absolute z-40 mt-1.5 w-full rounded-2xl bg-slate-950 border border-slate-700/80 shadow-2xl shadow-black/80 overflow-hidden">
+              <div className="p-2.5 border-b border-slate-800 bg-slate-900/60">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={platformSearch}
+                    onChange={(e) => setPlatformSearch(e.target.value)}
+                    placeholder="Search platform (e.g. Spotify, Discord, Facebook, Twitch)..."
+                    autoFocus
+                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/40 p-1.5">
+                {filteredPlatforms.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-500">
+                    No matching platforms found.
+                  </div>
+                ) : (
+                  filteredPlatforms.map((cat) => {
+                    const active = selectedCategory === cat.name;
+                    return (
+                      <button
+                        key={cat.name}
+                        type="button"
+                        onClick={() => handleCategoryChange(cat.name)}
+                        className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-indigo-600/20 text-white'
+                            : 'hover:bg-slate-900 text-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <PlatformLogo platform={cat.name} size="sm" />
+                          <span className="text-xs sm:text-sm font-medium truncate">
+                            {cat.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0">
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-slate-900 border border-slate-800 text-slate-400">
+                            {cat.count.toLocaleString()}
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 text-cyan-400" />}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Custom Searchable Service Selector with Platform Logo in Front of Every Service */}
+        <div ref={serviceMenuRef} className="relative space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="block text-xs font-semibold text-slate-300">
-              Select Service ({categoryServices.length.toLocaleString()})
+              Select Service ({categoryServices.length.toLocaleString()} in {selectedCategory})
             </label>
-            <input
-              type="text"
-              value={serviceSearch}
-              onChange={(e) => {
-                const val = e.target.value;
-                setServiceSearch(val);
-                const q = val.trim().toLowerCase();
-                const firstMatch = services.find(
-                  (s) =>
-                    s.category === selectedCategory &&
-                    (!q ||
-                      s.name.toLowerCase().includes(q) ||
-                      (s.subCategory || '').toLowerCase().includes(q) ||
-                      (s.externalServiceId || '').toLowerCase().includes(q))
-                );
-                if (firstMatch) {
-                  setSelectedServiceId(firstMatch.id);
-                  setQuantity(String(firstMatch.minQuantity));
-                }
-              }}
-              placeholder="Filter services in this platform..."
-              className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-cyan-500 text-xs text-white placeholder-slate-500 focus:outline-none w-52"
-            />
           </div>
-          <select
-            value={selectedServiceId}
-            onChange={(e) => handleServiceChange(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-sm text-white focus:outline-none"
+
+          <button
+            type="button"
+            onClick={() => {
+              setServiceOpen((o) => !o);
+              setPlatformOpen(false);
+            }}
+            className="w-full px-3.5 py-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 focus:border-cyan-500 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
           >
-            {categoryServices.map((svc) => (
-              <option key={svc.id} value={svc.id}>
-                {svc.externalServiceId ? `#${svc.externalServiceId} · ` : ''}
-                {svc.name} — {formatCurrency(svc.pricePer1000)} / 1,000
-              </option>
-            ))}
-          </select>
+            {currentService ? (
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <PlatformLogo platform={currentService.category} size="md" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    {currentService.externalServiceId && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 flex-shrink-0">
+                        #{currentService.externalServiceId}
+                      </span>
+                    )}
+                    <span className="text-xs sm:text-sm font-semibold text-white truncate">
+                      {currentService.name}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                    {currentService.subCategory && (
+                      <span className="text-indigo-300">{currentService.subCategory}</span>
+                    )}
+                    <span>•</span>
+                    <span className="font-semibold text-emerald-400">
+                      {formatCurrency(currentService.pricePer1000)} / 1,000
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <span className="text-sm text-slate-400">Select a service...</span>
+            )}
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 transition-transform flex-shrink-0 ${
+                serviceOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {serviceOpen && (
+            <div className="absolute z-40 mt-1.5 w-full rounded-2xl bg-slate-950 border border-slate-700/80 shadow-2xl shadow-black/80 overflow-hidden">
+              <div className="p-2.5 border-b border-slate-800 bg-slate-900/60 space-y-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={serviceSearch}
+                    onChange={(e) => setServiceSearch(e.target.value)}
+                    placeholder={`Search ${selectedCategory} services by name, ID, or type...`}
+                    autoFocus
+                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+                {categoryServices.length > 100 && (
+                  <div className="text-[10px] text-slate-400 px-1">
+                    Showing top 100 of {categoryServices.length.toLocaleString()} services — type keywords to narrow results.
+                  </div>
+                )}
+              </div>
+
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-800/40 p-1.5">
+                {visibleServiceOptions.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-500">
+                    No matching services found in {selectedCategory}.
+                  </div>
+                ) : (
+                  visibleServiceOptions.map((svc) => {
+                    const active = selectedServiceId === svc.id;
+                    return (
+                      <button
+                        key={svc.id}
+                        type="button"
+                        onClick={() => handleServiceChange(svc.id)}
+                        className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-indigo-600/20 border border-cyan-500/30 text-white'
+                            : 'hover:bg-slate-900 text-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <PlatformLogo platform={svc.category} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              {svc.externalServiceId && (
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 flex-shrink-0">
+                                  #{svc.externalServiceId}
+                                </span>
+                              )}
+                              <span className="text-xs font-semibold truncate">{svc.name}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                              {svc.subCategory ? `${svc.subCategory} · ` : ''}
+                              Min {svc.minQuantity.toLocaleString()} – Max {svc.maxQuantity.toLocaleString()}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right flex-shrink-0">
+                          <div className="text-xs font-bold text-cyan-300 font-mono">
+                            {formatCurrency(svc.pricePer1000)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">per 1K</div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Selected Service Details & Feature Pills */}
           {currentService && (
-            <p className="text-xs text-slate-400 mt-1.5">{currentService.description}</p>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-3.5 space-y-2">
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {currentService.description || 'Verified service ready for instant order.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                {currentService.subCategory && (
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 font-medium">
+                    {currentService.subCategory}
+                  </span>
+                )}
+                {currentService.refill !== undefined && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full border font-medium inline-flex items-center gap-1 ${
+                      currentService.refill
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                        : 'bg-slate-900 text-slate-400 border-slate-800'
+                    }`}
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" />
+                    {currentService.refill ? 'Refill Supported' : 'No Refill'}
+                  </span>
+                )}
+                {currentService.cancel && (
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/25 font-medium inline-flex items-center gap-1">
+                    <XCircle className="w-2.5 h-2.5" />
+                    Cancel Enabled
+                  </span>
+                )}
+                {currentService.averageTimeMinutes && currentService.averageTimeMinutes > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-slate-900 text-slate-300 border border-slate-800 font-medium inline-flex items-center gap-1">
+                    <Clock className="w-2.5 h-2.5 text-amber-400" />
+                    Avg ~{currentService.averageTimeMinutes} min
+                  </span>
+                )}
+              </div>
+            </div>
           )}
         </div>
 

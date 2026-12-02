@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency } from '../../lib/formatters';
 import { CardsSkeleton } from '../../components/dashboard/LoadingSkeleton';
+import { PlatformLogo } from '../../components/PlatformLogo';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
@@ -218,13 +219,14 @@ export const AllServicesPage: React.FC = () => {
                 key={plat.name}
                 type="button"
                 onClick={() => handleSelectPlatform(plat.name)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-2 ${
                   selectedCategory === plat.name
                     ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                    : 'bg-slate-900 text-slate-300 hover:text-white border border-slate-800'
                 }`}
               >
-                {plat.name}{' '}
+                <PlatformLogo platform={plat.name} size="xs" />
+                <span>{plat.name}</span>
                 <span className="opacity-70 font-mono text-[10px]">({plat.count.toLocaleString()})</span>
               </button>
             ))}
@@ -234,9 +236,10 @@ export const AllServicesPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleSelectPlatform(selectedCategory)}
-                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 to-cyan-600 text-white cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 to-cyan-600 text-white cursor-pointer inline-flex items-center gap-2"
                 >
-                  {selectedCategory}
+                  <PlatformLogo platform={selectedCategory} size="xs" />
+                  <span>{selectedCategory}</span>
                 </button>
               )}
 
@@ -280,13 +283,15 @@ export const AllServicesPage: React.FC = () => {
                     key={plat.name}
                     type="button"
                     onClick={() => handleSelectPlatform(plat.name)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-all cursor-pointer inline-flex items-center gap-1.5 ${
                       selectedCategory === plat.name
                         ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                         : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
                     }`}
                   >
-                    {plat.name} ({plat.count.toLocaleString()})
+                    <PlatformLogo platform={plat.name} size="xs" />
+                    <span>{plat.name}</span>
+                    <span className="text-slate-400 font-mono text-[10px]">({plat.count.toLocaleString()})</span>
                   </button>
                 ))}
               </div>
@@ -392,9 +397,12 @@ export const AllServicesPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <h3 className="text-base sm:text-lg font-bold text-white mb-2 leading-snug">
-                    {service.name}
-                  </h3>
+                  <div className="flex items-start gap-3 mb-2.5">
+                    <PlatformLogo platform={service.category} size="md" className="mt-0.5" />
+                    <h3 className="text-base font-bold text-white leading-snug">
+                      {service.name}
+                    </h3>
+                  </div>
                   <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mb-4 line-clamp-3">
                     {service.description || service.subCategory || 'Digital service ready for instant order.'}
                   </p>

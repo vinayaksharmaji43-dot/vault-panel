@@ -16,6 +16,7 @@ import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+import { PlatformLogo } from '../../components/PlatformLogo';
 import {
   clearServicesCache,
   fetchAdminSyncDiagnostics,
@@ -494,11 +495,16 @@ export const PricingProfitPage: React.FC = () => {
               ) : (
                 paginatedRows.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="px-5 py-3.5 font-medium text-white max-w-[240px]">
-                      <div className="truncate">{s.name}</div>
-                      {s.subCategory && (
-                        <div className="text-[11px] text-slate-400 truncate">{s.subCategory}</div>
-                      )}
+                    <td className="px-5 py-3.5 font-medium text-white max-w-[260px]">
+                      <div className="flex items-center gap-2.5">
+                        <PlatformLogo platform={s.category} size="xs" />
+                        <div className="min-w-0">
+                          <div className="truncate">{s.name}</div>
+                          {s.subCategory && (
+                            <div className="text-[11px] text-slate-400 truncate">{s.subCategory}</div>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-300">{s.category}</td>
                     <td className="px-5 py-3.5 font-mono text-xs text-cyan-400">
