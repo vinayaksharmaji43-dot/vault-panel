@@ -6,6 +6,8 @@
  * All requests route exclusively through server-side proxy endpoints (/api/provider/*).
  */
 
+import { getApiBase } from './walletApi';
+
 export interface NotPanelService {
   service: string;
   name: string;
@@ -53,10 +55,6 @@ export interface NotPanelStatusResponse {
   currency?: string;
   error?: string;
   error_code?: string;
-}
-
-function getApiBase(): string {
-  return (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 }
 
 async function callServerProviderProxy<T>(

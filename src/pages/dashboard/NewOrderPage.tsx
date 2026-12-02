@@ -19,7 +19,7 @@ import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import { PlatformLogo } from '../../components/PlatformLogo';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
-import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
+import { fetchUserWalletAndTransactions, getApiBase } from '../../lib/walletApi';
 import {
   calculateOrderPricing,
   calculateOrderPricingFromINR,
@@ -226,7 +226,7 @@ export const NewOrderPage: React.FC = () => {
     setSubmitting(true);
     try {
       const idToken = await user.getIdToken();
-      const res = await fetch('/api/orders/create', {
+      const res = await fetch(`${getApiBase()}/api/orders/create`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

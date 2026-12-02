@@ -66,8 +66,27 @@ export interface VerifyDepositResponse {
   code?: string;
 }
 
-function getApiBase(): string {
-  return (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const DEFAULT_WORKER_API_BASE = 'https://vault-panel.successblueprint.workers.dev';
+
+export function getApiBase(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    // Same-origin works directly on local Node server or Cloudflare Workers
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.workers.dev')
+    ) {
+      return '';
+    }
+    // Static hosting (e.g., onrender.com, github.io) routes /api/* to the live Worker backend
+    return DEFAULT_WORKER_API_BASE;
+  }
+
+  return '';
 }
 
 async function getIdTokenOrThrow(): Promise<string> {

@@ -1,6 +1,7 @@
 import { collection, query, where, getDocs, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { supabase } from './supabase';
+import { getApiBase } from './walletApi';
 import {
   calculateServicePricing,
   getPricingConfig,
@@ -530,7 +531,7 @@ export async function triggerServerCatalogSync(idToken?: string): Promise<{
   diagnostics?: NotPanelSyncDiagnostics;
 }> {
   try {
-    const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+    const baseUrl = getApiBase();
     const res = await withTimeout(
       fetch(`${baseUrl}/api/catalog/sync`, {
         method: 'POST',
