@@ -103,6 +103,11 @@ export const PaymentManagementPage: React.FC = () => {
     }
   };
 
+  const successPayments = payments.filter((p) => p.status === 'Success');
+  const pendingPayments = payments.filter((p) => p.status === 'Pending');
+  const totalVerifiedVolume = successPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const uniqueDepositors = new Set(successPayments.map((p) => p.userId).filter(Boolean)).size;
+
   const filtered = payments.filter((p) => {
     const term = search.toLowerCase();
     const matchesSearch =
@@ -136,6 +141,40 @@ export const PaymentManagementPage: React.FC = () => {
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-cyan-400' : ''}`} />
           <span>Refresh Data</span>
         </button>
+      </div>
+
+      {/* Live Payment KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Verified UPI Volume
+          </div>
+          <div className="text-2xl font-extrabold text-emerald-400 mt-1">
+            {formatCurrency(totalVerifiedVolume, 'INR')}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">Auto-credited via FamPay</div>
+        </div>
+        <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Successful Deposits
+          </div>
+          <div className="text-2xl font-extrabold text-white mt-1">{successPayments.length}</div>
+          <div className="text-[11px] text-emerald-400 mt-1">100% UTR verified</div>
+        </div>
+        <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Pending Checkouts
+          </div>
+          <div className="text-2xl font-extrabold text-amber-400 mt-1">{pendingPayments.length}</div>
+          <div className="text-[11px] text-slate-500 mt-1">Awaiting customer UTR</div>
+        </div>
+        <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Paying Users
+          </div>
+          <div className="text-2xl font-extrabold text-cyan-400 mt-1">{uniqueDepositors}</div>
+          <div className="text-[11px] text-slate-500 mt-1">Total records: {payments.length}</div>
+        </div>
       </div>
 
       {/* Live FamPay Automation Status Card */}
@@ -368,16 +407,26 @@ export const PaymentManagementPage: React.FC = () => {
               ) : (
                 filtered.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="px-5 py-3.5 font-mono text-xs font-bold text-white">
-                      {p.gatewayOrderId || p.id}
+                    <td className="px-5 py-3.5">
+                      <div className="font-mono text-xs font-bold text-white">
+                        {p.gatewayOrderId || p.id}
+                      </div>
+                      <div className="text-[11px] text-cyan-400 mt-0.5">
+                        {(p as any).gatewayType === 'invoice' ? 'Payment Link' : 'UPI QR'}
+                      </div>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-slate-400">
-                      {p.userEmail || (p.userId || '').slice(0, 12)}
+                    <td className="px-5 py-3.5">
+                      <div className="text-xs font-medium text-white">
+                        {p.userEmail || 'Vault User'}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500">
+                        {(p.userId || '').slice(0, 14)}
+                      </div>
                     </td>
-                    <td className="px-5 py-3.5 font-bold text-emerald-400">
-                      {formatCurrency(p.amount, 'INR')}
+                    <td className="px-5 py-3.5 font-extrabold text-emerald-400">
+                      +{formatCurrency(p.amount, 'INR')}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-slate-300">
+                    <td className="px-5 py-3.5 font-mono text-xs text-cyan-300">
                       {p.gatewayPaymentId || '—'}
                     </td>
                     <td className="px-5 py-3.5">
@@ -404,7 +453,14 @@ export const PaymentManagementPage: React.FC = () => {
                         {p.status}
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-400">{formatDate(p.createdAt)}</td>
+                    <td className="px-5 py-3.5 text-xs text-slate-300">
+                      <div>{formatDate((p as any).verifiedAt || (p as any).paidAt || p.createdAt)}</div>
+                      {(p as any).paidAt && (
+                        <div className="text-[11px] text-slate-500">
+                          Paid: {formatDate((p as any).paidAt)}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))
               )}

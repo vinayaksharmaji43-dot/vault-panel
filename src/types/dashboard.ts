@@ -84,6 +84,10 @@ export interface TransactionDoc {
   status: 'Pending' | 'Completed' | 'Failed';
   description?: string;
   orderId?: string;
+  utr?: string;
+  gatewayType?: 'qr' | 'invoice';
+  paidAt?: string | null;
+  verifiedAt?: string | null;
   createdAt?: Timestamp | string | null;
 }
 

@@ -293,14 +293,14 @@ async function upsertSupabaseTransaction(
   }
 ): Promise<void> {
   if (!env.supabaseUrl || !env.supabaseKey) return;
-  await supabaseRest(env, 'transactions?on_conflict=id', {
+  const res = await supabaseRest(env, 'transactions?on_conflict=id', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify([
       {
         id: tx.id,
         user_id: tx.userId,
-        type: 'Deposit',
+        type: 'deposit',
         amount: round2(tx.amount),
         status: tx.status,
         description: tx.description,
@@ -309,6 +309,9 @@ async function upsertSupabaseTransaction(
       },
     ]),
   });
+  if (!res.ok) {
+    console.error('[SupabaseTx] Upsert error:', await res.text().catch(() => res.status));
+  }
 }
 
 async function callFamPayUpstream<T>(

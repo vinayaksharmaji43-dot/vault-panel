@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Wallet,
   ArrowDownCircle,
@@ -17,6 +18,8 @@ import {
   Clock,
   Sparkles,
   X,
+  ArrowRight,
+  ShoppingBag,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
@@ -34,6 +37,14 @@ import type { WalletDoc, TransactionDoc } from '../../types/dashboard';
 
 const QUICK_AMOUNTS = [50, 100, 250, 500, 1000, 2000];
 
+interface CreditReceipt {
+  amount: number;
+  utr?: string;
+  transactionId?: string;
+  creditedAt: string;
+  newBalance?: number;
+}
+
 export const WalletPage: React.FC = () => {
   const { user } = useAuth();
   const [wallet, setWallet] = useState<WalletDoc | null>(null);
@@ -46,6 +57,7 @@ export const WalletPage: React.FC = () => {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'Deposit' | 'Order'>('all');
 
   // Deposit flow state
   const [showAddFunds, setShowAddFunds] = useState(false);
@@ -56,6 +68,7 @@ export const WalletPage: React.FC = () => {
   const [utrInput, setUtrInput] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [creditReceipt, setCreditReceipt] = useState<CreditReceipt | null>(null);
   const [depositNotice, setDepositNotice] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -111,6 +124,29 @@ export const WalletPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [activeOrder]);
 
+  const handleSuccessfulCredit = useCallback(
+    async (res: {
+      amount?: number;
+      utr?: string;
+      transactionId?: string;
+      wallet?: { available_balance?: number };
+    }) => {
+      const amt = Number(res.amount || activeOrder?.amount || 0);
+      setCreditReceipt({
+        amount: amt,
+        utr: res.utr,
+        transactionId: res.transactionId || activeOrder?.transactionId,
+        creditedAt: new Date().toISOString(),
+        newBalance: res.wallet?.available_balance,
+      });
+      setDepositNotice(null);
+      setActiveOrder(null);
+      setUtrInput('');
+      await loadWalletData();
+    },
+    [activeOrder, loadWalletData]
+  );
+
   // Automatic background polling for payment completion
   useEffect(() => {
     if (!activeOrder) return;
@@ -121,15 +157,7 @@ export const WalletPage: React.FC = () => {
           invoiceId: activeOrder.invoiceId,
         });
         if (res.status === 'verified' || res.status === 'already_verified') {
-          setDepositNotice({
-            type: 'success',
-            text:
-              res.message ||
-              `₹${Number(res.amount || activeOrder.amount).toFixed(2)} verified & added to your wallet!`,
-          });
-          setActiveOrder(null);
-          setUtrInput('');
-          await loadWalletData();
+          await handleSuccessfulCredit(res);
         } else if (res.status === 'expired' || res.status === 'cancelled') {
           setDepositNotice({
             type: 'error',
@@ -143,7 +171,7 @@ export const WalletPage: React.FC = () => {
     }, 6000);
 
     return () => clearInterval(interval);
-  }, [activeOrder, loadWalletData]);
+  }, [activeOrder, handleSuccessfulCredit]);
 
   const handleCopy = async (label: string, value: string) => {
     try {
@@ -158,6 +186,7 @@ export const WalletPage: React.FC = () => {
   const handleGeneratePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setDepositNotice(null);
+    setCreditReceipt(null);
 
     const amount = Number(amountInput);
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -214,6 +243,7 @@ export const WalletPage: React.FC = () => {
     }
 
     setVerifying(true);
+    setCreditReceipt(null);
     setDepositNotice({
       type: 'info',
       text: 'Verifying payment automatically with FamPay gateway (checking confirmation email)...',
@@ -227,15 +257,7 @@ export const WalletPage: React.FC = () => {
       });
 
       if (res.status === 'verified' || res.status === 'already_verified') {
-        setDepositNotice({
-          type: 'success',
-          text:
-            res.message ||
-            `Payment verified! ₹${Number(res.amount || 0).toFixed(2)} added to your wallet.`,
-        });
-        setActiveOrder(null);
-        setUtrInput('');
-        await loadWalletData();
+        await handleSuccessfulCredit(res);
       } else {
         setDepositNotice({
           type: 'error',
@@ -264,14 +286,7 @@ export const WalletPage: React.FC = () => {
         invoiceId: activeOrder.invoiceId,
       });
       if (res.status === 'verified' || res.status === 'already_verified') {
-        setDepositNotice({
-          type: 'success',
-          text:
-            res.message ||
-            `₹${Number(res.amount || activeOrder.amount).toFixed(2)} credited to your wallet!`,
-        });
-        setActiveOrder(null);
-        await loadWalletData();
+        await handleSuccessfulCredit(res);
       } else if (res.status === 'expired' || res.status === 'cancelled') {
         setDepositNotice({
           type: 'error',
@@ -301,6 +316,11 @@ export const WalletPage: React.FC = () => {
   };
 
   const currency = wallet?.currency || 'INR';
+  const depositCount = transactions.filter((t) => t.type === 'Deposit').length;
+  const orderCount = transactions.filter((t) => t.type === 'Order').length;
+  const filteredHistory = transactions.filter((t) =>
+    historyFilter === 'all' ? true : t.type === historyFilter
+  );
 
   return (
     <div className="space-y-6">
@@ -308,7 +328,8 @@ export const WalletPage: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-white">Wallet</h2>
           <p className="text-xs sm:text-sm text-slate-400">
-            Instant automated UPI deposits, balance tracking, and verified wallet ledger.
+            Instant automated UPI deposits, balance tracking, and complete payment &amp; order
+            history.
           </p>
         </div>
 
@@ -324,6 +345,70 @@ export const WalletPage: React.FC = () => {
           <span>{showAddFunds ? 'Close Add Funds' : 'Add Funds (UPI Instant)'}</span>
         </button>
       </div>
+
+      {/* Attractive Celebration Payment Receipt Banner */}
+      {creditReceipt && (
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-950/90 via-slate-900 to-cyan-950/80 border border-emerald-400/50 p-5 sm:p-6 shadow-2xl shadow-emerald-900/30">
+          <div className="absolute -right-10 -top-10 w-44 h-44 bg-emerald-400/15 blur-3xl rounded-full pointer-events-none" />
+          <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-400 flex items-center justify-center text-slate-950 shadow-lg shadow-emerald-500/40 flex-shrink-0">
+                <CheckCircle2 className="w-7 h-7 stroke-[2.5]" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                  <Sparkles className="w-3 h-3" /> Payment Verified &amp; Credited Automatically
+                </div>
+                <div className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  +{formatCurrency(creditReceipt.amount, 'INR')}{' '}
+                  <span className="text-emerald-400 text-lg sm:text-xl font-bold">
+                    Added to Your Wallet!
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  {creditReceipt.utr && (
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-emerald-500/30 font-mono text-emerald-200">
+                      UTR: <strong>{creditReceipt.utr}</strong>
+                    </span>
+                  )}
+                  {creditReceipt.transactionId && (
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-700 font-mono text-cyan-200">
+                      Ref: {creditReceipt.transactionId}
+                    </span>
+                  )}
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-950/70 border border-slate-700 text-slate-300">
+                    {formatDate(creditReceipt.creditedAt)}
+                  </span>
+                  {typeof creditReceipt.newBalance === 'number' && (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 font-bold text-white">
+                      New Balance: {formatCurrency(creditReceipt.newBalance, 'INR')}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-shrink-0">
+              <Link
+                to="/dashboard/new-order"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:brightness-110 text-xs sm:text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 transition-all"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>Place New Order</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setCreditReceipt(null)}
+                aria-label="Dismiss payment receipt"
+                className="p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Automated UPI Deposit Panel */}
       {showAddFunds && (
@@ -692,73 +777,153 @@ export const WalletPage: React.FC = () => {
         </div>
       )}
 
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-bold text-white">Wallet Transaction History</h3>
-          <button
-            type="button"
-            onClick={() => loadWalletData()}
-            className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-cyan-400 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh</span>
-          </button>
+      {/* Rich Payment & Order History */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white">Payment &amp; Order History</h3>
+            <p className="text-xs text-slate-400">
+              Complete timeline of when you added funds (UPI / UTR) and which orders you placed.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ['all', `All (${transactions.length})`],
+                ['Deposit', `UPI Deposits (${depositCount})`],
+                ['Order', `Orders (${orderCount})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setHistoryFilter(key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  historyFilter === key
+                    ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => loadWalletData()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300 hover:text-cyan-400 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh</span>
+            </button>
+          </div>
         </div>
 
         {loading ? (
           <TableSkeleton rows={4} />
-        ) : transactions.length === 0 ? (
+        ) : filteredHistory.length === 0 ? (
           <div className="rounded-2xl bg-slate-900/50 border border-slate-800 p-10 text-center">
             <Receipt className="w-10 h-10 text-slate-600 mx-auto mb-3" />
-            <h4 className="text-sm font-bold text-white mb-1">No wallet transactions yet</h4>
+            <h4 className="text-sm font-bold text-white mb-1">No payment activity found</h4>
             <p className="text-xs text-slate-400">
-              Your automated UPI deposits, order charges, and refunds will appear here.
+              Your automated UPI deposits, UTR numbers, and placed orders will appear here.
             </p>
           </div>
         ) : (
           <div className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-slate-800 text-slate-400 text-xs uppercase">
+              <thead className="border-b border-slate-800 text-slate-400 text-xs uppercase bg-slate-950/40">
                 <tr>
-                  <th className="px-5 py-3.5">Transaction ID</th>
-                  <th className="px-5 py-3.5">Type</th>
-                  <th className="px-5 py-3.5">Description</th>
+                  <th className="px-5 py-3.5">Date &amp; Time</th>
+                  <th className="px-5 py-3.5">Activity</th>
+                  <th className="px-5 py-3.5">Payment / Order Details</th>
+                  <th className="px-5 py-3.5">UTR / Ref ID</th>
                   <th className="px-5 py-3.5">Amount</th>
-                  <th className="px-5 py-3.5">Date</th>
                   <th className="px-5 py-3.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {transactions.slice(0, 20).map((tx) => (
-                  <tr key={tx.id} className="hover:bg-slate-900/80">
-                    <td className="px-5 py-3.5 font-mono text-xs text-cyan-300">
-                      {tx.transactionId}
-                    </td>
-                    <td className="px-5 py-3.5 font-medium text-white">{tx.type}</td>
-                    <td className="px-5 py-3.5 text-xs text-slate-400 max-w-xs truncate">
-                      {tx.description || '—'}
-                    </td>
-                    <td className="px-5 py-3.5 font-semibold text-slate-200">
-                      {formatCurrency(tx.amount, currency)}
-                    </td>
-                    <td className="px-5 py-3.5 text-slate-400 text-xs">
-                      {formatDate(tx.createdAt)}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                          tx.status === 'Completed'
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                            : tx.status === 'Pending'
-                            ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-                            : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                {filteredHistory.slice(0, 50).map((tx) => {
+                  const isCredit = tx.type === 'Deposit' || tx.type === 'Refund';
+                  return (
+                    <tr key={tx.id} className="hover:bg-slate-900/90 transition-colors">
+                      <td className="px-5 py-3.5 text-slate-300 text-xs whitespace-nowrap">
+                        {formatDate(tx.paidAt || tx.createdAt)}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                            tx.type === 'Deposit'
+                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                              : tx.type === 'Refund'
+                              ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                              : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
+                          }`}
+                        >
+                          {tx.type === 'Deposit'
+                            ? tx.gatewayType === 'invoice'
+                              ? 'UPI Payment Link'
+                              : 'UPI QR Deposit'
+                            : tx.type === 'Refund'
+                            ? 'Refund'
+                            : 'Service Order'}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="font-medium text-white text-xs sm:text-sm max-w-xs truncate">
+                          {tx.description ||
+                            (tx.type === 'Deposit'
+                              ? 'Wallet UPI Deposit'
+                              : 'Service Order Charge')}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 truncate max-w-[220px]">
+                          {tx.transactionId}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs">
+                        {tx.utr ? (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(tx.id, tx.utr!)}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-cyan-300 hover:border-cyan-500/50 cursor-pointer"
+                            title="Copy UTR"
+                          >
+                            <span>{tx.utr}</span>
+                            {copiedKey === tx.id ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3 text-slate-400" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-slate-500">{tx.orderId || '—'}</span>
+                        )}
+                      </td>
+                      <td
+                        className={`px-5 py-3.5 font-extrabold whitespace-nowrap ${
+                          isCredit ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
-                        {tx.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                        {isCredit ? '+' : '-'}
+                        {formatCurrency(tx.amount, currency)}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            tx.status === 'Completed'
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : tx.status === 'Pending'
+                              ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {tx.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

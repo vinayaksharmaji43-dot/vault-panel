@@ -10,8 +10,8 @@
 import { doc, getDoc, collection, query, where, getDocs, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { supabase } from './supabase';
-import type { WalletDoc, TransactionDoc } from '../types/dashboard';
-import type { PaymentDoc } from '../types/admin';
+import type { WalletDoc, TransactionDoc, OrderDoc, UserProfile } from '../types/dashboard';
+import type { PaymentDoc, AdminWalletTransaction } from '../types/admin';
 
 export interface DepositGatewaySettings {
   addFundsEnabled: boolean;
@@ -241,9 +241,33 @@ export async function saveDepositSettings(
   ]).catch(() => undefined);
 }
 
+function normalizeTxType(raw: unknown): TransactionDoc['type'] {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'order') return 'Order';
+  if (v === 'refund') return 'Refund';
+  return 'Deposit';
+}
+
+function toTimestampMs(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === 'string') {
+    const ms = new Date(value).getTime();
+    return Number.isNaN(ms) ? 0 : ms;
+  }
+  if (typeof (value as any)?.toDate === 'function') {
+    return (value as any).toDate().getTime();
+  }
+  if (typeof (value as any)?.seconds === 'number') {
+    return (value as any).seconds * 1000;
+  }
+  return 0;
+}
+
 export async function fetchUserWalletAndTransactions(userId: string): Promise<{
   wallet: WalletDoc;
   transactions: TransactionDoc[];
+  payments: PaymentDoc[];
+  orders: OrderDoc[];
 }> {
   const fallbackWallet: WalletDoc = {
     userId,
@@ -253,27 +277,47 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
     currency: 'INR',
   };
 
-  const [sbWalletRes, sbTxRes, fsWalletSnap, fsTxSnap] = await Promise.all([
-    Promise.resolve(
-      supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
-    ).catch(() => ({ data: null })),
-    Promise.resolve(
-      supabase
-        .from('transactions')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(50)
-    ).catch(() => ({ data: null })),
-    Promise.race([
-      getDoc(doc(db, 'wallets', userId)),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
-    ]).catch(() => null),
-    Promise.race([
-      getDocs(query(collection(db, 'transactions'), where('userId', '==', userId))),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
-    ]).catch(() => null),
-  ]);
+  const [sbWalletRes, sbTxRes, sbOrdersRes, sbLedgerRes, fsWalletSnap, fsTxSnap, fsOrdersSnap] =
+    await Promise.all([
+      Promise.resolve(
+        supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
+      ).catch(() => ({ data: null })),
+      Promise.resolve(
+        supabase
+          .from('transactions')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100)
+      ).catch(() => ({ data: null })),
+      Promise.resolve(
+        supabase
+          .from('orders')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100)
+      ).catch(() => ({ data: null })),
+      Promise.resolve(
+        supabase
+          .from('admin_settings')
+          .select('value')
+          .eq('key', 'payment_gateway_ledger')
+          .maybeSingle()
+      ).catch(() => ({ data: null })),
+      Promise.race([
+        getDoc(doc(db, 'wallets', userId)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]).catch(() => null),
+      Promise.race([
+        getDocs(query(collection(db, 'transactions'), where('userId', '==', userId))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]).catch(() => null),
+      Promise.race([
+        getDocs(query(collection(db, 'orders'), where('userId', '==', userId))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]).catch(() => null),
+    ]);
 
   let wallet: WalletDoc = fallbackWallet;
   const sbW = (sbWalletRes as { data?: any })?.data;
@@ -294,21 +338,128 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
     };
   }
 
+  // Merge user gateway payment records
+  const allLedger = ((sbLedgerRes as { data?: { value?: { payments?: any[] } } })?.data?.value
+    ?.payments || []) as Array<
+    PaymentDoc & {
+      gatewayType?: 'qr' | 'invoice';
+      paidAt?: string;
+      verifiedAt?: string;
+    }
+  >;
+  const userPayments = allLedger.filter((p) => p.userId === userId);
+  const paymentByOrderId = new Map(userPayments.map((p) => [p.gatewayOrderId || p.id, p]));
+
+  // Merge transactions from Supabase transactions + gateway ledger + Firestore
   const txMap = new Map<string, TransactionDoc>();
   const sbTxList = (sbTxRes as { data?: any[] })?.data || [];
   for (const row of sbTxList) {
-    txMap.set(row.id, {
+    const gwMeta = paymentByOrderId.get(row.order_id || row.id);
+    txMap.set(row.order_id || row.id, {
       id: row.id,
       transactionId: row.order_id || row.id,
       userId: row.user_id,
-      type: row.type === 'Order' || row.type === 'Refund' ? row.type : 'Deposit',
+      type: normalizeTxType(row.type),
       amount: Number(row.amount || 0),
       status:
         row.status === 'Completed' || row.status === 'Failed' ? row.status : 'Pending',
       description: row.description || undefined,
       orderId: row.order_id || undefined,
+      utr: gwMeta?.gatewayPaymentId,
+      gatewayType: gwMeta?.gatewayType,
+      paidAt: gwMeta?.paidAt || null,
+      verifiedAt: gwMeta?.verifiedAt || null,
       createdAt: row.created_at || null,
     });
+  }
+
+  // Ensure every gateway payment record (completed, pending, or failed) appears in history
+  for (const p of userPayments) {
+    const key = p.gatewayOrderId || p.id;
+    const mappedStatus: TransactionDoc['status'] =
+      p.status === 'Success' ? 'Completed' : p.status === 'Failed' ? 'Failed' : 'Pending';
+    const existing = txMap.get(key);
+    if (!existing) {
+      txMap.set(key, {
+        id: key,
+        transactionId: key,
+        userId: p.userId,
+        type: 'Deposit',
+        amount: Number(p.amount || 0),
+        status: mappedStatus,
+        description: p.gatewayPaymentId
+          ? `FamPay ${p.gatewayType === 'invoice' ? 'Payment Link' : 'UPI QR'} Deposit • UTR ${p.gatewayPaymentId}`
+          : `FamPay ${p.gatewayType === 'invoice' ? 'Payment Link' : 'UPI QR'} Deposit`,
+        orderId: key,
+        utr: p.gatewayPaymentId,
+        gatewayType: p.gatewayType,
+        paidAt: p.paidAt || null,
+        verifiedAt: p.verifiedAt || null,
+        createdAt: p.verifiedAt || p.createdAt || null,
+      });
+    } else {
+      existing.utr = existing.utr || p.gatewayPaymentId;
+      existing.gatewayType = existing.gatewayType || p.gatewayType;
+      existing.paidAt = existing.paidAt || p.paidAt || null;
+      existing.verifiedAt = existing.verifiedAt || p.verifiedAt || null;
+    }
+  }
+
+  // Merge orders so users also see when & which service order spent wallet balance
+  const orderMap = new Map<string, OrderDoc>();
+  const sbOrders = (sbOrdersRes as { data?: any[] })?.data || [];
+  for (const row of sbOrders) {
+    orderMap.set(row.id, {
+      id: row.id,
+      orderId: row.id,
+      userId: row.user_id,
+      serviceId: row.service_id,
+      serviceName: row.service_name,
+      category: row.category || 'SMM',
+      target: row.target,
+      quantity: Number(row.quantity || 0),
+      totalAmount: Number(row.total_amount || 0),
+      status: row.status || 'Pending',
+      createdAt: row.created_at || null,
+      updatedAt: row.updated_at || null,
+    });
+  }
+
+  if (fsOrdersSnap && fsOrdersSnap.docs) {
+    for (const d of fsOrdersSnap.docs) {
+      const data = d.data() as Omit<OrderDoc, 'id'>;
+      const key = data.orderId || d.id;
+      if (!orderMap.has(key)) {
+        orderMap.set(key, { id: d.id, ...data });
+      }
+    }
+  }
+
+  const orders = Array.from(orderMap.values()).sort(
+    (a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt)
+  );
+
+  for (const ord of orders) {
+    const key = ord.orderId || ord.id;
+    const hasTx = Array.from(txMap.values()).some((t) => t.orderId === key || t.transactionId === key);
+    if (!hasTx) {
+      txMap.set(`ORD-${key}`, {
+        id: `ORD-${key}`,
+        transactionId: key,
+        userId: ord.userId,
+        type: 'Order',
+        amount: Number(ord.totalAmount || 0),
+        status:
+          ord.status === 'Failed' || ord.status === 'Cancelled'
+            ? 'Failed'
+            : ord.status === 'Pending'
+            ? 'Pending'
+            : 'Completed',
+        description: `${ord.serviceName} × ${Number(ord.quantity || 0).toLocaleString()}`,
+        orderId: key,
+        createdAt: ord.createdAt || null,
+      });
+    }
   }
 
   if (fsTxSnap && fsTxSnap.docs) {
@@ -321,13 +472,11 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
     }
   }
 
-  const transactions = Array.from(txMap.values()).sort((a, b) => {
-    const ta = typeof a.createdAt === 'string' ? new Date(a.createdAt).getTime() : 0;
-    const tb = typeof b.createdAt === 'string' ? new Date(b.createdAt).getTime() : 0;
-    return tb - ta;
-  });
+  const transactions = Array.from(txMap.values()).sort(
+    (a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt)
+  );
 
-  return { wallet, transactions };
+  return { wallet, transactions, payments: userPayments, orders };
 }
 
 export async function fetchAllPaymentRecords(): Promise<PaymentDoc[]> {
@@ -452,4 +601,191 @@ export async function pollDepositStatus(params: {
   }
 
   return (await res.json()) as VerifyDepositResponse;
+}
+
+export interface AdminWalletSummary {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  availableBalance: number;
+  totalDeposits: number;
+  totalSpending: number;
+  updatedAt?: string;
+}
+
+export async function fetchAllWalletsForAdmin(): Promise<AdminWalletSummary[]> {
+  const [sbWalletsRes, sbLedgerRes, fsUsersSnap, fsWalletsSnap] = await Promise.all([
+    Promise.resolve(supabase.from('wallets').select('*')).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'payment_gateway_ledger')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.race([
+      getDocs(collection(db, 'users')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]).catch(() => null),
+    Promise.race([
+      getDocs(collection(db, 'wallets')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]).catch(() => null),
+  ]);
+
+  const userInfo = new Map<string, { name: string; email: string }>();
+  if (fsUsersSnap && fsUsersSnap.docs) {
+    for (const d of fsUsersSnap.docs) {
+      const u = d.data() as UserProfile;
+      userInfo.set(d.id, {
+        name: u.displayName || 'Vault User',
+        email: u.email || 'N/A',
+      });
+    }
+  }
+
+  const ledgerPayments = ((sbLedgerRes as { data?: { value?: { payments?: PaymentDoc[] } } })
+    ?.data?.value?.payments || []) as PaymentDoc[];
+  for (const p of ledgerPayments) {
+    if (p.userId && p.userEmail && !userInfo.has(p.userId)) {
+      userInfo.set(p.userId, {
+        name: p.userEmail.split('@')[0],
+        email: p.userEmail,
+      });
+    }
+  }
+
+  const walletMap = new Map<string, AdminWalletSummary>();
+
+  const sbWallets = ((sbWalletsRes as { data?: any[] })?.data || []) as any[];
+  for (const w of sbWallets) {
+    const info = userInfo.get(w.user_id);
+    walletMap.set(w.user_id, {
+      userId: w.user_id,
+      userName: info?.name || (info?.email ? info.email.split('@')[0] : 'Vault User'),
+      userEmail: info?.email || w.user_id,
+      availableBalance: Number(w.available_balance || 0),
+      totalDeposits: Number(w.total_deposits || 0),
+      totalSpending: Number(w.total_spending || 0),
+      updatedAt: w.updated_at || undefined,
+    });
+  }
+
+  if (fsWalletsSnap && fsWalletsSnap.docs) {
+    for (const d of fsWalletsSnap.docs) {
+      if (!walletMap.has(d.id)) {
+        const fw = d.data() as WalletDoc;
+        const info = userInfo.get(d.id);
+        walletMap.set(d.id, {
+          userId: d.id,
+          userName: info?.name || 'Vault User',
+          userEmail: info?.email || d.id,
+          availableBalance: Number(fw.availableBalance || 0),
+          totalDeposits: Number(fw.totalDeposits || 0),
+          totalSpending: Number(fw.totalSpending || 0),
+        });
+      }
+    }
+  }
+
+  for (const [uid, info] of userInfo.entries()) {
+    if (!walletMap.has(uid)) {
+      walletMap.set(uid, {
+        userId: uid,
+        userName: info.name,
+        userEmail: info.email,
+        availableBalance: 0,
+        totalDeposits: 0,
+        totalSpending: 0,
+      });
+    }
+  }
+
+  return Array.from(walletMap.values()).sort(
+    (a, b) => b.availableBalance - a.availableBalance || b.totalDeposits - a.totalDeposits
+  );
+}
+
+export async function fetchUserTransactionsForAdmin(
+  userId: string
+): Promise<AdminWalletTransaction[]> {
+  const { transactions } = await fetchUserWalletAndTransactions(userId);
+  return transactions.map((tx) => ({
+    id: tx.id,
+    transactionId: tx.transactionId,
+    userId: tx.userId,
+    type: tx.type,
+    amount: tx.amount,
+    status: tx.status,
+    description: tx.description,
+    orderId: tx.orderId,
+    createdAt: tx.createdAt,
+  }));
+}
+
+export async function executeAdminWalletAdjustment(params: {
+  userId: string;
+  adjustType: 'credit' | 'debit';
+  amount: number;
+  reason: string;
+  adminEmail: string;
+}): Promise<number> {
+  const { data: existing } = await supabase
+    .from('wallets')
+    .select('*')
+    .eq('user_id', params.userId)
+    .maybeSingle();
+
+  const curBal = Number(existing?.available_balance || 0);
+  const curDeposits = Number(existing?.total_deposits || 0);
+  const curSpending = Number(existing?.total_spending || 0);
+
+  let newBal = curBal;
+  let newDeposits = curDeposits;
+  if (params.adjustType === 'credit') {
+    newBal = Math.round((curBal + params.amount) * 100) / 100;
+    newDeposits = Math.round((curDeposits + params.amount) * 100) / 100;
+  } else {
+    if (curBal < params.amount) {
+      throw new Error(
+        `Insufficient wallet balance. Current balance is ₹${curBal.toFixed(2)}.`
+      );
+    }
+    newBal = Math.round((curBal - params.amount) * 100) / 100;
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: walletErr } = await supabase.from('wallets').upsert(
+    {
+      user_id: params.userId,
+      available_balance: newBal,
+      total_deposits: newDeposits,
+      total_spending: curSpending,
+      currency: 'INR',
+      updated_at: nowIso,
+    },
+    { onConflict: 'user_id' }
+  );
+
+  if (walletErr) {
+    throw new Error(walletErr.message);
+  }
+
+  const txId = `TX-ADJ-${Date.now().toString().slice(-6)}`;
+  const { error: txErr } = await supabase.from('transactions').insert({
+    id: txId,
+    user_id: params.userId,
+    type: 'adjustment',
+    amount: params.amount,
+    status: 'Completed',
+    description: `Admin ${params.adjustType} (${params.adminEmail}): ${params.reason}`,
+    order_id: txId,
+    created_at: nowIso,
+  });
+
+  if (txErr) {
+    throw new Error(txErr.message);
+  }
+
+  return newBal;
 }

@@ -8,23 +8,14 @@ import {
   X,
   AlertTriangle,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  doc,
-  runTransaction,
-  serverTimestamp,
-  addDoc,
-  query,
-  where,
-  orderBy,
-  limit,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { formatCurrency, formatDate } from '../../lib/formatters';
+import {
+  executeAdminWalletAdjustment,
+  fetchAllWalletsForAdmin,
+  fetchUserTransactionsForAdmin,
+} from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
-import type { WalletDoc, UserProfile } from '../../types/dashboard';
 import type { AdminWalletTransaction } from '../../types/admin';
 
 interface ExtendedWalletRow {
@@ -60,45 +51,10 @@ export const WalletManagementPage: React.FC = () => {
   const fetchWallets = async () => {
     setLoading(true);
     try {
-      // 1. Fetch Users
-      const usersSnap = await getDocs(collection(db, 'users'));
-      const userMap = new Map<string, UserProfile>();
-      usersSnap.forEach((d) => userMap.set(d.id, d.data() as UserProfile));
-
-      // 2. Fetch Wallets
-      const walletsSnap = await getDocs(collection(db, 'wallets'));
-      const list: ExtendedWalletRow[] = [];
-
-      walletsSnap.forEach((d) => {
-        const w = d.data() as WalletDoc;
-        const u = userMap.get(d.id);
-        list.push({
-          userId: d.id,
-          userName: u?.displayName || 'Vault User',
-          userEmail: u?.email || 'N/A',
-          availableBalance: w.availableBalance || 0,
-          totalDeposits: w.totalDeposits || 0,
-          totalSpending: w.totalSpending || 0,
-        });
-      });
-
-      // Also include users who don't have a wallet doc initialized yet
-      userMap.forEach((u, uid) => {
-        if (!list.some((item) => item.userId === uid)) {
-          list.push({
-            userId: uid,
-            userName: u.displayName || 'Vault User',
-            userEmail: u.email || 'N/A',
-            availableBalance: 0,
-            totalDeposits: 0,
-            totalSpending: 0,
-          });
-        }
-      });
-
+      const list = await fetchAllWalletsForAdmin();
       setWallets(list);
     } catch (err: any) {
-      showToast('error', 'Failed to fetch wallets: ' + err.message);
+      showToast('error', 'Failed to fetch wallets: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoading(false);
     }
@@ -121,15 +77,7 @@ export const WalletManagementPage: React.FC = () => {
     setHistoryDrawerOpen(true);
     setHistoryLoading(true);
     try {
-      const q = query(
-        collection(db, 'transactions'),
-        where('userId', '==', w.userId),
-        orderBy('createdAt', 'desc'),
-        limit(20)
-      );
-      const snap = await getDocs(q);
-      const txs: AdminWalletTransaction[] = [];
-      snap.forEach((d) => txs.push({ id: d.id, ...d.data() } as AdminWalletTransaction));
+      const txs = await fetchUserTransactionsForAdmin(w.userId);
       setUserTransactions(txs);
     } catch {
       setUserTransactions([]);
@@ -154,66 +102,22 @@ export const WalletManagementPage: React.FC = () => {
 
     setAdjusting(true);
     try {
-      await runTransaction(db, async (txn) => {
-        const walletRef = doc(db, 'wallets', selectedWallet.userId);
-        const walletSnap = await txn.get(walletRef);
-        const curBal = walletSnap.exists()
-          ? walletSnap.data().availableBalance || 0
-          : 0;
-
-        let newBal = curBal;
-        if (adjustType === 'credit') {
-          newBal = Math.round((curBal + amount) * 100) / 100;
-        } else {
-          if (curBal < amount) {
-            throw new Error(`Insufficient wallet balance. Current balance is ${formatCurrency(curBal, 'INR')}. Negative balances are prohibited.`);
-          }
-          newBal = Math.round((curBal - amount) * 100) / 100;
-        }
-
-        txn.set(
-          walletRef,
-          {
-            userId: selectedWallet.userId,
-            availableBalance: newBal,
-            currency: 'INR',
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-
-        // Record immutable ledger entry in transactions
-        const txId = `TX-ADJ-${Date.now().toString().slice(-6)}`;
-        const txRef = doc(db, 'transactions', txId);
-        txn.set(txRef, {
-          transactionId: txId,
-          userId: selectedWallet.userId,
-          type: adjustType === 'credit' ? 'Manual Credit' : 'Manual Debit',
-          amount,
-          status: 'Completed',
-          description: `Admin adjustment (${adjustType}): ${adjustReason.trim()}`,
-          adjustedBy: user?.email || 'admin',
-          adjustmentReason: adjustReason.trim(),
-          createdAt: serverTimestamp(),
-        });
+      await executeAdminWalletAdjustment({
+        userId: selectedWallet.userId,
+        adjustType,
+        amount,
+        reason: adjustReason.trim(),
+        adminEmail: user?.email || 'admin',
       });
 
-      // Write to admin activity log
-      await addDoc(collection(db, 'adminActivityLogs'), {
-        adminUid: user?.uid || 'system',
-        adminEmail: user?.email || 'admin@vaultpanel.app',
-        action: adjustType === 'credit' ? 'WALLET_MANUAL_CREDIT' : 'WALLET_MANUAL_DEBIT',
-        details: `Adjusted user ${selectedWallet.userEmail} by ${formatCurrency(amount, 'INR')}. Reason: ${adjustReason.trim()}`,
-        targetCollection: 'wallets',
-        targetDocId: selectedWallet.userId,
-        createdAt: serverTimestamp(),
-      });
-
-      showToast('success', `Wallet successfully ${adjustType === 'credit' ? 'credited' : 'debited'} with ${formatCurrency(amount, 'INR')}.`);
+      showToast(
+        'success',
+        `Wallet successfully ${adjustType === 'credit' ? 'credited' : 'debited'} with ${formatCurrency(amount, 'INR')}.`
+      );
       setAdjustModalOpen(false);
       fetchWallets();
     } catch (err: any) {
-      showToast('error', 'Adjustment failed: ' + err.message);
+      showToast('error', 'Adjustment failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setAdjusting(false);
     }
