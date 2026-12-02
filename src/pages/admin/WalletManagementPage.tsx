@@ -33,9 +33,10 @@ export const WalletManagementPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [selectedWallet, setSelectedWallet] = useState<ExtendedWalletRow | null>(null);
 
-  // Adjustment Modal
+  // Adjustment Modal (supports both clicking a row OR quick-adding via Email/UID)
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
   const [adjustType, setAdjustType] = useState<'credit' | 'debit'>('credit');
+  const [targetUserInput, setTargetUserInput] = useState('');
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjusting, setAdjusting] = useState(false);
@@ -64,8 +65,9 @@ export const WalletManagementPage: React.FC = () => {
     fetchWallets();
   }, []);
 
-  const openAdjustment = (w: ExtendedWalletRow, type: 'credit' | 'debit') => {
+  const openAdjustment = (w: ExtendedWalletRow | null, type: 'credit' | 'debit') => {
     setSelectedWallet(w);
+    setTargetUserInput(w ? w.userId : '');
     setAdjustType(type);
     setAdjustAmount('');
     setAdjustReason('');
@@ -88,22 +90,22 @@ export const WalletManagementPage: React.FC = () => {
 
   const handleExecuteAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedWallet) return;
+    const targetIdentifier = (selectedWallet?.userId || targetUserInput).trim();
+    if (!targetIdentifier) {
+      showToast('warning', 'Select a user or enter their Email / User UID.');
+      return;
+    }
 
     const amount = parseFloat(adjustAmount);
     if (isNaN(amount) || amount <= 0) {
       showToast('warning', 'Please enter a valid positive adjustment amount.');
       return;
     }
-    if (!adjustReason.trim()) {
-      showToast('warning', 'A mandatory reason is required for financial auditing.');
-      return;
-    }
 
     setAdjusting(true);
     try {
-      await executeAdminWalletAdjustment({
-        userId: selectedWallet.userId,
+      const result = await executeAdminWalletAdjustment({
+        userId: targetIdentifier,
         adjustType,
         amount,
         reason: adjustReason.trim(),
@@ -112,7 +114,7 @@ export const WalletManagementPage: React.FC = () => {
 
       showToast(
         'success',
-        `Wallet successfully ${adjustType === 'credit' ? 'credited' : 'debited'} with ${formatCurrency(amount, 'INR')}.`
+        `${formatCurrency(amount, 'INR')} ${adjustType === 'credit' ? 'added to' : 'deducted from'} wallet! New balance: ${formatCurrency(result.newBalance, 'INR')}`
       );
       setAdjustModalOpen(false);
       fetchWallets();
@@ -134,11 +136,22 @@ export const WalletManagementPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">Wallet Management (INR ₹)</h1>
-        <p className="text-sm text-slate-400">
-          Supervise user wallet ledgers, deposit histories, and execute authorized manual balance adjustments
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Wallet Management (INR ₹)</h1>
+          <p className="text-sm text-slate-400">
+            Manually add or deduct user funds, supervise wallet ledgers, and inspect deposit histories
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openAdjustment(null, 'credit')}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-xs sm:text-sm font-bold text-white shadow-lg shadow-emerald-600/20 transition-all cursor-pointer"
+        >
+          <PlusCircle className="w-4 h-4" />
+          <span>Manual Add Funds</span>
+        </button>
       </div>
 
       {/* Security alert */}
@@ -237,55 +250,130 @@ export const WalletManagementPage: React.FC = () => {
       </div>
 
       {/* Manual Adjustment Modal */}
-      {adjustModalOpen && selectedWallet && (
+      {adjustModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
           <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Wallet className="w-5 h-5 text-amber-400" />
-                <span>Manual Wallet {adjustType === 'credit' ? 'Credit' : 'Debit'}</span>
+                <Wallet className="w-5 h-5 text-emerald-400" />
+                <span>Manual {adjustType === 'credit' ? 'Add Funds (Credit)' : 'Deduct Funds (Debit)'}</span>
               </h2>
-              <button onClick={() => setAdjustModalOpen(false)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setAdjustModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
-              <div className="text-slate-400">Target User:</div>
-              <div className="font-semibold text-white">{selectedWallet.userName} ({selectedWallet.userEmail})</div>
-              <div className="text-slate-400 pt-1">Current Balance:</div>
-              <div className="text-base font-bold text-emerald-400">
-                {formatCurrency(selectedWallet.availableBalance, 'INR')}
+            {selectedWallet ? (
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
+                <div className="text-slate-400">Target User:</div>
+                <div className="font-semibold text-white">{selectedWallet.userName} ({selectedWallet.userEmail})</div>
+                <div className="text-slate-400 pt-1">Current Balance:</div>
+                <div className="text-base font-bold text-emerald-400">
+                  {formatCurrency(selectedWallet.availableBalance, 'INR')}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-2.5 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdjustType('credit')}
+                    className={`py-2 rounded-xl font-bold border cursor-pointer ${
+                      adjustType === 'credit'
+                        ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    + Add Funds (Credit)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdjustType('debit')}
+                    className={`py-2 rounded-xl font-bold border cursor-pointer ${
+                      adjustType === 'debit'
+                        ? 'bg-rose-500/20 border-rose-500 text-rose-300'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    - Deduct Funds
+                  </button>
+                </div>
+
+                {wallets.length > 0 && (
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">
+                      Select Registered User
+                    </label>
+                    <select
+                      value={targetUserInput}
+                      onChange={(e) => setTargetUserInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500/50"
+                    >
+                      <option value="">-- Choose user or type Email / UID below --</option>
+                      {wallets.map((w) => (
+                        <option key={w.userId} value={w.userId}>
+                          {w.userEmail !== w.userId ? `${w.userEmail} (${w.userName})` : w.userId} — Bal: ₹{w.availableBalance.toFixed(2)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">
+                    Or Enter User Email / Firebase UID *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={targetUserInput}
+                    onChange={(e) => setTargetUserInput(e.target.value)}
+                    placeholder="user@gmail.com or Firebase UID"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono text-xs focus:outline-none focus:border-emerald-500/50"
+                  />
+                </div>
+              </div>
+            )}
 
             <form onSubmit={handleExecuteAdjustment} className="space-y-4 text-xs">
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">
-                  Adjustment Amount (₹ INR) *
+                  Amount (₹ INR) *
                 </label>
                 <input
                   type="number"
                   step="0.01"
+                  min="1"
                   required
                   value={adjustAmount}
                   onChange={(e) => setAdjustAmount(e.target.value)}
-                  placeholder="e.g. 500.00"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold text-base focus:outline-none focus:border-amber-500/50"
+                  placeholder="e.g. 100.00"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold text-base focus:outline-none focus:border-emerald-500/50"
                 />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[50, 100, 250, 500, 1000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setAdjustAmount(String(amt))}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      +₹{amt}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">
-                  Mandatory Audit Reason / Reference *
+                  Note / Reference (Optional)
                 </label>
                 <textarea
-                  required
-                  rows={3}
+                  rows={2}
                   value={adjustReason}
                   onChange={(e) => setAdjustReason(e.target.value)}
-                  placeholder="e.g. Authorized manual bank transfer receipt #UPI-89421..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-500/50"
+                  placeholder="e.g. Cash / Direct UPI received manually"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500/50"
                 />
               </div>
 
@@ -293,7 +381,7 @@ export const WalletManagementPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setAdjustModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold"
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -306,7 +394,7 @@ export const WalletManagementPage: React.FC = () => {
                       : 'bg-rose-600 hover:bg-rose-500'
                   }`}
                 >
-                  {adjusting ? 'Committing...' : `Confirm ${adjustType === 'credit' ? 'Credit' : 'Debit'}`}
+                  {adjusting ? 'Processing...' : adjustType === 'credit' ? 'Add Funds Now' : 'Confirm Debit'}
                 </button>
               </div>
             </form>

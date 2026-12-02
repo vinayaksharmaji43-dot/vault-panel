@@ -14,6 +14,7 @@ import {
   type User,
 } from '../lib/firebase';
 import type { UserProfile } from '../types/dashboard';
+import { syncUserToDirectory } from '../lib/walletApi';
 
 interface AuthContextValue {
   user: User | null;
@@ -199,6 +200,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Background: sync full profile & verify session (non-blocking)
       if (firebaseUser) {
         syncAndVerifyUser(firebaseUser).catch(() => {});
+        syncUserToDirectory({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email,
+          displayName: firebaseUser.displayName,
+        }).catch(() => {});
       }
     });
 

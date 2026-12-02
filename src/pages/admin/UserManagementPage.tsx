@@ -15,6 +15,7 @@ import {
   LifeBuoy,
   Loader2,
   X,
+  PlusCircle,
 } from 'lucide-react';
 import {
   collection,
@@ -24,13 +25,13 @@ import {
   setDoc,
   deleteDoc,
   serverTimestamp,
-  getDoc,
   query,
   where,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
+import { executeAdminWalletAdjustment, fetchAllWalletsForAdmin } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import type { UserProfile, OrderDoc } from '../../types/dashboard';
 
@@ -60,37 +61,91 @@ export const UserManagementPage: React.FC = () => {
   const [creatingAdmin, setCreatingAdmin] = useState(false);
   const [updatingRoleUid, setUpdatingRoleUid] = useState<string | null>(null);
 
+  // Quick Manual Add Funds Modal
+  const [fundTargetUser, setFundTargetUser] = useState<ExtendedUser | null>(null);
+  const [fundAmount, setFundAmount] = useState('100');
+  const [fundNote, setFundNote] = useState('');
+  const [addingFunds, setAddingFunds] = useState(false);
+
   const { showToast } = useToast();
 
   const fetchUsers = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'users'));
-      const userDocs = snap.docs;
+      const [fsUsersSnap, sbWallets] = await Promise.all([
+        Promise.race([
+          getDocs(collection(db, 'users')),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]).catch(() => null),
+        fetchAllWalletsForAdmin().catch(() => []),
+      ]);
 
-      // Parallel fetch for wallets to avoid sequential blocking
-      const list: ExtendedUser[] = await Promise.all(
-        userDocs.map(async (d) => {
+      const sbBalanceMap = new Map(sbWallets.map((w) => [w.userId, w]));
+      const userMap = new Map<string, ExtendedUser>();
+
+      if (fsUsersSnap && fsUsersSnap.docs) {
+        for (const d of fsUsersSnap.docs) {
           const u = { uid: d.id, ...d.data() } as ExtendedUser;
-          try {
-            const wSnap = await getDoc(doc(db, 'wallets', u.uid));
-            if (wSnap.exists()) {
-              u.walletBalance = wSnap.data().availableBalance || 0;
-            } else {
-              u.walletBalance = 0;
-            }
-          } catch {
-            u.walletBalance = 0;
-          }
-          return u;
-        })
-      );
+          const w = sbBalanceMap.get(u.uid);
+          u.walletBalance = w ? w.availableBalance : u.walletBalance || 0;
+          userMap.set(u.uid, u);
+        }
+      }
 
-      setUsers(list);
+      // Include any Supabase-tracked users even if Firestore users doc didn't return
+      for (const w of sbWallets) {
+        if (!userMap.has(w.userId)) {
+          userMap.set(w.userId, {
+            uid: w.userId,
+            email: w.userEmail || w.userId,
+            displayName: w.userName || 'Vault User',
+            photoURL: '',
+            role: w.userEmail?.toLowerCase() === 'vinayaksharmaji43@gmail.com' ? 'super_admin' : 'user',
+            status: 'active',
+            notificationsEnabled: true,
+            emailAlerts: true,
+            walletBalance: w.availableBalance,
+          });
+        }
+      }
+
+      setUsers(Array.from(userMap.values()));
     } catch (err: any) {
-      showToast('error', 'Failed to fetch users: ' + err.message);
+      showToast('error', 'Failed to fetch users: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleQuickAddFunds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fundTargetUser) return;
+    const amt = parseFloat(fundAmount);
+    if (isNaN(amt) || amt <= 0) {
+      showToast('warning', 'Please enter a valid positive INR amount.');
+      return;
+    }
+
+    setAddingFunds(true);
+    try {
+      const res = await executeAdminWalletAdjustment({
+        userId: fundTargetUser.uid,
+        adjustType: 'credit',
+        amount: amt,
+        reason: fundNote.trim() || 'Manual Admin Credit from User Management',
+        adminEmail: currentAuthUser?.email || 'admin',
+      });
+      showToast(
+        'success',
+        `Added ${formatCurrency(amt, 'INR')} to ${fundTargetUser.email}! Balance: ${formatCurrency(res.newBalance, 'INR')}`
+      );
+      setFundTargetUser(null);
+      setFundNote('');
+      fetchUsers();
+    } catch (err: any) {
+      showToast('error', 'Failed adding funds: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setAddingFunds(false);
     }
   };
 
@@ -464,13 +519,27 @@ export const UserManagementPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-400">{formatDate(u.createdAt)}</td>
-                    <td className="px-5 py-3.5 text-right space-x-2">
-                      <button
-                        onClick={() => openUserDetails(u)}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer"
-                      >
-                        Details & Roles
-                      </button>
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFundTargetUser(u);
+                            setFundAmount('100');
+                            setFundNote('');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 transition-all cursor-pointer"
+                        >
+                          <PlusCircle className="w-3.5 h-3.5" />
+                          <span>Add Funds</span>
+                        </button>
+                        <button
+                          onClick={() => openUserDetails(u)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer"
+                        >
+                          Details &amp; Roles
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -724,6 +793,95 @@ export const UserManagementPage: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Manual Add Funds Modal */}
+      {fundTargetUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <PlusCircle className="w-5 h-5 text-emerald-400" />
+                <h2 className="text-base font-bold text-white">Manual Add Funds (INR ₹)</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFundTargetUser(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs space-y-1">
+              <div className="text-slate-400">User Account:</div>
+              <div className="font-semibold text-white">
+                {fundTargetUser.displayName} ({fundTargetUser.email})
+              </div>
+              <div className="text-slate-400 pt-1">Current Wallet Balance:</div>
+              <div className="text-base font-bold text-emerald-400">
+                {formatCurrency(fundTargetUser.walletBalance || 0, 'INR')}
+              </div>
+            </div>
+
+            <form onSubmit={handleQuickAddFunds} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Amount (₹ INR) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  value={fundAmount}
+                  onChange={(e) => setFundAmount(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold text-base focus:outline-none focus:border-emerald-500/50"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[50, 100, 250, 500, 1000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setFundAmount(String(amt))}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      +₹{amt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  Note / Reference (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={fundNote}
+                  onChange={(e) => setFundNote(e.target.value)}
+                  placeholder="e.g. Manual UPI / Cash deposit"
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setFundTargetUser(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={addingFunds}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:brightness-110 text-white font-bold cursor-pointer"
+                >
+                  {addingFunds ? 'Adding...' : 'Add Funds Now'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

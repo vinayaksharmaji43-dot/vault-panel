@@ -241,10 +241,13 @@ export async function saveDepositSettings(
   ]).catch(() => undefined);
 }
 
-function normalizeTxType(raw: unknown): TransactionDoc['type'] {
+function normalizeTxType(raw: unknown, description?: string): TransactionDoc['type'] {
   const v = String(raw || '').toLowerCase();
   if (v === 'order') return 'Order';
   if (v === 'refund') return 'Refund';
+  if (v === 'adjustment' && String(description || '').toLowerCase().includes('debit')) {
+    return 'Order';
+  }
   return 'Deposit';
 }
 
@@ -359,7 +362,7 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
       id: row.id,
       transactionId: row.order_id || row.id,
       userId: row.user_id,
-      type: normalizeTxType(row.type),
+      type: normalizeTxType(row.type, row.description),
       amount: Number(row.amount || 0),
       status:
         row.status === 'Completed' || row.status === 'Failed' ? row.status : 'Pending',
@@ -613,14 +616,80 @@ export interface AdminWalletSummary {
   updatedAt?: string;
 }
 
+export interface DirectoryUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  lastSeenAt?: string;
+}
+
+export async function syncUserToDirectory(params: {
+  uid: string;
+  email?: string | null;
+  displayName?: string | null;
+}): Promise<void> {
+  if (!params.uid || !params.email) return;
+  try {
+    const { data } = await supabase
+      .from('admin_settings')
+      .select('value')
+      .eq('key', 'user_directory')
+      .maybeSingle();
+
+    const current = ((data?.value as Record<string, DirectoryUserRecord>) || {}) as Record<
+      string,
+      DirectoryUserRecord
+    >;
+    const existing = current[params.uid];
+    const cleanEmail = params.email.trim();
+    const cleanName = (params.displayName || existing?.displayName || cleanEmail.split('@')[0]).trim();
+
+    if (
+      existing &&
+      existing.email === cleanEmail &&
+      existing.displayName === cleanName
+    ) {
+      return;
+    }
+
+    const updated = {
+      ...current,
+      [params.uid]: {
+        uid: params.uid,
+        email: cleanEmail,
+        displayName: cleanName,
+        lastSeenAt: new Date().toISOString(),
+      },
+    };
+
+    await supabase.from('admin_settings').upsert(
+      {
+        key: 'user_directory',
+        value: updated,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // Non-blocking directory sync
+  }
+}
+
 export async function fetchAllWalletsForAdmin(): Promise<AdminWalletSummary[]> {
-  const [sbWalletsRes, sbLedgerRes, fsUsersSnap, fsWalletsSnap] = await Promise.all([
+  const [sbWalletsRes, sbLedgerRes, sbDirRes, fsUsersSnap, fsWalletsSnap] = await Promise.all([
     Promise.resolve(supabase.from('wallets').select('*')).catch(() => ({ data: null })),
     Promise.resolve(
       supabase
         .from('admin_settings')
         .select('value')
         .eq('key', 'payment_gateway_ledger')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'user_directory')
         .maybeSingle()
     ).catch(() => ({ data: null })),
     Promise.race([
@@ -634,6 +703,18 @@ export async function fetchAllWalletsForAdmin(): Promise<AdminWalletSummary[]> {
   ]);
 
   const userInfo = new Map<string, { name: string; email: string }>();
+
+  const dirMap = ((sbDirRes as { data?: { value?: Record<string, DirectoryUserRecord> } })?.data
+    ?.value || {}) as Record<string, DirectoryUserRecord>;
+  for (const entry of Object.values(dirMap)) {
+    if (entry?.uid) {
+      userInfo.set(entry.uid, {
+        name: entry.displayName || 'Vault User',
+        email: entry.email || 'N/A',
+      });
+    }
+  }
+
   if (fsUsersSnap && fsUsersSnap.docs) {
     for (const d of fsUsersSnap.docs) {
       const u = d.data() as UserProfile;
@@ -723,17 +804,52 @@ export async function fetchUserTransactionsForAdmin(
   }));
 }
 
+export async function resolveTargetUserId(identifier: string): Promise<{
+  uid: string;
+  email?: string;
+  displayName?: string;
+}> {
+  const raw = identifier.trim();
+  if (!raw) {
+    throw new Error('Please enter a User UID or Email address.');
+  }
+
+  if (!raw.includes('@')) {
+    return { uid: raw };
+  }
+
+  const targetEmail = raw.toLowerCase();
+  const allWallets = await fetchAllWalletsForAdmin();
+  const matchedWallet = allWallets.find(
+    (w) => (w.userEmail || '').toLowerCase() === targetEmail
+  );
+  if (matchedWallet) {
+    return {
+      uid: matchedWallet.userId,
+      email: matchedWallet.userEmail,
+      displayName: matchedWallet.userName,
+    };
+  }
+
+  throw new Error(
+    `No user found with email "${raw}". Have the user sign in once or paste their exact User UID.`
+  );
+}
+
 export async function executeAdminWalletAdjustment(params: {
   userId: string;
   adjustType: 'credit' | 'debit';
   amount: number;
-  reason: string;
+  reason?: string;
   adminEmail: string;
-}): Promise<number> {
+}): Promise<{ newBalance: number; resolvedUserId: string }> {
+  const resolved = await resolveTargetUserId(params.userId);
+  const targetUid = resolved.uid;
+
   const { data: existing } = await supabase
     .from('wallets')
     .select('*')
-    .eq('user_id', params.userId)
+    .eq('user_id', targetUid)
     .maybeSingle();
 
   const curBal = Number(existing?.available_balance || 0);
@@ -757,7 +873,7 @@ export async function executeAdminWalletAdjustment(params: {
   const nowIso = new Date().toISOString();
   const { error: walletErr } = await supabase.from('wallets').upsert(
     {
-      user_id: params.userId,
+      user_id: targetUid,
       available_balance: newBal,
       total_deposits: newDeposits,
       total_spending: curSpending,
@@ -771,14 +887,18 @@ export async function executeAdminWalletAdjustment(params: {
     throw new Error(walletErr.message);
   }
 
+  const cleanReason =
+    (params.reason || '').trim() ||
+    (params.adjustType === 'credit' ? 'Manual Admin Funds Added' : 'Manual Admin Deduction');
+
   const txId = `TX-ADJ-${Date.now().toString().slice(-6)}`;
   const { error: txErr } = await supabase.from('transactions').insert({
     id: txId,
-    user_id: params.userId,
+    user_id: targetUid,
     type: 'adjustment',
     amount: params.amount,
     status: 'Completed',
-    description: `Admin ${params.adjustType} (${params.adminEmail}): ${params.reason}`,
+    description: `Admin ${params.adjustType === 'credit' ? 'Manual Credit' : 'Manual Debit'} (${params.adminEmail}): ${cleanReason}`,
     order_id: txId,
     created_at: nowIso,
   });
@@ -787,5 +907,5 @@ export async function executeAdminWalletAdjustment(params: {
     throw new Error(txErr.message);
   }
 
-  return newBal;
+  return { newBalance: newBal, resolvedUserId: targetUid };
 }
