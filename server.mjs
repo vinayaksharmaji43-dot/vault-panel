@@ -8,6 +8,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncFullNotPanelCatalog } from './src/lib/notpanelSync.ts';
+import {
+  checkFamPayHealth,
+  createFamPayDeposit,
+  getPaymentLedger,
+  getPaymentSettings,
+  savePaymentSettings,
+  verifyFamPayDeposit,
+} from './src/lib/famappGateway.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -37,8 +45,75 @@ const PORT = Number(process.env.PORT || 3000);
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
 const PROVIDER_API_URL = process.env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
 const PROVIDER_API_KEY = process.env.PROVIDER_API_KEY || '';
+const FAMPAY_API_URL = process.env.FAMPAY_API_URL || 'https://famapp.nobelots.cv';
+const FAMPAY_API_KEY = process.env.FAMPAY_API_KEY || '';
+const FIREBASE_PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'vault-panel-ca732';
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
+
+const JWK_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+let cachedJwks = null;
+
+function base64UrlToBytes(b64u) {
+  const padded = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  return Uint8Array.from(Buffer.from(padded + '='.repeat(padLen), 'base64'));
+}
+
+async function verifyNodeFirebaseToken(req) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) throw new Error('Authentication required');
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('Malformed session token');
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(Buffer.from(base64UrlToBytes(headerB64)).toString('utf8'));
+  const payload = JSON.parse(Buffer.from(base64UrlToBytes(payloadB64)).toString('utf8'));
+  if (header.alg !== 'RS256' || !header.kid) throw new Error('Invalid token algorithm');
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!payload.exp || payload.exp <= nowSec) throw new Error('Authentication token expired');
+  if (payload.aud !== FIREBASE_PROJECT_ID) throw new Error('Invalid token audience');
+  if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) {
+    throw new Error('Invalid token issuer');
+  }
+  if (!payload.sub) throw new Error('Missing user subject');
+
+  const now = Date.now();
+  if (!cachedJwks || cachedJwks.expiresAt <= now) {
+    const res = await fetch(JWK_URL);
+    if (!res.ok) throw new Error('Unable to fetch signing keys');
+    const data = await res.json();
+    cachedJwks = { keys: data.keys || [], expiresAt: now + 3600 * 1000 };
+  }
+  const jwk = cachedJwks.keys.find((k) => k.kid === header.kid);
+  if (!jwk) throw new Error('Signing key not found');
+  const key = await globalThis.crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+  const ok = await globalThis.crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
+    key,
+    base64UrlToBytes(sigB64),
+    new TextEncoder().encode(`${headerB64}.${payloadB64}`)
+  );
+  if (!ok) throw new Error('Invalid token signature');
+  return { uid: payload.sub, email: payload.email, name: payload.name };
+}
+
+function getFamPayEnv() {
+  return {
+    fampayApiUrl: FAMPAY_API_URL,
+    fampayApiKey: FAMPAY_API_KEY,
+    supabaseUrl: SUPABASE_URL,
+    supabaseKey: SUPABASE_KEY,
+  };
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -58,6 +133,9 @@ function sendJson(res, status, data) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'Content-Type, Authorization',
   });
   res.end(JSON.stringify(data));
 }
@@ -112,12 +190,94 @@ const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = reqUrl.pathname;
 
+    if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
+      res.writeHead(204, {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'Content-Type, Authorization',
+      });
+      return res.end();
+    }
+
     if (pathname === '/api/health') {
       return sendJson(res, 200, {
         status: 'healthy',
         service: 'Vault Panel Node Server',
         timestamp: new Date().toISOString(),
       });
+    }
+
+    if (pathname.startsWith('/api/payments/')) {
+      const famEnv = getFamPayEnv();
+
+      if (pathname === '/api/payments/health' && req.method === 'GET') {
+        const health = await checkFamPayHealth(famEnv);
+        return sendJson(res, 200, health);
+      }
+
+      if (pathname === '/api/payments/settings' && req.method === 'GET') {
+        const settings = await getPaymentSettings(famEnv);
+        return sendJson(res, 200, { status: 'success', data: settings });
+      }
+
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, {
+          status: 'error',
+          error: authErr?.message || 'Authentication required',
+        });
+      }
+
+      if (pathname === '/api/payments/settings' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const saved = await savePaymentSettings(famEnv, parsed);
+        return sendJson(res, 200, { status: 'success', data: saved });
+      }
+
+      if (pathname === '/api/payments/list' && req.method === 'GET') {
+        const scope = reqUrl.searchParams.get('scope');
+        const all = await getPaymentLedger(famEnv);
+        const list = scope === 'all' ? all : all.filter((p) => p.userId === verified.uid);
+        return sendJson(res, 200, { status: 'success', data: list });
+      }
+
+      if (pathname === '/api/payments/create' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await createFamPayDeposit(famEnv, {
+          userId: verified.uid,
+          userEmail: verified.email,
+          amount: Number(parsed.amount),
+          mode: parsed.mode,
+          customerName: parsed.customerName || verified.name,
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+
+      if (pathname === '/api/payments/verify' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await verifyFamPayDeposit(famEnv, {
+          userId: verified.uid,
+          userEmail: verified.email,
+          utr: parsed.utr,
+          transactionId: parsed.transactionId,
+          invoiceId: parsed.invoiceId,
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+
+      if (pathname === '/api/payments/status' && req.method === 'GET') {
+        const result = await verifyFamPayDeposit(famEnv, {
+          userId: verified.uid,
+          userEmail: verified.email,
+          transactionId: reqUrl.searchParams.get('transactionId') || undefined,
+          invoiceId: reqUrl.searchParams.get('invoiceId') || undefined,
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+
+      return sendJson(res, 404, { status: 'error', error: 'Payment route not found' });
     }
 
     if (pathname === '/api/provider/balance') {

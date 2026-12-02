@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { collection, query, where, getDocs } from 'firebase/firestore';
 import { Receipt, AlertCircle } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
+import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { TransactionDoc } from '../../types/dashboard';
 
@@ -21,18 +20,8 @@ export const TransactionHistoryPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const q = query(collection(db, 'transactions'), where('userId', '==', user.uid));
-        const snap = await getDocs(q);
+        const { transactions: list } = await fetchUserWalletAndTransactions(user.uid);
         if (active) {
-          const list = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<TransactionDoc, 'id'>),
-          }));
-          list.sort((a, b) => {
-            const ta = a.createdAt ? new Date(formatDate(a.createdAt)).getTime() : 0;
-            const tb = b.createdAt ? new Date(formatDate(b.createdAt)).getTime() : 0;
-            return tb - ta;
-          });
           setTransactions(list);
         }
       } catch (err) {

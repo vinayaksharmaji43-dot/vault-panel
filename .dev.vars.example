@@ -4,3 +4,5 @@ FIREBASE_PROJECT_ID=vault-panel-ca732
 # FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}
 # PROVIDER_API_URL=
 # PROVIDER_API_KEY=
+# FAMPAY_API_URL=https://famapp.nobelots.cv
+# FAMPAY_API_KEY=

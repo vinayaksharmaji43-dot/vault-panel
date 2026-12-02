@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { doc, getDoc } from 'firebase/firestore';
 import {
   PlusCircle,
   Wallet,
@@ -15,19 +14,19 @@ import {
   RefreshCw,
   XCircle,
 } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import { PlatformLogo } from '../../components/PlatformLogo';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
+import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import {
   calculateOrderPricing,
   calculateOrderPricingFromINR,
   getPricingConfig,
   DEFAULT_USD_INR_RATE,
 } from '../../lib/pricing';
-import type { ServiceDoc, WalletDoc } from '../../types/dashboard';
+import type { ServiceDoc } from '../../types/dashboard';
 
 export const NewOrderPage: React.FC = () => {
   const { user } = useAuth();
@@ -85,14 +84,9 @@ export const NewOrderPage: React.FC = () => {
       }
       setError(null);
       try {
-        const walletTimeout = Promise.race([
-          getDoc(doc(db, 'wallets', user.uid)),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-        ]).catch(() => null);
-
-        const [loadedServices, walletSnap, pricingConfig] = await Promise.all([
+        const [loadedServices, walletResult, pricingConfig] = await Promise.all([
           fetchApprovedServices(),
-          walletTimeout,
+          fetchUserWalletAndTransactions(user.uid).catch(() => null),
           getPricingConfig().catch(() => ({ usdInrRate: DEFAULT_USD_INR_RATE })),
         ]);
 
@@ -102,9 +96,8 @@ export const NewOrderPage: React.FC = () => {
           setExchangeRate(pricingConfig.usdInrRate);
         }
 
-        if (walletSnap && walletSnap.exists()) {
-          const w = walletSnap.data() as WalletDoc;
-          setWalletBalance(Number(w.availableBalance || 0));
+        if (walletResult?.wallet) {
+          setWalletBalance(Number(walletResult.wallet.availableBalance || 0));
         }
 
         if (loadedServices.length > 0) {

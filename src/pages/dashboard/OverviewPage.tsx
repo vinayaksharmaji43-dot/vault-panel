@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  doc,
-  getDoc,
   collection,
   query,
   where,
@@ -23,15 +21,16 @@ import {
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
+import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import { CardsSkeleton, TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
-import type { OrderDoc, WalletDoc } from '../../types/dashboard';
+import type { OrderDoc } from '../../types/dashboard';
 
 export const OverviewPage: React.FC = () => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState(0);
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState('INR');
   const [orders, setOrders] = useState<OrderDoc[]>([]);
 
   useEffect(() => {
@@ -53,7 +52,7 @@ export const OverviewPage: React.FC = () => {
         );
 
         const fetchPromise = Promise.allSettled([
-          getDoc(doc(db, 'wallets', user.uid)),
+          fetchUserWalletAndTransactions(user.uid),
           getDocs(ordersQuery),
         ]);
 
@@ -62,10 +61,10 @@ export const OverviewPage: React.FC = () => {
         if (!active) return;
 
         // Process wallet
-        if (results[0].status === 'fulfilled' && results[0].value.exists?.()) {
-          const w = results[0].value.data() as WalletDoc;
+        if (results[0].status === 'fulfilled' && results[0].value?.wallet) {
+          const w = results[0].value.wallet;
           setWalletBalance(Number(w.availableBalance || 0));
-          setCurrency(w.currency || 'USD');
+          setCurrency(w.currency || 'INR');
         }
 
         // Process orders

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   CreditCard,
   CheckCircle,
@@ -7,19 +7,23 @@ import {
   Filter,
   Save,
   ShieldCheck,
+  RefreshCw,
+  Mail,
+  Activity,
+  XCircle,
+  KeyRound,
+  AlertTriangle,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { formatCurrency, formatDate } from '../../lib/formatters';
+import {
+  fetchAllPaymentRecords,
+  fetchDepositSettings,
+  fetchFamPayHealth,
+  saveDepositSettings,
+  type FamPayHealthStatus,
+} from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
-import type { PaymentDoc, SiteSettings } from '../../types/admin';
+import type { PaymentDoc } from '../../types/admin';
 
 export const PaymentManagementPage: React.FC = () => {
   const [payments, setPayments] = useState<PaymentDoc[]>([]);
@@ -33,65 +37,67 @@ export const PaymentManagementPage: React.FC = () => {
   const [maxDeposit, setMaxDeposit] = useState('50000');
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // Live FamPay Gateway Health
+  const [gatewayHealth, setGatewayHealth] = useState<FamPayHealthStatus | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+
   const { showToast } = useToast();
 
-  const fetchPaymentsAndSettings = async () => {
+  const refreshHealth = useCallback(async () => {
+    setCheckingHealth(true);
+    try {
+      const status = await fetchFamPayHealth();
+      setGatewayHealth(status);
+    } finally {
+      setCheckingHealth(false);
+    }
+  }, []);
+
+  const fetchPaymentsAndSettings = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. Fetch payments
-      const snap = await getDocs(collection(db, 'payments'));
-      const list: PaymentDoc[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as PaymentDoc));
-      list.sort((a, b) => {
-        const tA = (a.createdAt as any)?.seconds || 0;
-        const tB = (b.createdAt as any)?.seconds || 0;
-        return tB - tA;
-      });
-      setPayments(list);
+      const [list, settings, health] = await Promise.all([
+        fetchAllPaymentRecords(),
+        fetchDepositSettings(),
+        fetchFamPayHealth(),
+      ]);
 
-      // 2. Fetch general settings
-      const settingsSnap = await getDoc(doc(db, 'settings', 'general'));
-      if (settingsSnap.exists()) {
-        const s = settingsSnap.data() as SiteSettings;
-        setAddFundsEnabled(s.addFundsEnabled ?? true);
-        setMinDeposit(String(s.minDepositAmount ?? 50));
-        setMaxDeposit(String(s.maxDepositAmount ?? 50000));
-      }
+      setPayments(list);
+      setAddFundsEnabled(settings.addFundsEnabled);
+      setMinDeposit(String(settings.minDepositAmount));
+      setMaxDeposit(String(settings.maxDepositAmount));
+      setGatewayHealth(health);
     } catch (err: any) {
-      showToast('error', 'Error loading payment data: ' + err.message);
+      showToast('error', 'Error loading payment data: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     fetchPaymentsAndSettings();
-  }, []);
+  }, [fetchPaymentsAndSettings]);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const min = parseFloat(minDeposit);
     const max = parseFloat(maxDeposit);
-    if (isNaN(min) || isNaN(max) || min < 1 || max < min) {
-      showToast('warning', 'Please provide valid minimum and maximum deposit amounts.');
+    if (isNaN(min) || isNaN(max) || min < 1 || max < min || max > 100000) {
+      showToast('warning', 'Please enter valid deposit limits between ₹1 and ₹1,00,000.');
       return;
     }
 
     setSavingSettings(true);
     try {
-      await setDoc(
-        doc(db, 'settings', 'general'),
-        {
-          addFundsEnabled,
-          minDepositAmount: min,
-          maxDepositAmount: max,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      showToast('success', 'Payment gateway & deposit settings updated.');
+      await saveDepositSettings({
+        addFundsEnabled,
+        minDepositAmount: min,
+        maxDepositAmount: max,
+        gatewayName: 'FamPay Instant UPI (Nobelots v3)',
+      });
+      showToast('success', 'Payment gateway & deposit settings saved.');
     } catch (err: any) {
-      showToast('error', 'Failed to save settings: ' + err.message);
+      showToast('error', 'Failed to save settings: ' + (err?.message || 'Unknown error'));
     } finally {
       setSavingSettings(false);
     }
@@ -103,18 +109,136 @@ export const PaymentManagementPage: React.FC = () => {
       (p.gatewayOrderId || p.id).toLowerCase().includes(term) ||
       (p.gatewayPaymentId || '').toLowerCase().includes(term) ||
       (p.userEmail || '').toLowerCase().includes(term) ||
-      p.userId.toLowerCase().includes(term);
+      (p.userId || '').toLowerCase().includes(term);
     const matchesStatus = statusFilter === 'all' || p.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">Payment Gateway & Add Funds</h1>
-        <p className="text-sm text-slate-400">
-          Configure automated customer deposit limits, supervise gateway transactions, and inspect webhook statuses
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight">
+            Payment Gateway &amp; Add Funds
+          </h1>
+          <p className="text-sm text-slate-400">
+            Automated FamPay UPI verification (Nobelots Gateway v3.0.0), deposit limits, and live
+            ledger
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => fetchPaymentsAndSettings()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-500/40 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-cyan-400' : ''}`} />
+          <span>Refresh Data</span>
+        </button>
+      </div>
+
+      {/* Live FamPay Automation Status Card */}
+      <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Activity className="w-4 h-4 text-emerald-400" />
+            <h2 className="text-sm font-bold uppercase tracking-wider text-white">
+              FamPay Instant UPI Automation Status
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => refreshHealth()}
+            disabled={checkingHealth}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-cyan-300 cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${checkingHealth ? 'animate-spin' : ''}`} />
+            <span>Test Gateway Health</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+            <div className="text-slate-400 font-medium">Gateway Endpoint</div>
+            <div className="font-mono text-white font-semibold truncate">
+              {gatewayHealth?.baseUrl || 'https://famapp.nobelots.cv'}
+            </div>
+            <div className="flex items-center gap-1.5 pt-1">
+              {gatewayHealth?.backendAvailable ? (
+                gatewayHealth.gatewayReachable ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                    <CheckCircle className="w-3.5 h-3.5" /> API Online
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
+                    <XCircle className="w-3.5 h-3.5" /> Upstream Unreachable
+                  </span>
+                )
+              ) : (
+                <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
+                  <AlertTriangle className="w-3.5 h-3.5" /> Backend Route Inactive
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+            <div className="text-slate-400 font-medium flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+              <span>Server API Secret</span>
+            </div>
+            <div className="font-mono text-white font-semibold">
+              {gatewayHealth?.configured ? 'fp_•••••••••••• (Server Secret)' : 'Not Detected'}
+            </div>
+            <div className="text-[11px] text-slate-500 pt-1">
+              Stored strictly in server env (`FAMPAY_API_KEY`)
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+            <div className="text-slate-400 font-medium flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Gmail Auto-Verification</span>
+            </div>
+            <div className="font-mono text-white font-semibold truncate">
+              {gatewayHealth?.gmailEmail || (gatewayHealth?.gmailConnected ? 'Connected' : '—')}
+            </div>
+            <div className="pt-1">
+              {gatewayHealth?.gmailConnected ? (
+                <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                  <CheckCircle className="w-3.5 h-3.5" /> Active ({gatewayHealth.gmailMethod || 'imap'})
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-amber-400 font-semibold">
+                  <Clock className="w-3.5 h-3.5" /> Waiting for /api/payments backend
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+            <div className="text-slate-400 font-medium">Automation Mode</div>
+            <div className="text-white font-semibold">UPI QR + UTR + Invoice</div>
+            <div className="text-[11px] text-emerald-400 pt-1">
+              0% Fee • Idempotent UTR Credit
+            </div>
+          </div>
+        </div>
+
+        {gatewayHealth && !gatewayHealth.backendAvailable && (
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <strong>Static Hosting Detected:</strong> Deploy the Node server (`npm start` /{' '}
+              <code>server.mjs</code>) or Cloudflare Worker (<code>npm run deploy</code>) with{' '}
+              <code>FAMPAY_API_URL</code> and <code>FAMPAY_API_KEY</code> set so{' '}
+              <code>/api/payments/*</code> can process automated UPI orders securely without
+              exposing keys in browser code.
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Gateway Controls Card */}
@@ -130,6 +254,8 @@ export const PaymentManagementPage: React.FC = () => {
             <input
               type="number"
               required
+              min="1"
+              max="100000"
               value={minDeposit}
               onChange={(e) => setMinDeposit(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold focus:outline-none"
@@ -141,6 +267,8 @@ export const PaymentManagementPage: React.FC = () => {
             <input
               type="number"
               required
+              min="1"
+              max="100000"
               value={maxDeposit}
               onChange={(e) => setMaxDeposit(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold focus:outline-none"
@@ -174,7 +302,10 @@ export const PaymentManagementPage: React.FC = () => {
       <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-xs text-slate-400 flex items-start gap-3">
         <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
         <div>
-          <span className="font-semibold text-white">Idempotent Webhook Verification:</span> Incoming payment gateway webhooks must be cryptographically verified using the gateway secret signature on the Cloudflare Worker backend. Wallets are never credited client-side, and repeated webhook deliveries are de-duplicated by transaction ID to prevent duplicate balance additions.
+          <span className="font-semibold text-white">Server-Verified Idempotent Crediting:</span>{' '}
+          Every FamPay UPI QR / Invoice payment is verified server-side against your connected
+          Gmail IMAP feed via <code>/api/payments/verify</code>. Wallets are never credited
+          client-side, and duplicate UTR submissions are blocked to prevent double crediting.
         </div>
       </div>
 
@@ -186,7 +317,7 @@ export const PaymentManagementPage: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search payments by Order ID, Reference, or User email..."
+            placeholder="Search payments by Order ID, UTR Reference, or User email..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none"
           />
         </div>
@@ -214,8 +345,8 @@ export const PaymentManagementPage: React.FC = () => {
                 <th className="px-5 py-3.5">Gateway Order ID</th>
                 <th className="px-5 py-3.5">User</th>
                 <th className="px-5 py-3.5">Amount</th>
-                <th className="px-5 py-3.5">Gateway Reference</th>
-                <th className="px-5 py-3.5">Webhook Verified</th>
+                <th className="px-5 py-3.5">UTR / Gateway Ref</th>
+                <th className="px-5 py-3.5">Auto Verified</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5">Timestamp</th>
               </tr>
@@ -230,7 +361,8 @@ export const PaymentManagementPage: React.FC = () => {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
-                    No gateway payment records found.
+                    No gateway payment records found yet. Deposits created via Add Funds appear here
+                    automatically.
                   </td>
                 </tr>
               ) : (
@@ -240,7 +372,7 @@ export const PaymentManagementPage: React.FC = () => {
                       {p.gatewayOrderId || p.id}
                     </td>
                     <td className="px-5 py-3.5 font-mono text-xs text-slate-400">
-                      {p.userEmail || p.userId.slice(0, 10)}
+                      {p.userEmail || (p.userId || '').slice(0, 12)}
                     </td>
                     <td className="px-5 py-3.5 font-bold text-emerald-400">
                       {formatCurrency(p.amount, 'INR')}

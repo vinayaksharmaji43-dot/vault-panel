@@ -7,6 +7,15 @@ import {
   MARKUP_PERCENT,
 } from '../lib/pricingCore';
 import { syncFullNotPanelCatalog } from '../lib/notpanelSync';
+import {
+  checkFamPayHealth,
+  createFamPayDeposit,
+  getPaymentLedger,
+  getPaymentSettings,
+  savePaymentSettings,
+  verifyFamPayDeposit,
+  type FamPayEnv,
+} from '../lib/famappGateway';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -18,6 +27,8 @@ export interface Env {
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   PROVIDER_API_URL?: string;
   PROVIDER_API_KEY?: string;
+  FAMPAY_API_URL?: string;
+  FAMPAY_API_KEY?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -60,6 +71,9 @@ function jsonResponse(data: unknown, status = 200): Response {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'Content-Type, Authorization',
     },
   });
 }
@@ -1045,9 +1059,145 @@ async function handlePricingRecalculate(request: Request, env: Env): Promise<Res
   });
 }
 
+function getFamPayEnv(env: Env): FamPayEnv {
+  return {
+    fampayApiUrl: env.FAMPAY_API_URL || 'https://famapp.nobelots.cv',
+    fampayApiKey: env.FAMPAY_API_KEY || '',
+    supabaseUrl: env.SUPABASE_URL,
+    supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+  };
+}
+
+async function authenticateWorkerUser(
+  request: Request,
+  env: Env
+): Promise<{ user?: VerifiedFirebaseToken; errorResponse?: Response }> {
+  const authHeader = request.headers.get('Authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return { errorResponse: jsonResponse({ status: 'error', error: 'Authentication required' }, 401) };
+  }
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  try {
+    const verified = await verifyFirebaseIdToken(token, projectId);
+    return { user: verified };
+  } catch (err) {
+    return {
+      errorResponse: jsonResponse(
+        { status: 'error', error: (err as Error)?.message || 'Invalid session token' },
+        401
+      ),
+    };
+  }
+}
+
+async function handlePaymentsRoute(
+  request: Request,
+  env: Env,
+  pathname: string,
+  url: URL
+): Promise<Response> {
+  const famEnv = getFamPayEnv(env);
+
+  if (pathname === '/api/payments/health' && request.method === 'GET') {
+    const health = await checkFamPayHealth(famEnv);
+    return jsonResponse(health);
+  }
+
+  if (pathname === '/api/payments/settings' && request.method === 'GET') {
+    const settings = await getPaymentSettings(famEnv);
+    return jsonResponse({ status: 'success', data: settings });
+  }
+
+  const auth = await authenticateWorkerUser(request, env);
+  if (auth.errorResponse || !auth.user) {
+    return auth.errorResponse!;
+  }
+  const verified = auth.user;
+
+  if (pathname === '/api/payments/settings' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      addFundsEnabled?: boolean;
+      minDepositAmount?: number;
+      maxDepositAmount?: number;
+    };
+    const saved = await savePaymentSettings(famEnv, body);
+    return jsonResponse({ status: 'success', data: saved });
+  }
+
+  if (pathname === '/api/payments/list' && request.method === 'GET') {
+    const scope = url.searchParams.get('scope');
+    const allRecords = await getPaymentLedger(famEnv);
+    const records =
+      scope === 'all' ? allRecords : allRecords.filter((p) => p.userId === verified.uid);
+    return jsonResponse({ status: 'success', data: records });
+  }
+
+  if (pathname === '/api/payments/create' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      amount?: number;
+      mode?: 'qr' | 'invoice';
+      customerName?: string;
+    };
+    const result = await createFamPayDeposit(famEnv, {
+      userId: verified.uid,
+      userEmail: verified.email,
+      amount: Number(body.amount),
+      mode: body.mode,
+      customerName: body.customerName || verified.name,
+    });
+    return jsonResponse(result.body, result.statusCode);
+  }
+
+  if (pathname === '/api/payments/verify' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as {
+      utr?: string;
+      transactionId?: string;
+      invoiceId?: string;
+    };
+    const result = await verifyFamPayDeposit(famEnv, {
+      userId: verified.uid,
+      userEmail: verified.email,
+      utr: body.utr,
+      transactionId: body.transactionId,
+      invoiceId: body.invoiceId,
+    });
+    return jsonResponse(result.body, result.statusCode);
+  }
+
+  if (pathname === '/api/payments/status' && request.method === 'GET') {
+    const transactionId = url.searchParams.get('transactionId') || undefined;
+    const invoiceId = url.searchParams.get('invoiceId') || undefined;
+    const result = await verifyFamPayDeposit(famEnv, {
+      userId: verified.uid,
+      userEmail: verified.email,
+      transactionId,
+      invoiceId,
+    });
+    return jsonResponse(result.body, result.statusCode);
+  }
+
+  return jsonResponse({ status: 'error', error: 'Payment route not found' }, 404);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-headers': 'Content-Type, Authorization',
+        },
+      });
+    }
+
+    if (url.pathname.startsWith('/api/payments/')) {
+      return handlePaymentsRoute(request, env, url.pathname, url);
+    }
 
     if (url.pathname === '/api/health') {
       return jsonResponse({
