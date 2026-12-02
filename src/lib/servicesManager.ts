@@ -4,18 +4,24 @@ import { supabase } from './supabase';
 import {
   calculateServicePricing,
   getPricingConfig,
+  savePricingConfig,
   DEFAULT_USD_INR_RATE,
   ceilTo2Decimals,
   MARKUP_PERCENT,
 } from './pricing';
 import type { ServiceDoc } from '../types/dashboard';
+import type { NotPanelSyncDiagnostics } from '../types/admin';
 
 /**
- * Raw Verified NotPanel v3 Service Definitions with real USD rates per 1,000 units
- * Endpoint: https://notpanel.com/api/v3
+ * Compact tuple stored in Supabase admin_settings ('notpanel_service_meta'):
+ * [rateUSD, subCategory, platformSlug, refill (0|1), cancel (0|1), dripfeed (0|1), avgMinutes]
+ */
+type ServiceMetaTuple = [number, string, string, number, number, number, number];
+
+/**
+ * Verified fallback core catalog (used ONLY if both Supabase and Firestore are completely unreachable)
  */
 export const RAW_NOTPANEL_CORE_SERVICES = [
-  // Telegram Services
   {
     id: 'notpanel-2828',
     externalServiceId: '2828',
@@ -46,8 +52,6 @@ export const RAW_NOTPANEL_CORE_SERVICES = [
     minQuantity: 10,
     maxQuantity: 10000,
   },
-
-  // Instagram Services
   {
     id: 'notpanel-31890',
     externalServiceId: '31890',
@@ -78,8 +82,6 @@ export const RAW_NOTPANEL_CORE_SERVICES = [
     minQuantity: 100,
     maxQuantity: 1000000,
   },
-
-  // YouTube Services
   {
     id: 'notpanel-42380',
     externalServiceId: '42380',
@@ -110,8 +112,6 @@ export const RAW_NOTPANEL_CORE_SERVICES = [
     minQuantity: 10,
     maxQuantity: 100000,
   },
-
-  // Facebook Services
   {
     id: 'notpanel-37576',
     externalServiceId: '37576',
@@ -132,8 +132,6 @@ export const RAW_NOTPANEL_CORE_SERVICES = [
     minQuantity: 10,
     maxQuantity: 100000,
   },
-
-  // TikTok Services
   {
     id: 'notpanel-36886',
     externalServiceId: '36886',
@@ -156,9 +154,6 @@ export const RAW_NOTPANEL_CORE_SERVICES = [
   },
 ];
 
-/**
- * Generate localized and calibrated Core Services using centralized pricing rules
- */
 export function buildCoreServicesList(exchangeRate = DEFAULT_USD_INR_RATE): ServiceDoc[] {
   return RAW_NOTPANEL_CORE_SERVICES.map((raw) => {
     const pricing = calculateServicePricing(raw.rateUSD, exchangeRate);
@@ -184,17 +179,17 @@ export function buildCoreServicesList(exchangeRate = DEFAULT_USD_INR_RATE): Serv
 
 export const NOTPANEL_CORE_SERVICES: ServiceDoc[] = buildCoreServicesList(DEFAULT_USD_INR_RATE);
 
-/**
- * Lookup table of known NotPanel services by externalServiceId or ID
- */
 export const NOTPANEL_CORE_MAP = new Map(
   RAW_NOTPANEL_CORE_SERVICES.map((s) => [s.externalServiceId, s])
 );
 
-const SERVICES_CACHE_TTL_MS = 2 * 60 * 1000;
-const SERVICES_FETCH_TIMEOUT_MS = 1800;
+const SERVICES_CACHE_TTL_MS = 5 * 60 * 1000;
+const SERVICES_FETCH_TIMEOUT_MS = 6000;
+const SUPABASE_PAGE_SIZE = 1000;
 
 let cachedApprovedServices: ServiceDoc[] | null = null;
+let cachedAllServices: ServiceDoc[] | null = null;
+let cachedMetaMap: Record<string, ServiceMetaTuple> | null = null;
 let lastServicesFetchTime = 0;
 let inFlightServicesPromise: Promise<ServiceDoc[]> | null = null;
 
@@ -207,6 +202,7 @@ export function getCachedApprovedServices(): ServiceDoc[] | null {
 
 export function clearServicesCache(): void {
   cachedApprovedServices = null;
+  cachedAllServices = null;
   lastServicesFetchTime = 0;
 }
 
@@ -219,6 +215,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+function extractExternalId(id: string, explicitExtId?: string): string {
+  if (explicitExtId && explicitExtId.trim()) return explicitExtId.trim();
+  if (id.startsWith('notpanel-')) return id.slice('notpanel-'.length);
+  return '';
+}
+
 function normalizeServicePricing(
   raw: {
     id: string;
@@ -228,16 +230,23 @@ function normalizeServicePricing(
     pricePer1000?: number;
     minQuantity?: number;
     maxQuantity?: number;
+    approved?: boolean;
+    active?: boolean;
     providerId?: string;
     providerCost?: number;
     providerRateUSD?: number;
     externalServiceId?: string;
   },
-  exchangeRate: number
+  exchangeRate: number,
+  metaMap?: Record<string, ServiceMetaTuple> | null
 ): ServiceDoc {
-  const extId = raw.externalServiceId || '';
+  const extId = extractExternalId(raw.id, raw.externalServiceId);
+  const meta = extId && metaMap ? metaMap[extId] : undefined;
   const coreItem = extId ? NOTPANEL_CORE_MAP.get(extId) : null;
-  const rateUSD = Number(raw.providerRateUSD || coreItem?.rateUSD || 0);
+
+  const rateUSD = Number(
+    raw.providerRateUSD || (meta ? meta[0] : 0) || coreItem?.rateUSD || 0
+  );
 
   let providerCost = Number(raw.providerCost || 0);
   let sellingPrice = Number(raw.pricePer1000 || 0);
@@ -248,37 +257,125 @@ function normalizeServicePricing(
     sellingPrice = pricing.sellingPricePer1000INR;
   } else if (providerCost > 0) {
     sellingPrice = ceilTo2Decimals(providerCost * 1.25);
+  } else if (sellingPrice > 0) {
+    providerCost = Math.round((sellingPrice / 1.25) * 100) / 100;
   }
 
   return {
     id: raw.id,
     name: raw.name || 'Service',
     category: raw.category || 'General',
+    subCategory: meta?.[1] || undefined,
+    platformSlug: meta?.[2] || undefined,
     description: raw.description || '',
     pricePer1000: sellingPrice,
     minQuantity: Number(raw.minQuantity || 1),
     maxQuantity: Number(raw.maxQuantity || 100000),
-    approved: true,
-    active: true,
+    approved: raw.approved !== undefined ? Boolean(raw.approved) : true,
+    active: raw.active !== undefined ? Boolean(raw.active) : true,
     providerId: raw.providerId || 'prov_notpanel_v3',
     providerCost,
     providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
-    externalServiceId: extId,
+    externalServiceId: extId || undefined,
     markupPercent: MARKUP_PERCENT,
+    refill: meta ? meta[3] === 1 : undefined,
+    cancel: meta ? meta[4] === 1 : undefined,
+    dripfeed: meta ? meta[5] === 1 : undefined,
+    averageTimeMinutes: meta && meta[6] > 0 ? meta[6] : undefined,
   };
 }
 
 /**
- * Fetch approved and active services with parallel lookup, fast timeout, and caching.
- * (Supabase || Firestore -> Core Services fallback)
+ * Fetch ALL rows from Supabase `services` table via parallel paginated REST queries
+ * so catalogs larger than PostgREST's 1,000-row limit (e.g. 8,410+ services) load completely.
  */
-export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
+async function fetchAllSupabaseServices(onlyApprovedAndActive: boolean): Promise<{
+  rows: any[];
+  metaMap: Record<string, ServiceMetaTuple> | null;
+}> {
+  const buildQuery = (from: number, to: number, withCount: boolean) => {
+    let q = supabase
+      .from('services')
+      .select(
+        'id,name,category,description,price_per_1000,min_quantity,max_quantity,approved,active,provider_id',
+        withCount ? { count: 'exact' } : undefined
+      )
+      .order('id', { ascending: true })
+      .range(from, to);
+
+    if (onlyApprovedAndActive) {
+      q = q.eq('approved', true).eq('active', true);
+    }
+    return q;
+  };
+
+  const metaPromise = withTimeout(
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'notpanel_service_meta')
+        .maybeSingle()
+    ).then(({ data }) => (data?.value as Record<string, ServiceMetaTuple>) || null),
+    3500
+  ).catch(() => cachedMetaMap);
+
+  const firstPagePromise = withTimeout(
+    Promise.resolve(buildQuery(0, SUPABASE_PAGE_SIZE - 1, true)),
+    SERVICES_FETCH_TIMEOUT_MS
+  );
+
+  const [metaMap, firstRes] = await Promise.all([metaPromise, firstPagePromise]);
+  if (metaMap) cachedMetaMap = metaMap;
+
+  if (firstRes.error || !Array.isArray(firstRes.data) || firstRes.data.length === 0) {
+    throw new Error(firstRes.error?.message || 'No Supabase services found');
+  }
+
+  const allRows: any[] = [...firstRes.data];
+  const totalCount = firstRes.count ?? firstRes.data.length;
+
+  if (totalCount > SUPABASE_PAGE_SIZE) {
+    const remainingPromises: Promise<any[]>[] = [];
+    for (let offset = SUPABASE_PAGE_SIZE; offset < totalCount; offset += SUPABASE_PAGE_SIZE) {
+      const from = offset;
+      const to = Math.min(totalCount - 1, offset + SUPABASE_PAGE_SIZE - 1);
+      remainingPromises.push(
+        withTimeout(
+          Promise.resolve(buildQuery(from, to, false)).then(({ data, error }) => {
+            if (error || !Array.isArray(data)) return [];
+            return data;
+          }),
+          SERVICES_FETCH_TIMEOUT_MS
+        ).catch(() => [])
+      );
+    }
+    const pages = await Promise.all(remainingPromises);
+    for (const p of pages) {
+      allRows.push(...p);
+    }
+  }
+
+  return { rows: allRows, metaMap: metaMap || cachedMetaMap };
+}
+
+/**
+ * Fetch approved and active services across ALL platforms and categories.
+ * Handles 8,400+ services via parallel pagination + in-memory cache.
+ */
+export async function fetchApprovedServices(options?: {
+  forceRefresh?: boolean;
+}): Promise<ServiceDoc[]> {
   const now = Date.now();
-  if (cachedApprovedServices && now - lastServicesFetchTime < SERVICES_CACHE_TTL_MS) {
+  if (
+    !options?.forceRefresh &&
+    cachedApprovedServices &&
+    now - lastServicesFetchTime < SERVICES_CACHE_TTL_MS
+  ) {
     return cachedApprovedServices;
   }
 
-  if (inFlightServicesPromise) {
+  if (!options?.forceRefresh && inFlightServicesPromise) {
     return inFlightServicesPromise;
   }
 
@@ -289,23 +386,12 @@ export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
         markupPercent: MARKUP_PERCENT,
       }));
 
-      const supabasePromise = withTimeout(
-        Promise.resolve(
-          supabase
-            .from('services')
-            .select('*')
-            .eq('approved', true)
-            .eq('active', true)
-        ).then(({ data, error }) => {
-          if (error || !Array.isArray(data) || data.length === 0) {
-            throw new Error('No Supabase services');
-          }
-          return { source: 'supabase' as const, rows: data };
-        }),
-        SERVICES_FETCH_TIMEOUT_MS
-      );
+      const supabaseFast = fetchAllSupabaseServices(true).then((res) => ({
+        source: 'supabase' as const,
+        ...res,
+      }));
 
-      const firestorePromise = withTimeout(
+      const firestoreFast = withTimeout(
         getDocs(
           query(
             collection(db, 'services'),
@@ -313,17 +399,15 @@ export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
             where('active', '==', true)
           )
         ).then((snap) => {
-          if (snap.empty) {
-            throw new Error('No Firestore services');
-          }
+          if (snap.empty) throw new Error('No Firestore services');
           return { source: 'firestore' as const, docs: snap.docs };
         }),
-        SERVICES_FETCH_TIMEOUT_MS
+        3000
       );
 
       const [config, fastest] = await Promise.all([
         configPromise,
-        Promise.any([supabasePromise, firestorePromise]).catch(() => null),
+        Promise.any([supabaseFast, firestoreFast]).catch(() => null),
       ]);
 
       const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
@@ -340,12 +424,12 @@ export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
               pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
               minQuantity: Number(d.min_quantity || d.minQuantity || 1),
               maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
+              approved: d.approved,
+              active: d.active,
               providerId: d.provider_id || d.providerId,
-              providerCost: Number(d.provider_cost || d.providerCost || 0),
-              providerRateUSD: Number(d.provider_rate_usd || d.providerRateUSD || 0),
-              externalServiceId: d.external_service_id || d.externalServiceId,
             },
-            exchangeRate
+            exchangeRate,
+            fastest.metaMap
           )
         );
       } else if (fastest?.source === 'firestore') {
@@ -360,12 +444,15 @@ export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
               pricePer1000: data.pricePer1000,
               minQuantity: data.minQuantity,
               maxQuantity: data.maxQuantity,
+              approved: data.approved,
+              active: data.active,
               providerId: data.providerId,
               providerCost: data.providerCost,
               providerRateUSD: data.providerRateUSD,
               externalServiceId: data.externalServiceId,
             },
-            exchangeRate
+            exchangeRate,
+            cachedMetaMap
           );
         });
       } else {
@@ -384,8 +471,228 @@ export async function fetchApprovedServices(): Promise<ServiceDoc[]> {
 }
 
 /**
- * Publish & Seed all NotPanel Core Services to both Firestore and Supabase
- * with exact 25% profit pricing and current exchange rate.
+ * Fetch ALL services (including inactive/pending) for Admin Management pages
+ */
+export async function fetchAllAdminServices(options?: {
+  forceRefresh?: boolean;
+}): Promise<ServiceDoc[]> {
+  if (
+    !options?.forceRefresh &&
+    cachedAllServices &&
+    Date.now() - lastServicesFetchTime < SERVICES_CACHE_TTL_MS
+  ) {
+    return cachedAllServices;
+  }
+
+  const config = await getPricingConfig().catch(() => ({
+    usdInrRate: DEFAULT_USD_INR_RATE,
+    markupPercent: MARKUP_PERCENT,
+  }));
+  const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
+
+  try {
+    const { rows, metaMap } = await fetchAllSupabaseServices(false);
+    const list = rows.map((d: any) =>
+      normalizeServicePricing(
+        {
+          id: d.id,
+          name: d.name,
+          category: d.category,
+          description: d.description,
+          pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
+          minQuantity: Number(d.min_quantity || d.minQuantity || 1),
+          maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
+          approved: d.approved,
+          active: d.active,
+          providerId: d.provider_id || d.providerId,
+        },
+        exchangeRate,
+        metaMap
+      )
+    );
+    cachedAllServices = list;
+    return list;
+  } catch {
+    const approvedFallback = await fetchApprovedServices(options);
+    cachedAllServices = approvedFallback;
+    return approvedFallback;
+  }
+}
+
+/**
+ * Trigger server-side full NotPanel catalog sync (never exposes API key to client).
+ * Returns { serverSupported: false } if deployed on static-only hosting without a backend API.
+ */
+export async function triggerServerCatalogSync(idToken?: string): Promise<{
+  serverSupported: boolean;
+  success: boolean;
+  message?: string;
+  diagnostics?: NotPanelSyncDiagnostics;
+}> {
+  try {
+    const baseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+    const res = await withTimeout(
+      fetch(`${baseUrl}/api/catalog/sync`, {
+        method: 'POST',
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+      }),
+      25000
+    );
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        serverSupported: false,
+        success: false,
+        message: 'Static hosting detected — server-side API route (/api/catalog/sync) is not active here.',
+      };
+    }
+
+    const data = await res.json();
+    if (!res.ok) {
+      return {
+        serverSupported: true,
+        success: false,
+        message: data.error || 'Server catalog sync failed.',
+      };
+    }
+
+    clearServicesCache();
+    return {
+      serverSupported: true,
+      success: true,
+      message: data.message,
+      diagnostics: data as NotPanelSyncDiagnostics,
+    };
+  } catch (err: any) {
+    return {
+      serverSupported: false,
+      success: false,
+      message: err?.message || 'Unable to reach server sync endpoint.',
+    };
+  }
+}
+
+/**
+ * Recalculate selling prices across ALL synced services in Supabase when USD-INR rate changes.
+ * Preserves existing descriptions, IDs, and manual services.
+ */
+export async function recalculateAllServicesInDatabase(
+  newExchangeRate: number
+): Promise<{ success: boolean; updatedCount: number; error?: string }> {
+  try {
+    await savePricingConfig({ usdInrRate: newExchangeRate });
+    const allServices = await fetchAllAdminServices({ forceRefresh: true });
+    const nowIso = new Date().toISOString();
+
+    const rowsToUpdate: Array<Record<string, any>> = [];
+    for (const s of allServices) {
+      if (s.providerRateUSD && s.providerRateUSD > 0) {
+        const pricing = calculateServicePricing(s.providerRateUSD, newExchangeRate);
+        rowsToUpdate.push({
+          id: s.id,
+          name: s.name,
+          category: s.category,
+          description: s.description || '',
+          price_per_1000: pricing.sellingPricePer1000INR,
+          min_quantity: s.minQuantity,
+          max_quantity: s.maxQuantity,
+          approved: s.approved,
+          active: s.active,
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < rowsToUpdate.length; i += CHUNK_SIZE) {
+      const chunk = rowsToUpdate.slice(i, i + CHUNK_SIZE);
+      const { error } = await supabase
+        .from('services')
+        .upsert(chunk, { onConflict: 'id' });
+      if (error) {
+        throw new Error(error.message);
+      }
+    }
+
+    clearServicesCache();
+    return { success: true, updatedCount: rowsToUpdate.length };
+  } catch (err: any) {
+    return {
+      success: false,
+      updatedCount: 0,
+      error: err?.message || 'Recalculation failed',
+    };
+  }
+}
+
+/**
+ * Fetch Admin Integration Diagnostics comparing NotPanel provider state vs DB vs Frontend
+ */
+export async function fetchAdminSyncDiagnostics(): Promise<NotPanelSyncDiagnostics> {
+  const [diagRes, totalCountRes, displayedServices] = await Promise.all([
+    withTimeout(
+      Promise.resolve(
+        supabase
+          .from('admin_settings')
+          .select('value')
+          .eq('key', 'notpanel_sync_diagnostics')
+          .maybeSingle()
+      ),
+      3500
+    ).catch(() => ({ data: null, error: null })),
+    withTimeout(
+      Promise.resolve(
+        supabase
+          .from('services')
+          .select('id', { count: 'exact', head: true })
+      ),
+      3500
+    ).catch(() => ({ count: null, error: null })),
+    fetchApprovedServices(),
+  ]);
+
+  const storedDiag = (diagRes?.data?.value || null) as Partial<NotPanelSyncDiagnostics> | null;
+  const dbCount = totalCountRes?.count ?? displayedServices.length;
+
+  const platformCounts: Record<string, number> = {};
+  const subCategories = new Set<string>();
+  const displayedIds = new Set<string>();
+
+  for (const s of displayedServices) {
+    displayedIds.add(s.id);
+    platformCounts[s.category] = (platformCounts[s.category] || 0) + 1;
+    if (s.subCategory) {
+      subCategories.add(`${s.category}::${s.subCategory}`);
+    }
+  }
+
+  const totalFromProvider = storedDiag?.totalFromProvider ?? displayedServices.length;
+  const missingServicesCount =
+    storedDiag?.missingServicesCount !== undefined
+      ? storedDiag.missingServicesCount
+      : Math.max(0, totalFromProvider - dbCount);
+
+  return {
+    totalFromProvider,
+    totalSavedInDb: dbCount,
+    totalDisplayedOnWebsite: displayedServices.length,
+    totalPlatformsDetected: Object.keys(platformCounts).length,
+    totalSubCategoriesDetected:
+      subCategories.size || storedDiag?.totalSubCategoriesDetected || Object.keys(platformCounts).length,
+    platformCounts,
+    missingServicesCount,
+    missingServiceIds: storedDiag?.missingServiceIds || [],
+    missingCategories: storedDiag?.missingCategories || [],
+    apiErrors: storedDiag?.apiErrors || [],
+    syncStatus: storedDiag?.syncStatus || (dbCount > 0 ? 'healthy' : 'never_synced'),
+    lastSyncedAt: storedDiag?.lastSyncedAt || null,
+    exchangeRateUsed: storedDiag?.exchangeRateUsed,
+  };
+}
+
+/**
+ * Publish & Seed fallback Core Services (preserved for backwards compatibility)
  */
 export async function publishNotPanelServicesToDatabase(): Promise<{
   success: boolean;
@@ -393,6 +700,15 @@ export async function publishNotPanelServicesToDatabase(): Promise<{
   error?: string;
 }> {
   try {
+    // First attempt full server-side sync if backend API is available
+    const serverSync = await triggerServerCatalogSync();
+    if (serverSync.serverSupported && serverSync.success) {
+      return {
+        success: true,
+        count: serverSync.diagnostics?.totalSavedInDb || 0,
+      };
+    }
+
     const config = await getPricingConfig().catch(() => ({
       usdInrRate: DEFAULT_USD_INR_RATE,
       markupPercent: MARKUP_PERCENT,
@@ -401,7 +717,6 @@ export async function publishNotPanelServicesToDatabase(): Promise<{
     const servicesToPublish = buildCoreServicesList(exchangeRate);
     const nowIso = new Date().toISOString();
 
-    // 1. Atomic Firestore batch commit (single roundtrip instead of 13 sequential writes)
     const batch = writeBatch(db);
     for (const s of servicesToPublish) {
       batch.set(
@@ -416,7 +731,6 @@ export async function publishNotPanelServicesToDatabase(): Promise<{
     }
     const firestoreBatchSave = withTimeout(batch.commit(), 4000);
 
-    // 2. Bulk upsert to Supabase using guaranteed schema columns
     const supabaseBulkSave = withTimeout(
       Promise.resolve(
         supabase.from('services').upsert(

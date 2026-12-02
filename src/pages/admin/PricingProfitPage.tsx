@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   TrendingUp,
   Search,
@@ -6,41 +6,40 @@ import {
   Save,
   CheckCircle2,
   DollarSign,
+  Activity,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  doc,
-  writeBatch,
-  serverTimestamp,
-} from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
 import {
-  buildCoreServicesList,
   clearServicesCache,
-  NOTPANEL_CORE_MAP,
+  fetchAdminSyncDiagnostics,
+  fetchAllAdminServices,
+  recalculateAllServicesInDatabase,
+  triggerServerCatalogSync,
 } from '../../lib/servicesManager';
 import {
   getPricingConfig,
-  savePricingConfig,
-  calculateServicePricing,
-  ceilTo2Decimals,
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
   type PricingConfig,
 } from '../../lib/pricing';
 import type { ServiceDoc } from '../../types/dashboard';
+import type { NotPanelSyncDiagnostics } from '../../types/admin';
 
 interface PricingRow extends ServiceDoc {
   providerRateUSD?: number;
   providerCost: number;
-  expectedProfit?: number;
-  grossMarginPercent?: number;
+  expectedProfit: number;
+  grossMarginPercent: number;
 }
+
+const PAGE_SIZE = 50;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -56,8 +55,11 @@ export const PricingProfitPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [services, setServices] = useState<PricingRow[]>([]);
+  const [diagnostics, setDiagnostics] = useState<NotPanelSyncDiagnostics | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('All');
+  const [currentPage, setCurrentPage] = useState(1);
 
   // Centralized Pricing Settings State
   const [exchangeRate, setExchangeRate] = useState<string>(String(DEFAULT_USD_INR_RATE));
@@ -70,87 +72,55 @@ export const PricingProfitPage: React.FC = () => {
   const [totalProviderCosts, setTotalProviderCosts] = useState(0);
   const [totalRefunds, setTotalRefunds] = useState(0);
 
-  const fetchPricingData = async () => {
+  const fetchPricingData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      // 1. Fetch Active Pricing Configuration
-      const config = await getPricingConfig().catch(() => ({
-        usdInrRate: DEFAULT_USD_INR_RATE,
-        markupPercent: MARKUP_PERCENT,
-        lastSyncedAt: null,
-      } as PricingConfig));
-
-      const activeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
-      setExchangeRate(String(activeRate));
-      setLastSyncedAt(config.lastSyncedAt || null);
-
-      // 2. Fetch Services & Orders concurrently with fast timeouts
-      const [sSnap, oSnap] = await Promise.all([
-        withTimeout(getDocs(collection(db, 'services')), 2500).catch(() => null),
+      const [config, allServices, diag, oSnap] = await Promise.all([
+        getPricingConfig().catch(
+          () =>
+            ({
+              usdInrRate: DEFAULT_USD_INR_RATE,
+              markupPercent: MARKUP_PERCENT,
+              lastSyncedAt: null,
+            }) as PricingConfig
+        ),
+        fetchAllAdminServices({ forceRefresh }),
+        fetchAdminSyncDiagnostics().catch(() => null),
         withTimeout(getDocs(collection(db, 'orders')), 2500).catch(() => null),
       ]);
 
-      let rows: PricingRow[] = [];
+      const activeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
+      setExchangeRate(String(activeRate));
+      setLastSyncedAt(diag?.lastSyncedAt || config.lastSyncedAt || null);
+      if (diag) setDiagnostics(diag);
 
-      sSnap?.forEach((d) => {
-        const s = { id: d.id, ...d.data() } as ServiceDoc;
-        const extId = s.externalServiceId || '';
-        const core = extId ? NOTPANEL_CORE_MAP.get(extId) : null;
-        const rateUSD = s.providerRateUSD || core?.rateUSD || 0;
-
-        let costINR = s.providerCost || 0;
-        let sellingPrice = s.pricePer1000 || 0;
-
-        if (rateUSD > 0) {
-          const pricing = calculateServicePricing(rateUSD, activeRate);
-          costINR = pricing.providerCostPer1000INR;
-          sellingPrice = pricing.sellingPricePer1000INR;
-        } else if (costINR > 0) {
-          sellingPrice = ceilTo2Decimals(costINR * 1.25);
-        }
-
+      const rows: PricingRow[] = allServices.map((s) => {
+        const costINR = s.providerCost || Math.round((s.pricePer1000 / 1.25) * 100) / 100;
+        const sellingPrice = s.pricePer1000 || 0;
         const profit = Math.round((sellingPrice - costINR) * 100) / 100;
         const marginPct = costINR > 0 ? Math.round((profit / costINR) * 100) : MARKUP_PERCENT;
-
-        rows.push({
+        return {
           ...s,
-          providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
           providerCost: costINR,
           pricePer1000: sellingPrice,
           expectedProfit: profit,
           grossMarginPercent: marginPct,
-        });
+        };
       });
-
-      // Fallback if empty in Firestore
-      if (rows.length === 0) {
-        const fallback = buildCoreServicesList(activeRate);
-        rows = fallback.map((s) => {
-          const profit = Math.round((s.pricePer1000 - (s.providerCost || 0)) * 100) / 100;
-          return {
-            ...s,
-            providerCost: s.providerCost || 0,
-            expectedProfit: profit,
-            grossMarginPercent: MARKUP_PERCENT,
-          };
-        });
-      }
 
       setServices(rows);
 
-      // 3. Process Orders for Realized Financial Aggregates
       let rev = 0;
       let cost = 0;
       let ref = 0;
-
       oSnap?.forEach((d) => {
         const o = d.data();
         if (o.status === 'Completed' || o.status === 'Processing') {
           rev += o.totalAmount || 0;
-          // Use locked providerCost if present, else estimate from formula
-          const pCost = typeof o.providerCost === 'number' && o.providerCost > 0
-            ? o.providerCost
-            : Math.round(((o.totalAmount || 0) / 1.25) * 100) / 100;
+          const pCost =
+            typeof o.providerCost === 'number' && o.providerCost > 0
+              ? o.providerCost
+              : Math.round(((o.totalAmount || 0) / 1.25) * 100) / 100;
           cost += pCost;
         } else if (o.status === 'Refunded') {
           ref += o.totalAmount || 0;
@@ -168,20 +138,19 @@ export const PricingProfitPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchPricingData();
+    fetchPricingData(false);
   }, []);
 
-  // Update Exchange Rate & Recalculate All Services
   const handleSaveAndRecalculate = async () => {
     const rateNum = parseFloat(exchangeRate);
     if (isNaN(rateNum) || rateNum <= 0) {
-      showToast('warning', 'Please enter a valid positive USD-INR exchange rate (e.g. 87.00).');
+      showToast('warning', 'Please enter a valid positive USD-INR exchange rate (e.g. 95.00).');
       return;
     }
 
     if (
       !confirm(
-        `Update USD-INR exchange rate to ₹${rateNum.toFixed(2)} and recalculate customer prices (exact 25% markup) across all services?`
+        `Update USD-INR exchange rate to ₹${rateNum.toFixed(2)} and recalculate customer prices across all ${services.length.toLocaleString()} services?`
       )
     ) {
       return;
@@ -189,94 +158,17 @@ export const PricingProfitPage: React.FC = () => {
 
     setSavingRate(true);
     try {
-      // 1. Try server-side worker recalculate endpoint (verify JSON content-type so static SPA HTML isn't treated as API)
-      let serverUpdated = false;
-      if (user) {
-        try {
-          const idToken = await user.getIdToken();
-          const res = await withTimeout(
-            fetch('/api/pricing/recalculate', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify({ usdInrRate: rateNum }),
-            }),
-            3000
-          );
-          if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
-            serverUpdated = true;
-          }
-        } catch {}
-      }
-
-      // 2. Persist to Firestore & Supabase settings
-      await savePricingConfig({ usdInrRate: rateNum });
-
-      // 3. Batch-update loaded services in Firestore & Supabase
-      if (!serverUpdated) {
-        const nowIso = new Date().toISOString();
-        const batch = writeBatch(db);
-        const sbRows: any[] = [];
-        let batchCount = 0;
-
-        for (const s of services) {
-          const rateUSD = s.providerRateUSD || (s.externalServiceId ? NOTPANEL_CORE_MAP.get(s.externalServiceId)?.rateUSD : 0);
-          if (rateUSD && rateUSD > 0) {
-            const pricing = calculateServicePricing(rateUSD, rateNum);
-            batch.set(
-              doc(db, 'services', s.id),
-              {
-                providerRateUSD: rateUSD,
-                providerCost: pricing.providerCostPer1000INR,
-                pricePer1000: pricing.sellingPricePer1000INR,
-                markupPercent: MARKUP_PERCENT,
-                updatedAt: serverTimestamp(),
-              },
-              { merge: true }
-            );
-            batchCount++;
-            sbRows.push({
-              id: s.id,
-              name: s.name,
-              category: s.category,
-              description: s.description || '',
-              price_per_1000: pricing.sellingPricePer1000INR,
-              min_quantity: s.minQuantity,
-              max_quantity: s.maxQuantity,
-              approved: s.approved,
-              active: s.active,
-              updated_at: nowIso,
-            });
-          }
-        }
-
-        const saves: Promise<any>[] = [];
-        if (batchCount > 0) {
-          saves.push(withTimeout(batch.commit(), 4000));
-        }
-        if (sbRows.length > 0) {
-          saves.push(
-            withTimeout(
-              Promise.resolve(supabase.from('services').upsert(sbRows, { onConflict: 'id' })).then(({ error }) => {
-                if (error) throw new Error(error.message);
-              }),
-              4000
-            )
-          );
-        }
-        if (saves.length > 0) {
-          await Promise.any(saves).catch(() => {});
-        }
+      const res = await recalculateAllServicesInDatabase(rateNum);
+      if (!res.success) {
+        throw new Error(res.error || 'Recalculation failed');
       }
 
       clearServicesCache();
       showToast(
         'success',
-        `Exchange rate updated to ₹${rateNum.toFixed(2)}. All service prices recalculated with exact 25% markup.`
+        `Exchange rate updated to ₹${rateNum.toFixed(2)}. Recalculated ${res.updatedCount.toLocaleString()} services.`
       );
-      fetchPricingData();
+      await fetchPricingData(true);
     } catch (err: any) {
       showToast('error', 'Recalculation failed: ' + err.message);
     } finally {
@@ -284,88 +176,29 @@ export const PricingProfitPage: React.FC = () => {
     }
   };
 
-  // Synchronize Live Provider Rates from NotPanel API
   const handleSyncNotPanelRates = async () => {
     setSyncingRates(true);
     try {
+      const idToken = user ? await user.getIdToken().catch(() => undefined) : undefined;
+      const syncRes = await triggerServerCatalogSync(idToken);
+
+      if (syncRes.serverSupported) {
+        if (syncRes.success) {
+          showToast('success', syncRes.message || 'Full NotPanel catalog synchronized.');
+          await fetchPricingData(true);
+          return;
+        }
+        throw new Error(syncRes.message || 'Server catalog sync failed');
+      }
+
+      // Static hosting fallback: recalculate all synced DB services cleanly without exposing API key
       const rateNum = parseFloat(exchangeRate) || DEFAULT_USD_INR_RATE;
-
-      // 1. Try Worker API endpoint (only accept real JSON responses)
-      if (user) {
-        try {
-          const idToken = await user.getIdToken();
-          const res = await withTimeout(
-            fetch('/api/pricing/sync', {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${idToken}`,
-              },
-            }),
-            3500
-          );
-          if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
-            const data = await res.json();
-            clearServicesCache();
-            showToast('success', data.message || 'Rates synced from provider.');
-            fetchPricingData();
-            return;
-          }
-        } catch {}
-      }
-
-      // 2. Client-side atomic batch sync
-      const nowIso = new Date().toISOString();
-      const fallbackList = buildCoreServicesList(rateNum);
-      const batch = writeBatch(db);
-      for (const s of fallbackList) {
-        batch.set(
-          doc(db, 'services', s.id),
-          {
-            ...s,
-            lastRateSyncAt: nowIso,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-
-      const fsSave = withTimeout(batch.commit(), 4000);
-      const sbSave = withTimeout(
-        Promise.resolve(
-          supabase.from('services').upsert(
-            fallbackList.map((s) => ({
-              id: s.id,
-              name: s.name,
-              category: s.category,
-              description: s.description,
-              price_per_1000: s.pricePer1000,
-              min_quantity: s.minQuantity,
-              max_quantity: s.maxQuantity,
-              approved: true,
-              active: true,
-              updated_at: nowIso,
-            })),
-            { onConflict: 'id' }
-          )
-        ).then(({ error }) => {
-          if (error) throw new Error(error.message);
-        }),
-        4000
-      );
-
-      await Promise.any([fsSave, sbSave]).catch(() => {});
-
-      await savePricingConfig({
-        usdInrRate: rateNum,
-        lastSyncedAt: nowIso,
-      });
-
-      clearServicesCache();
+      const recalc = await recalculateAllServicesInDatabase(rateNum);
       showToast(
-        'success',
-        `Synchronized rates for ${fallbackList.length} services at ₹${rateNum.toFixed(2)}/USD with 25% markup.`
+        'info',
+        `Recalculated ${recalc.updatedCount.toLocaleString()} synced DB services at ₹${rateNum.toFixed(2)}/USD. Run server sync (npm run sync:notpanel or Worker backend) to pull new upstream additions.`
       );
-      fetchPricingData();
+      await fetchPricingData(true);
     } catch (err: any) {
       showToast('error', 'Rate sync failed: ' + err.message);
     } finally {
@@ -375,30 +208,52 @@ export const PricingProfitPage: React.FC = () => {
 
   const estimatedGrossProfit = Math.max(0, totalRevenue - totalProviderCosts);
 
-  const filtered = services.filter((s) => {
-    const term = search.toLowerCase();
-    return (
-      s.name.toLowerCase().includes(term) ||
-      s.category.toLowerCase().includes(term) ||
-      (s.externalServiceId && s.externalServiceId.includes(term))
-    );
-  });
+  const platformOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of services) {
+      counts.set(s.category, (counts.get(s.category) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [services]);
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return services.filter((s) => {
+      if (platformFilter !== 'All' && s.category !== platformFilter) return false;
+      if (!term) return true;
+      return (
+        s.name.toLowerCase().includes(term) ||
+        s.category.toLowerCase().includes(term) ||
+        (s.subCategory || '').toLowerCase().includes(term) ||
+        (s.externalServiceId && s.externalServiceId.includes(term))
+      );
+    });
+  }, [services, platformFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedRows = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
 
   return (
     <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-2xl font-bold text-white tracking-tight">
-              Centralized NotPanel Pricing & Profit System
+              Centralized NotPanel Pricing & Diagnostics
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-              Rule: Cost × 1.25 (+25% Markup)
+              {services.length.toLocaleString()} Services · {platformOptions.length} Platforms
             </span>
           </div>
           <p className="text-sm text-slate-400 mt-1">
-            Automated NotPanel rate conversion, centralized 25% profit margin rules, and order cost verification.
+            Full-catalog NotPanel rate conversion, markup rules, and live integration diagnostics.
           </p>
         </div>
 
@@ -408,29 +263,103 @@ export const PricingProfitPage: React.FC = () => {
           className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-bold text-xs shadow-lg shadow-amber-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${syncingRates ? 'animate-spin' : ''}`} />
-          <span>{syncingRates ? 'Syncing Rates...' : 'Sync Provider Rates'}</span>
+          <span>{syncingRates ? 'Syncing Catalog...' : 'Sync All Provider Services'}</span>
         </button>
       </div>
 
-      {/* PROFIT RULE BANNER */}
-      <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 border border-amber-500/30 text-xs space-y-2">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
-            <TrendingUp className="w-4 h-4" />
-            <span>Active Platform Pricing Rule: Selling Price = Provider Cost × 1.25</span>
+      {/* ADMIN DIAGNOSTICS PANEL */}
+      <div className="p-5 rounded-2xl bg-slate-900/80 border border-cyan-500/30 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-cyan-300 font-bold text-sm">
+            <Activity className="w-4 h-4" />
+            <span>NotPanel API Integration Diagnostics</span>
           </div>
-          {lastSyncedAt && (
-            <span className="text-[11px] text-slate-400 font-mono">
-              Last Rate Sync: {formatDate(lastSyncedAt)}
+          <div className="flex items-center gap-2">
+            {lastSyncedAt && (
+              <span className="text-[11px] text-slate-400 font-mono">
+                Last Sync: {formatDate(lastSyncedAt)}
+              </span>
+            )}
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                diagnostics?.syncStatus === 'healthy'
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : diagnostics?.syncStatus === 'error'
+                  ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+              }`}
+            >
+              Status: {diagnostics?.syncStatus === 'healthy' ? 'Healthy' : diagnostics?.syncStatus || 'Synced'}
             </span>
-          )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-slate-400">Received from NotPanel</div>
+            <div className="text-lg font-extrabold text-white mt-0.5 font-mono">
+              {(diagnostics?.totalFromProvider ?? services.length).toLocaleString()}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-slate-400">Saved in Database</div>
+            <div className="text-lg font-extrabold text-cyan-400 mt-0.5 font-mono">
+              {(diagnostics?.totalSavedInDb ?? services.length).toLocaleString()}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-slate-400">Displayed on Website</div>
+            <div className="text-lg font-extrabold text-emerald-400 mt-0.5 font-mono">
+              {(diagnostics?.totalDisplayedOnWebsite ?? services.filter((s) => s.approved && s.active).length).toLocaleString()}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-slate-400">Platforms / Categories</div>
+            <div className="text-lg font-extrabold text-indigo-400 mt-0.5 font-mono">
+              {diagnostics?.totalPlatformsDetected ?? platformOptions.length}{' '}
+              <span className="text-xs text-slate-400 font-normal">
+                ({diagnostics?.totalSubCategoriesDetected || 0} sub)
+              </span>
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+            <div className="text-[11px] text-slate-400">Missing Services / Cats</div>
+            <div
+              className={`text-lg font-extrabold mt-0.5 font-mono ${
+                (diagnostics?.missingServicesCount || 0) === 0 &&
+                (diagnostics?.missingCategories?.length || 0) === 0
+                  ? 'text-emerald-400'
+                  : 'text-rose-400'
+              }`}
+            >
+              {diagnostics?.missingServicesCount ?? 0} / {diagnostics?.missingCategories?.length ?? 0}
+            </div>
+          </div>
+        </div>
+
+        {diagnostics?.apiErrors && diagnostics.apiErrors.length > 0 && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 space-y-1">
+            <div className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>API / Sync Warnings</span>
+            </div>
+            {diagnostics.apiErrors.map((err, idx) => (
+              <div key={idx} className="font-mono text-[11px]">
+                • {err}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* PROFIT RULE BANNER */}
+      <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 border border-amber-500/30 text-xs space-y-1.5">
+        <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
+          <TrendingUp className="w-4 h-4" />
+          <span>Active Platform Pricing Rule: Selling Price = Provider Cost × 1.25</span>
         </div>
         <p className="text-slate-300 leading-relaxed text-xs">
-          <strong>1. Provider Cost:</strong> The upstream NotPanel rate (USD/1,000) is converted to INR using the configured USD-INR exchange rate, rounded upward to 2 decimal places.
-          <br />
-          <strong>2. Profit Markup:</strong> Exactly <strong>25% markup</strong> is added to the provider cost (<code className="text-amber-300">Selling Price = Provider Cost × 1.25</code>).
-          <br />
-          <strong>3. Upward Rounding:</strong> All calculations round fractions of a paise upward (<code className="text-amber-300">Math.ceil</code> to 2 decimal places) ensuring the platform never experiences rounding losses.
+          Provider rate (USD/1,000) is converted to INR using the configured USD-INR exchange rate, marked up by 25% on provider cost, and rounded upward (<code className="text-amber-300">Math.ceil</code> to 2 decimal places) to prevent losses.
         </p>
       </div>
 
@@ -473,7 +402,7 @@ export const PricingProfitPage: React.FC = () => {
             <span>USD to INR Exchange Rate Configuration</span>
           </h2>
           <span className="text-xs text-slate-400 font-mono">
-            Auto-syncs prices whenever rate changes
+            Recalculates all {services.length.toLocaleString()} services automatically
           </span>
         </div>
 
@@ -485,7 +414,7 @@ export const PricingProfitPage: React.FC = () => {
               step="0.01"
               value={exchangeRate}
               onChange={(e) => setExchangeRate(e.target.value)}
-              placeholder="e.g. 87.00"
+              placeholder="e.g. 95.00"
               className="bg-transparent text-white font-bold w-28 focus:outline-none text-sm"
             />
           </div>
@@ -501,16 +430,36 @@ export const PricingProfitPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Search */}
-      <div className="relative w-full">
-        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search services by title, category, or NotPanel service ID..."
-          className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
-        />
+      {/* Search & Platform Filter */}
+      <div className="flex flex-col sm:flex-row items-center gap-3">
+        <div className="relative flex-1 w-full">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Search services by title, platform, sub-category, or NotPanel ID..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
+          />
+        </div>
+        <select
+          value={platformFilter}
+          onChange={(e) => {
+            setPlatformFilter(e.target.value);
+            setCurrentPage(1);
+          }}
+          className="w-full sm:w-64 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-200 focus:outline-none focus:border-amber-500/50"
+        >
+          <option value="All">All Platforms ({services.length.toLocaleString()})</option>
+          {platformOptions.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name} ({p.count.toLocaleString()})
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Services Centralized Pricing Table */}
@@ -520,13 +469,13 @@ export const PricingProfitPage: React.FC = () => {
             <thead>
               <tr className="border-b border-slate-800 bg-slate-950/40 text-xs font-semibold uppercase tracking-wider text-slate-400">
                 <th className="px-5 py-3.5">Service</th>
-                <th className="px-5 py-3.5">Category</th>
+                <th className="px-5 py-3.5">Platform</th>
                 <th className="px-5 py-3.5 font-mono">NotPanel ID</th>
                 <th className="px-5 py-3.5 font-mono">Rate (USD / 1K)</th>
                 <th className="px-5 py-3.5 font-mono">Provider Cost (INR)</th>
                 <th className="px-5 py-3.5 font-mono text-emerald-400">Selling Price (INR)</th>
-                <th className="px-5 py-3.5 font-mono text-amber-400">Profit (+25%)</th>
-                <th className="px-5 py-3.5 text-right">Pricing Rule</th>
+                <th className="px-5 py-3.5 font-mono text-amber-400">Profit</th>
+                <th className="px-5 py-3.5 text-right">Rule</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -536,48 +485,78 @@ export const PricingProfitPage: React.FC = () => {
                     Loading pricing analysis...
                   </td>
                 </tr>
-              ) : filtered.length === 0 ? (
+              ) : paginatedRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-5 py-10 text-center text-slate-500">
                     No services found.
                   </td>
                 </tr>
               ) : (
-                filtered.map((s) => {
-                  return (
-                    <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
-                      <td className="px-5 py-3.5 font-medium text-white max-w-[220px] truncate">
-                        {s.name}
-                      </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-400">{s.category}</td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-cyan-400">
-                        {s.externalServiceId || '—'}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-slate-300 text-xs">
-                        {s.providerRateUSD !== undefined ? `$${s.providerRateUSD.toFixed(3)}` : '—'}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-slate-300 text-xs">
-                        {formatCurrency(s.providerCost, 'INR')}
-                      </td>
-                      <td className="px-5 py-3.5 font-bold font-mono text-emerald-400 text-sm">
-                        {formatCurrency(s.pricePer1000, 'INR')}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono font-semibold text-amber-400 text-xs">
-                        +{formatCurrency(s.expectedProfit || 0, 'INR')}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                          <CheckCircle2 className="w-3 h-3" />
-                          Cost × 1.25
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
+                paginatedRows.map((s) => (
+                  <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
+                    <td className="px-5 py-3.5 font-medium text-white max-w-[240px]">
+                      <div className="truncate">{s.name}</div>
+                      {s.subCategory && (
+                        <div className="text-[11px] text-slate-400 truncate">{s.subCategory}</div>
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-300">{s.category}</td>
+                    <td className="px-5 py-3.5 font-mono text-xs text-cyan-400">
+                      {s.externalServiceId || '—'}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-slate-300 text-xs">
+                      {s.providerRateUSD !== undefined ? `$${s.providerRateUSD.toFixed(4)}` : '—'}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-slate-300 text-xs">
+                      {formatCurrency(s.providerCost, 'INR')}
+                    </td>
+                    <td className="px-5 py-3.5 font-bold font-mono text-emerald-400 text-sm">
+                      {formatCurrency(s.pricePer1000, 'INR')}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono font-semibold text-amber-400 text-xs">
+                      +{formatCurrency(s.expectedProfit || 0, 'INR')}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Cost × 1.25
+                      </span>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
+
+        {/* Table Pagination */}
+        {totalPages > 1 && (
+          <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/40 flex items-center justify-between text-xs text-slate-400">
+            <span>
+              Showing {((safePage - 1) * PAGE_SIZE + 1).toLocaleString()}–
+              {Math.min(safePage * PAGE_SIZE, filtered.length).toLocaleString()} of{' '}
+              {filtered.length.toLocaleString()} (Page {safePage}/{totalPages})
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white cursor-pointer inline-flex items-center gap-1"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white cursor-pointer inline-flex items-center gap-1"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -24,7 +24,9 @@ export interface UserProfile {
 export interface ServiceDoc {
   id: string;
   name: string;
-  category: string;
+  category: string; // Dynamic platform display name (e.g., Telegram, Instagram, Spotify, Discord)
+  subCategory?: string; // Provider sub-category (e.g., Views, Followers, Likes)
+  platformSlug?: string; // Raw provider platform slug (e.g., telegram, twitter-x, website-traffic)
   description: string;
   pricePer1000: number; // Selling price in INR per 1,000 units (Provider Cost * 1.25)
   minQuantity: number;
@@ -37,6 +39,10 @@ export interface ServiceDoc {
   externalServiceId?: string;
   markupPercent?: number; // 25
   lastRateSyncAt?: string;
+  refill?: boolean;
+  cancel?: boolean;
+  dripfeed?: boolean;
+  averageTimeMinutes?: number;
 }
 
 export interface WalletDoc {

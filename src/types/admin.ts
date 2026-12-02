@@ -202,3 +202,20 @@ export interface ProfitSummary {
   totalRefunds: number;
   estimatedGrossMargin: number;
 }
+
+/* ───── NotPanel Integration Diagnostics ───── */
+export interface NotPanelSyncDiagnostics {
+  totalFromProvider: number;
+  totalSavedInDb: number;
+  totalDisplayedOnWebsite: number;
+  totalPlatformsDetected: number;
+  totalSubCategoriesDetected: number;
+  platformCounts: Record<string, number>;
+  missingServicesCount: number;
+  missingServiceIds: string[];
+  missingCategories: string[];
+  apiErrors: string[];
+  syncStatus: 'healthy' | 'warning' | 'error' | 'never_synced';
+  lastSyncedAt: string | null;
+  exchangeRateUsed?: number;
+}

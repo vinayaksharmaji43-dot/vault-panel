@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -6,11 +6,18 @@ import {
   ArrowRight,
   AlertCircle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { formatCurrency } from '../../lib/formatters';
 import { CardsSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
+
+const PAGE_SIZE = 24;
 
 export const AllServicesPage: React.FC = () => {
   const navigate = useNavigate();
@@ -18,14 +25,21 @@ export const AllServicesPage: React.FC = () => {
   const [services, setServices] = useState<ServiceDoc[]>(initialCached || []);
   const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedSubCategory, setSelectedSubCategory] = useState('All');
+  const [showAllPlatforms, setShowAllPlatforms] = useState(false);
+  const [platformSearch, setPlatformSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
     let active = true;
 
     async function load() {
-      setLoading(true);
+      if (!getCachedApprovedServices()) {
+        setLoading(true);
+      }
       setError(null);
       try {
         const list = await fetchApprovedServices();
@@ -47,55 +61,261 @@ export const AllServicesPage: React.FC = () => {
     };
   }, []);
 
-  const categories = ['All', ...Array.from(new Set(services.map((s) => s.category)))];
+  // Dynamically derive all platforms from actual services sorted by count descending
+  const platformStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of services) {
+      const cat = s.category || 'Other';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [services]);
 
-  const filtered = services.filter((s) => {
-    const matchCat = selectedCategory === 'All' || s.category === selectedCategory;
-    const matchSearch =
-      s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      s.description.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchCat && matchSearch;
-  });
+  const topPlatforms = useMemo(() => platformStats.slice(0, 14), [platformStats]);
+
+  const filteredPlatformsModal = useMemo(() => {
+    const q = platformSearch.trim().toLowerCase();
+    if (!q) return platformStats;
+    return platformStats.filter((p) => p.name.toLowerCase().includes(q));
+  }, [platformStats, platformSearch]);
+
+  // Dynamic sub-categories for selected platform
+  const subCategories = useMemo(() => {
+    if (selectedCategory === 'All') return [];
+    const counts = new Map<string, number>();
+    for (const s of services) {
+      if (s.category === selectedCategory && s.subCategory) {
+        counts.set(s.subCategory, (counts.get(s.subCategory) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [services, selectedCategory]);
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return services.filter((s) => {
+      if (selectedCategory !== 'All' && s.category !== selectedCategory) return false;
+      if (selectedSubCategory !== 'All' && s.subCategory !== selectedSubCategory) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        (s.subCategory || '').toLowerCase().includes(q) ||
+        (s.description || '').toLowerCase().includes(q) ||
+        (s.externalServiceId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [services, selectedCategory, selectedSubCategory, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedServices = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
+
+  const handleSelectPlatform = (plat: string) => {
+    setSelectedCategory(plat);
+    setSelectedSubCategory('All');
+    setCurrentPage(1);
+    setShowAllPlatforms(false);
+  };
+
+  const handleSearchChange = (val: string) => {
+    setSearchQuery(val);
+    setCurrentPage(1);
+  };
+
+  const pageNumbers = useMemo(() => {
+    const pages: number[] = [];
+    const maxButtons = 5;
+    let start = Math.max(1, safePage - Math.floor(maxButtons / 2));
+    const end = Math.min(totalPages, start + maxButtons - 1);
+    start = Math.max(1, end - maxButtons + 1);
+    for (let i = start; i <= end; i++) pages.push(i);
+    return pages;
+  }, [safePage, totalPages]);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white">All Approved Services</h2>
-          <p className="text-xs sm:text-sm text-slate-400">
-            Browse active, admin-approved digital services available for ordering.
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-xl font-bold text-white">All Approved Services</h2>
+            {!loading && services.length > 0 && (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                {services.length.toLocaleString()} Services · {platformStats.length} Platforms
+              </span>
+            )}
+          </div>
+          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+            Browse active, admin-approved digital services across all platforms available for ordering.
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search services by name..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-cyan-500 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
-          />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="Search service name, ID, or platform..."
+              className="w-full pl-10 pr-8 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-cyan-500 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => handleSearchChange('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {platformStats.length > 0 && (
+            <select
+              value={selectedCategory}
+              onChange={(e) => handleSelectPlatform(e.target.value)}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-cyan-500 text-xs sm:text-sm text-slate-100 focus:outline-none cursor-pointer"
+              aria-label="Select platform"
+            >
+              <option value="All">All Platforms ({services.length.toLocaleString()})</option>
+              {platformStats.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name} ({p.count.toLocaleString()})
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
-      {/* Category Filter Pills */}
-      {categories.length > 1 && (
-        <div className="flex flex-wrap gap-2">
-          {categories.map((cat) => (
+      {/* Dynamic Platform Filter Pills */}
+      {platformStats.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={cat}
               type="button"
-              onClick={() => setSelectedCategory(cat)}
+              onClick={() => handleSelectPlatform('All')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                selectedCategory === cat
+                selectedCategory === 'All'
                   ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white'
                   : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
               }`}
             >
-              {cat}
+              All ({services.length.toLocaleString()})
             </button>
-          ))}
+
+            {topPlatforms.map((plat) => (
+              <button
+                key={plat.name}
+                type="button"
+                onClick={() => handleSelectPlatform(plat.name)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  selectedCategory === plat.name
+                    ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white'
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                {plat.name}{' '}
+                <span className="opacity-70 font-mono text-[10px]">({plat.count.toLocaleString()})</span>
+              </button>
+            ))}
+
+            {selectedCategory !== 'All' &&
+              !topPlatforms.some((p) => p.name === selectedCategory) && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectPlatform(selectedCategory)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 to-cyan-600 text-white cursor-pointer"
+                >
+                  {selectedCategory}
+                </button>
+              )}
+
+            {platformStats.length > 14 && (
+              <button
+                type="button"
+                onClick={() => setShowAllPlatforms((prev) => !prev)}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 border border-indigo-500/40 text-indigo-300 hover:text-white hover:border-indigo-400 transition-all cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>
+                  {showAllPlatforms
+                    ? 'Hide All Platforms'
+                    : `All ${platformStats.length} Platforms`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {/* Expandable All-Platforms Directory */}
+          {showAllPlatforms && (
+            <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white">
+                  All {platformStats.length} Supported Platforms
+                </span>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={platformSearch}
+                    onChange={(e) => setPlatformSearch(e.target.value)}
+                    placeholder="Filter platforms (e.g. Spotify, Roblox)..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto pr-1">
+                {filteredPlatformsModal.map((plat) => (
+                  <button
+                    key={plat.name}
+                    type="button"
+                    onClick={() => handleSelectPlatform(plat.name)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                      selectedCategory === plat.name
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                        : 'bg-slate-950 text-slate-300 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    {plat.name} ({plat.count.toLocaleString()})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Dynamic Sub-Category Filter when a Platform is Selected */}
+          {selectedCategory !== 'All' && subCategories.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                Sub-Category:
+              </span>
+              <select
+                value={selectedSubCategory}
+                onChange={(e) => {
+                  setSelectedSubCategory(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+              >
+                <option value="All">All {selectedCategory} Categories</option>
+                {subCategories.map((sc) => (
+                  <option key={sc.name} value={sc.name}>
+                    {sc.name} ({sc.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       )}
 
@@ -119,55 +339,168 @@ export const AllServicesPage: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filtered.map((service) => (
-            <div
-              key={service.id}
-              className="rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-indigo-500/40 p-6 flex flex-col justify-between transition-all"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
-                    {service.category}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Available
-                  </span>
-                </div>
-
-                <h3 className="text-lg font-bold text-white mb-2">{service.name}</h3>
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mb-5">
-                  {service.description}
-                </p>
-
-                <div className="space-y-2 pt-4 border-t border-slate-800/80 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Selling Price (per 1,000):</span>
-                    <span className="font-bold text-cyan-300">
-                      {formatCurrency(service.pricePer1000)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-400">Min / Max Quantity:</span>
-                    <span className="font-mono text-slate-200">
-                      {service.minQuantity.toLocaleString()} – {service.maxQuantity.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
+        <>
+          {/* Results Count & Page Status */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <span>
+              Showing{' '}
+              <strong className="text-white">
+                {((safePage - 1) * PAGE_SIZE + 1).toLocaleString()}–
+                {Math.min(safePage * PAGE_SIZE, filtered.length).toLocaleString()}
+              </strong>{' '}
+              of <strong className="text-white">{filtered.length.toLocaleString()}</strong> services
+              {selectedCategory !== 'All' ? ` in ${selectedCategory}` : ''}
+            </span>
+            {(selectedCategory !== 'All' || searchQuery) && (
               <button
                 type="button"
-                onClick={() => navigate(`/dashboard/new-order?serviceId=${service.id}`)}
-                className="mt-6 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-xs font-semibold text-white transition-all cursor-pointer"
+                onClick={() => {
+                  setSelectedCategory('All');
+                  setSelectedSubCategory('All');
+                  setSearchQuery('');
+                  setCurrentPage(1);
+                }}
+                className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
               >
-                <span>Place Order</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset Filters</span>
               </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {paginatedServices.map((service) => (
+              <div
+                key={service.id}
+                className="rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-indigo-500/40 p-6 flex flex-col justify-between transition-all"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
+                        {service.category}
+                      </span>
+                      {service.externalServiceId && (
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
+                          #{service.externalServiceId}
+                        </span>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400 flex-shrink-0">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Available
+                    </span>
+                  </div>
+
+                  <h3 className="text-base sm:text-lg font-bold text-white mb-2 leading-snug">
+                    {service.name}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed mb-4 line-clamp-3">
+                    {service.description || service.subCategory || 'Digital service ready for instant order.'}
+                  </p>
+
+                  <div className="space-y-2 pt-4 border-t border-slate-800/80 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Selling Price (per 1,000):</span>
+                      <span className="font-bold text-cyan-300">
+                        {formatCurrency(service.pricePer1000)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Min / Max Quantity:</span>
+                      <span className="font-mono text-slate-200">
+                        {service.minQuantity.toLocaleString()} – {service.maxQuantity.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate(`/dashboard/new-order?serviceId=${service.id}`)}
+                  className="mt-6 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-xs font-semibold text-white transition-all cursor-pointer"
+                >
+                  <span>Place Order</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Pagination Controls */}
+          {totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-800/80">
+              <div className="text-xs text-slate-400">
+                Page <strong className="text-white">{safePage}</strong> of{' '}
+                <strong className="text-white">{totalPages.toLocaleString()}</strong>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prev</span>
+                </button>
+
+                {pageNumbers[0] > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage(1)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      1
+                    </button>
+                    {pageNumbers[0] > 2 && <span className="text-slate-500 px-1">…</span>}
+                  </>
+                )}
+
+                {pageNumbers.map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => setCurrentPage(num)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                      safePage === num
+                        ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white'
+                        : 'bg-slate-900 border border-slate-800 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {num}
+                  </button>
+                ))}
+
+                {pageNumbers[pageNumbers.length - 1] < totalPages && (
+                  <>
+                    {pageNumbers[pageNumbers.length - 1] < totalPages - 1 && (
+                      <span className="text-slate-500 px-1">…</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCurrentPage(totalPages)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      {totalPages}
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Layers,
   Plus,
@@ -10,10 +10,10 @@ import {
   XCircle,
   Save,
   X,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
-  collection,
-  getDocs,
   doc,
   setDoc,
   deleteDoc,
@@ -25,12 +25,13 @@ import { formatCurrency } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
 import {
   clearServicesCache,
-  fetchApprovedServices,
+  fetchAllAdminServices,
   publishNotPanelServicesToDatabase,
 } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
-const CATEGORIES = ['YouTube', 'Instagram', 'Telegram', 'Facebook', 'TikTok', 'Other Digital Services'];
+const DEFAULT_CATEGORIES = ['YouTube', 'Instagram', 'Telegram', 'Facebook', 'TikTok', 'Other Digital Services'];
+const PAGE_SIZE = 50;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -46,6 +47,7 @@ export const ManualServicesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedCat, setSelectedCat] = useState('All');
+  const [currentPage, setCurrentPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingService, setEditingService] = useState<ServiceDoc | null>(null);
 
@@ -64,52 +66,13 @@ export const ManualServicesPage: React.FC = () => {
 
   const [publishing, setPublishing] = useState(false);
 
-  const fetchServices = async () => {
+  const fetchServices = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const firestorePromise = withTimeout(
-        getDocs(collection(db, 'services')).then((snap) => {
-          const list: ServiceDoc[] = [];
-          snap.forEach((d) => list.push({ id: d.id, ...d.data() } as ServiceDoc));
-          return list;
-        }),
-        2500
-      ).catch(() => [] as ServiceDoc[]);
-
-      const supabasePromise = withTimeout(
-        Promise.resolve(supabase.from('services').select('*')).then(({ data, error }) => {
-          if (error || !Array.isArray(data)) return [] as ServiceDoc[];
-          return data.map((d: any) => ({
-            id: d.id,
-            name: d.name,
-            category: d.category,
-            description: d.description || '',
-            pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
-            minQuantity: Number(d.min_quantity || d.minQuantity || 1),
-            maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
-            approved: Boolean(d.approved ?? true),
-            active: Boolean(d.active ?? true),
-            providerId: d.provider_id || d.providerId,
-          })) as ServiceDoc[];
-        }),
-        2500
-      ).catch(() => [] as ServiceDoc[]);
-
-      const [fsList, sbList] = await Promise.all([firestorePromise, supabasePromise]);
-      const mergedMap = new Map<string, ServiceDoc>();
-      for (const s of sbList) mergedMap.set(s.id, s);
-      for (const s of fsList) mergedMap.set(s.id, s);
-
-      const merged = Array.from(mergedMap.values());
-      if (merged.length === 0) {
-        const fallback = await fetchApprovedServices();
-        setServices(fallback);
-      } else {
-        setServices(merged);
-      }
-    } catch {
-      const fallback = await fetchApprovedServices();
-      setServices(fallback);
+      const list = await fetchAllAdminServices({ forceRefresh });
+      setServices(list);
+    } catch (err: any) {
+      showToast('error', 'Failed to load services: ' + (err?.message || 'Error'));
     } finally {
       setLoading(false);
     }
@@ -120,8 +83,8 @@ export const ManualServicesPage: React.FC = () => {
     try {
       const res = await publishNotPanelServicesToDatabase();
       if (res.success) {
-        showToast('success', `Published ${res.count} verified services to user portal!`);
-        await fetchServices();
+        showToast('success', `Published ${res.count.toLocaleString()} verified services to user portal!`);
+        await fetchServices(true);
       } else {
         showToast('error', res.error || 'Failed to publish services');
       }
@@ -296,13 +259,37 @@ export const ManualServicesPage: React.FC = () => {
     }
   };
 
-  const filtered = services.filter((s) => {
-    const matchesSearch =
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      (s.description || '').toLowerCase().includes(search.toLowerCase());
-    const matchesCat = selectedCat === 'All' || s.category === selectedCat;
-    return matchesSearch && matchesCat;
-  });
+  const dynamicCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of DEFAULT_CATEGORIES) counts.set(c, 0);
+    for (const s of services) {
+      counts.set(s.category, (counts.get(s.category) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [services]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return services.filter((s) => {
+      if (selectedCat !== 'All' && s.category !== selectedCat) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        (s.description || '').toLowerCase().includes(q) ||
+        (s.externalServiceId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [services, search, selectedCat]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedServices = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, safePage]);
 
   return (
     <div className="space-y-6">
@@ -337,8 +324,11 @@ export const ManualServicesPage: React.FC = () => {
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search services by title or description..."
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Search services by title, platform, ID, or description..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
           />
         </div>
@@ -346,12 +336,17 @@ export const ManualServicesPage: React.FC = () => {
           <Filter className="w-4 h-4 text-slate-400" />
           <select
             value={selectedCat}
-            onChange={(e) => setSelectedCat(e.target.value)}
+            onChange={(e) => {
+              setSelectedCat(e.target.value);
+              setCurrentPage(1);
+            }}
             className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-300 focus:outline-none"
           >
-            <option value="All">All Categories</option>
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
+            <option value="All">All Platforms ({services.length.toLocaleString()})</option>
+            {dynamicCategories.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name} ({c.count.toLocaleString()})
+              </option>
             ))}
           </select>
         </div>
@@ -379,14 +374,14 @@ export const ManualServicesPage: React.FC = () => {
                     Loading services...
                   </td>
                 </tr>
-              ) : filtered.length === 0 ? (
+              ) : paginatedServices.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
                     No services found. Click "Add New Service" to create one.
                   </td>
                 </tr>
               ) : (
-                filtered.map((s) => (
+                paginatedServices.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="px-5 py-3.5 font-medium text-white max-w-[240px]">
                       <div className="truncate font-semibold">{s.name}</div>
@@ -449,6 +444,33 @@ export const ManualServicesPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {totalPages > 1 && (
+          <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/40 flex items-center justify-between text-xs text-slate-400">
+            <span>
+              Showing {((safePage - 1) * PAGE_SIZE + 1).toLocaleString()}–
+              {Math.min(safePage * PAGE_SIZE, filtered.length).toLocaleString()} of{' '}
+              {filtered.length.toLocaleString()} (Page {safePage}/{totalPages})
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white cursor-pointer inline-flex items-center gap-1"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white cursor-pointer inline-flex items-center gap-1"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Create / Edit Modal */}
@@ -485,11 +507,11 @@ export const ManualServicesPage: React.FC = () => {
                   onChange={(e) => setFormCat(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
                 >
-                  {!CATEGORIES.includes(formCat) && formCat && (
+                  {!dynamicCategories.some((c) => c.name === formCat) && formCat && (
                     <option value={formCat}>{formCat}</option>
                   )}
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
+                  {dynamicCategories.map((c) => (
+                    <option key={c.name} value={c.name}>{c.name}</option>
                   ))}
                 </select>
               </div>

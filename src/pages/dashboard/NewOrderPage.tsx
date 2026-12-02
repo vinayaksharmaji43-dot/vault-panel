@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import {
@@ -45,6 +45,7 @@ export const NewOrderPage: React.FC = () => {
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
   const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_USD_INR_RATE);
+  const [serviceSearch, setServiceSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -101,8 +102,29 @@ export const NewOrderPage: React.FC = () => {
     };
   }, [user, preselectedId]);
 
-  const categories = Array.from(new Set(services.map((s) => s.category)));
-  const categoryServices = services.filter((s) => s.category === selectedCategory);
+  const categoryStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of services) {
+      counts.set(s.category, (counts.get(s.category) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [services]);
+
+  const categoryServices = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    return services.filter((s) => {
+      if (s.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        (s.subCategory || '').toLowerCase().includes(q) ||
+        (s.externalServiceId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [services, selectedCategory, serviceSearch]);
+
   const currentService = services.find((s) => s.id === selectedServiceId) || null;
 
   const qtyNum = Number(quantity) || 0;
@@ -123,6 +145,7 @@ export const NewOrderPage: React.FC = () => {
 
   const handleCategoryChange = (cat: string) => {
     setSelectedCategory(cat);
+    setServiceSearch('');
     const first = services.find((s) => s.category === cat);
     if (first) {
       setSelectedServiceId(first.id);
@@ -274,25 +297,50 @@ export const NewOrderPage: React.FC = () => {
       >
         <div>
           <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-            Select Category
+            Select Platform / Category ({categoryStats.length} available)
           </label>
           <select
             value={selectedCategory}
             onChange={(e) => handleCategoryChange(e.target.value)}
             className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-sm text-white focus:outline-none"
           >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
+            {categoryStats.map((cat) => (
+              <option key={cat.name} value={cat.name}>
+                {cat.name} ({cat.count.toLocaleString()} services)
               </option>
             ))}
           </select>
         </div>
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-            Select Service
-          </label>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-xs font-semibold text-slate-300">
+              Select Service ({categoryServices.length.toLocaleString()})
+            </label>
+            <input
+              type="text"
+              value={serviceSearch}
+              onChange={(e) => {
+                const val = e.target.value;
+                setServiceSearch(val);
+                const q = val.trim().toLowerCase();
+                const firstMatch = services.find(
+                  (s) =>
+                    s.category === selectedCategory &&
+                    (!q ||
+                      s.name.toLowerCase().includes(q) ||
+                      (s.subCategory || '').toLowerCase().includes(q) ||
+                      (s.externalServiceId || '').toLowerCase().includes(q))
+                );
+                if (firstMatch) {
+                  setSelectedServiceId(firstMatch.id);
+                  setQuantity(String(firstMatch.minQuantity));
+                }
+              }}
+              placeholder="Filter services in this platform..."
+              className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-cyan-500 text-xs text-white placeholder-slate-500 focus:outline-none w-52"
+            />
+          </div>
           <select
             value={selectedServiceId}
             onChange={(e) => handleServiceChange(e.target.value)}
@@ -300,6 +348,7 @@ export const NewOrderPage: React.FC = () => {
           >
             {categoryServices.map((svc) => (
               <option key={svc.id} value={svc.id}>
+                {svc.externalServiceId ? `#${svc.externalServiceId} · ` : ''}
                 {svc.name} — {formatCurrency(svc.pricePer1000)} / 1,000
               </option>
             ))}

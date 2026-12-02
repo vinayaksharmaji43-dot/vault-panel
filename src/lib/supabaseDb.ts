@@ -34,7 +34,7 @@ export const DEFAULT_NOTPANEL_PROVIDER: ApiProvider = {
   id: 'prov_notpanel_v3',
   name: 'NotPanel',
   api_url: 'https://notpanel.com/api/v3',
-  api_credentials_ref: 'Configured & Encrypted (np_live_...a77)',
+  api_credentials_ref: 'Configured & Encrypted (Server-Side Secret)',
   status: 'active',
   connection_status: 'connected',
   last_checked: new Date().toISOString(),

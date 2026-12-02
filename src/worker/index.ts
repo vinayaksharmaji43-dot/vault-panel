@@ -6,6 +6,7 @@ import {
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
 } from '../lib/pricingCore';
+import { syncFullNotPanelCatalog } from '../lib/notpanelSync';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -17,6 +18,9 @@ export interface Env {
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   PROVIDER_API_URL?: string;
   PROVIDER_API_KEY?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
 const DEFAULT_PROJECT_ID = 'vault-panel-ca732';
@@ -688,7 +692,10 @@ async function handleAdminVerify(request: Request, env: Env): Promise<Response> 
 
 async function handleProviderProxy(request: Request, env: Env, action: string): Promise<Response> {
   const apiUrl = env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
-  const apiKey = env.PROVIDER_API_KEY || 'np_live_43a083ac782905471ac3698900e98a77';
+  const apiKey = env.PROVIDER_API_KEY;
+  if (!apiKey) {
+    return jsonResponse({ error: 'PROVIDER_API_KEY secret is not configured on the server' }, 503);
+  }
 
   const url = new URL(request.url);
   const params = new URLSearchParams();
@@ -753,11 +760,78 @@ async function handleGetPricingConfig(_request: Request, env: Env): Promise<Resp
   });
 }
 
+async function handleCatalogSync(request: Request, env: Env): Promise<Response> {
+  if (!request.headers.get('X-Scheduled-Worker')) {
+    await verifyAdminCaller(request, env);
+  }
+
+  const apiKey = env.PROVIDER_API_KEY;
+  if (!apiKey) {
+    return jsonResponse({ error: 'PROVIDER_API_KEY secret is not configured on the server' }, 503);
+  }
+
+  const supabaseUrl = env.SUPABASE_URL || '';
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '';
+  if (!supabaseUrl || !supabaseKey) {
+    return jsonResponse({ error: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/ANON_KEY are required' }, 503);
+  }
+
+  const result = await syncFullNotPanelCatalog({
+    providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+    providerApiKey: apiKey,
+    supabaseUrl,
+    supabaseKey,
+  });
+
+  return jsonResponse({
+    ...result,
+    message: `Synchronized ${result.totalSavedInDb} services across ${result.totalPlatformsDetected} platforms from NotPanel.`,
+  });
+}
+
+async function handleCatalogDiagnostics(request: Request, env: Env): Promise<Response> {
+  await verifyAdminCaller(request, env);
+  const supabaseUrl = env.SUPABASE_URL || '';
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '';
+  if (!supabaseUrl || !supabaseKey) {
+    return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
+  }
+
+  const res = await fetch(
+    `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/admin_settings?key=eq.notpanel_sync_diagnostics&select=value`,
+    {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+      },
+    }
+  );
+  const rows = (await res.json()) as Array<{ value?: unknown }>;
+  return jsonResponse(rows?.[0]?.value || { syncStatus: 'never_synced' });
+}
+
 async function handlePricingSync(request: Request, env: Env): Promise<Response> {
   await verifyAdminCaller(request, env);
+
+  // If Supabase is configured on Worker, run full catalog sync first
+  if (env.PROVIDER_API_KEY && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
+    const syncRes = await syncFullNotPanelCatalog({
+      providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+      providerApiKey: env.PROVIDER_API_KEY,
+      supabaseUrl: env.SUPABASE_URL,
+      supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '',
+    });
+    if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      return jsonResponse({
+        ...syncRes,
+        message: `Synchronized ${syncRes.totalSavedInDb} services across ${syncRes.totalPlatformsDetected} platforms.`,
+      });
+    }
+  }
+
   const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    return jsonResponse({ error: 'FIREBASE_SERVICE_ACCOUNT_JSON secret required for pricing sync' }, 503);
+    return jsonResponse({ error: 'Server credentials not configured for pricing sync' }, 503);
   }
 
   const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
@@ -773,7 +847,7 @@ async function handlePricingSync(request: Request, env: Env): Promise<Response> 
 
   // 2. Fetch live services from NotPanel API
   const apiUrl = env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
-  const apiKey = env.PROVIDER_API_KEY || 'np_live_43a083ac782905471ac3698900e98a77';
+  const apiKey = env.PROVIDER_API_KEY || '';
 
   const remoteMap = new Map<string, number>();
   try {
@@ -997,6 +1071,15 @@ export default {
       return handleCreateOrder(request, env);
     }
 
+    // Catalog Sync & Diagnostics Endpoints
+    if (url.pathname === '/api/catalog/sync' && request.method === 'POST') {
+      return handleCatalogSync(request, env);
+    }
+
+    if (url.pathname === '/api/catalog/diagnostics' && request.method === 'GET') {
+      return handleCatalogDiagnostics(request, env);
+    }
+
     // Centralized Pricing Endpoints
     if (url.pathname === '/api/pricing/config' && request.method === 'GET') {
       return handleGetPricingConfig(request, env);
@@ -1036,12 +1119,13 @@ export default {
    */
   async scheduled(_controller: any, env: Env, ctx: any): Promise<void> {
     try {
-      const mockReq = new Request('https://edge.internal/api/pricing/sync', {
+      const mockReq = new Request('https://edge.internal/api/catalog/sync', {
         method: 'POST',
         headers: { 'X-Scheduled-Worker': 'true' },
       });
-      // Run background sync if service account is provisioned
-      if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      if (env.PROVIDER_API_KEY && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
+        ctx.waitUntil(handleCatalogSync(mockReq, env).catch((err) => console.error('[Cron] Catalog sync error:', err)));
+      } else if (env.FIREBASE_SERVICE_ACCOUNT_JSON && env.PROVIDER_API_KEY) {
         ctx.waitUntil(handlePricingSync(mockReq, env).catch((err) => console.error('[Cron] Rate sync error:', err)));
       }
     } catch (err) {

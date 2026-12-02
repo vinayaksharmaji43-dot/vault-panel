@@ -1,6 +1,9 @@
 /**
- * NotPanel v3 SMM API Provider Integration for Vault Panel
- * API Endpoint: https://notpanel.com/api/v3
+ * NotPanel v3 SMM API Provider Integration (Client Wrapper)
+ *
+ * SECURITY:
+ * Never embeds or exposes the NotPanel API key in client-side code.
+ * All requests route exclusively through server-side proxy endpoints (/api/provider/*).
  */
 
 export interface NotPanelService {
@@ -32,7 +35,7 @@ export interface NotPanelOrderRequest {
   link: string;
   quantity: number;
   requestId?: string;
-  comments?: string; // Newline-separated comments for custom_comments
+  comments?: string;
 }
 
 export interface NotPanelOrderResponse {
@@ -52,104 +55,85 @@ export interface NotPanelStatusResponse {
   error_code?: string;
 }
 
-export const NOTPANEL_CONFIG = {
-  name: 'NotPanel',
-  defaultUrl: 'https://notpanel.com/api/v3',
-  getUrl(): string {
-    return import.meta.env.VITE_NOTPANEL_API_URL || this.defaultUrl;
-  },
-  getKey(): string {
-    return import.meta.env.VITE_NOTPANEL_API_KEY || 'np_live_43a083ac782905471ac3698900e98a77';
-  },
-};
+function getApiBase(): string {
+  return (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+}
 
-/**
- * Universal dispatcher for NotPanel requests
- */
-async function callNotPanelApi<T>(formData: Record<string, string>): Promise<T> {
-  const url = NOTPANEL_CONFIG.getUrl();
-  const apiKey = NOTPANEL_CONFIG.getKey();
+async function callServerProviderProxy<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const url = `${getApiBase()}${path}`;
+  const response = await fetch(url, options);
 
-  const body = new URLSearchParams({
-    key: apiKey,
-    ...formData,
-  });
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: body.toString(),
-  });
-
-  if (!response.ok) {
-    throw new Error(`NotPanel API HTTP error ${response.status}: ${response.statusText}`);
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Server-side provider API proxy is unavailable on static hosting. Configure a Node/Worker backend with PROVIDER_API_KEY.'
+    );
   }
 
-  return response.json() as Promise<T>;
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(
+      (data as { error?: string })?.error ||
+        `Provider API HTTP error ${response.status}: ${response.statusText}`
+    );
+  }
+
+  return data as T;
 }
 
 /**
- * Check provider account balance
+ * Check provider account balance via server-side proxy
  */
 export async function fetchNotPanelBalance(): Promise<NotPanelBalanceResponse> {
-  return callNotPanelApi<NotPanelBalanceResponse>({
-    action: 'balance',
+  return callServerProviderProxy<NotPanelBalanceResponse>('/api/provider/balance', {
+    method: 'GET',
   });
 }
 
 /**
- * List all available services (with optional Hindi market-native names)
- * Localized responses include name, canonical_name, and name_language.
+ * List all available services via server-side proxy (with optional Hindi localized names)
  */
 export async function fetchNotPanelServices(
   language?: 'en' | 'hi'
 ): Promise<NotPanelService[]> {
-  const params: Record<string, string> = {
-    action: 'services',
-  };
-  if (language) {
-    params.language = language;
-  }
-  return callNotPanelApi<NotPanelService[]>(params);
+  const qs = language ? `?language=${encodeURIComponent(language)}` : '';
+  return callServerProviderProxy<NotPanelService[]>(`/api/provider/services${qs}`, {
+    method: 'GET',
+  });
 }
 
 /**
- * Place a new order with NotPanel
- * Supports both default link+quantity and custom_comments
+ * Place a new order via server-side proxy
  */
 export async function placeNotPanelOrder(
   req: NotPanelOrderRequest
 ): Promise<NotPanelOrderResponse> {
-  const params: Record<string, string> = {
-    action: 'add',
-    service: String(req.service),
-    link: req.link.trim(),
-    quantity: String(req.quantity),
-  };
-
-  if (req.requestId) {
-    params.request_id = req.requestId.trim();
-  }
-
-  if (req.comments && req.comments.trim()) {
-    params.comments = req.comments.trim();
-  }
-
-  return callNotPanelApi<NotPanelOrderResponse>(params);
+  return callServerProviderProxy<NotPanelOrderResponse>('/api/provider/order', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      service: req.service,
+      link: req.link.trim(),
+      quantity: req.quantity,
+      ...(req.requestId ? { requestId: req.requestId.trim() } : {}),
+      ...(req.comments?.trim() ? { comments: req.comments.trim() } : {}),
+    }),
+  });
 }
 
 /**
- * Check real-time order status from NotPanel
+ * Check real-time order status via server-side proxy
  */
 export async function checkNotPanelOrderStatus(
   orderId: string | number
 ): Promise<NotPanelStatusResponse> {
-  return callNotPanelApi<NotPanelStatusResponse>({
-    action: 'status',
-    order: String(orderId),
-  });
+  return callServerProviderProxy<NotPanelStatusResponse>(
+    `/api/provider/status?order=${encodeURIComponent(String(orderId))}`,
+    { method: 'GET' }
+  );
 }
 
 /**
