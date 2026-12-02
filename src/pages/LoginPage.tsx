@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Shield,
@@ -11,7 +11,6 @@ import {
 import {
   signInWithGoogle,
   signInWithGoogleRedirect,
-  checkRedirectResult,
   signInWithEmail,
   registerWithEmail,
 } from '../lib/firebase';
@@ -20,13 +19,14 @@ import { AuthLoadingScreen } from '../components/ProtectedRoute';
 
 function getFriendlyAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
   switch (code) {
     case 'auth/popup-closed-by-user':
       return 'Sign-in popup was closed before completing. Please try again.';
     case 'auth/popup-blocked':
-      return 'Popup was blocked by your browser. Please allow popups and try again.';
+      return 'Popup was blocked on your browser. Redirecting you directly to Google Sign-In...';
     case 'auth/unauthorized-domain':
-      return 'Domain not authorized! Please add "vinayaksharmaji43-dot.github.io" in Firebase Console → Authentication → Settings → Authorized domains.';
+      return `Domain "${host}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -41,7 +41,14 @@ function getFriendlyAuthError(err: unknown): string {
 }
 
 export const LoginPage: React.FC = () => {
-  const { user, loading, sessionError, clearSessionError } = useAuth();
+  const {
+    user,
+    loading,
+    needsRegistration,
+    checkingRegistration,
+    sessionError,
+    clearSessionError,
+  } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -55,31 +62,12 @@ export const LoginPage: React.FC = () => {
 
   const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/dashboard';
 
-  // Handle returning from a direct Google redirect sign-in
-  useEffect(() => {
-    let mounted = true;
-    checkRedirectResult()
-      .then((result) => {
-        if (mounted && result?.user) {
-          navigate(from, { replace: true });
-        }
-      })
-      .catch((err) => {
-        if (mounted) {
-          setError(getFriendlyAuthError(err));
-        }
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [from, navigate]);
-
-  if (loading) {
+  if (loading || checkingRegistration) {
     return <AuthLoadingScreen />;
   }
 
   if (user) {
-    return <Navigate to={from} replace />;
+    return <Navigate to={needsRegistration ? '/complete-registration' : from} replace />;
   }
 
   const handleGoogleLogin = async () => {
@@ -94,9 +82,11 @@ export const LoginPage: React.FC = () => {
     }, 3500);
 
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
       clearTimeout(slowTimer);
-      navigate(from, { replace: true });
+      if (cred?.user) {
+        navigate(from, { replace: true });
+      }
     } catch (err: any) {
       clearTimeout(slowTimer);
       const code = err?.code || '';

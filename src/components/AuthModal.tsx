@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X,
@@ -18,6 +18,7 @@ import {
   signOutUser,
   type User,
 } from '../lib/firebase';
+import { useAuth } from '../context/AuthContext';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -28,13 +29,14 @@ interface AuthModalProps {
 
 function getFriendlyAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
   switch (code) {
     case 'auth/popup-closed-by-user':
       return 'Sign-in popup was closed before completing. Please try again.';
     case 'auth/popup-blocked':
-      return 'Popup was blocked by your browser. Please allow popups for this site and try again.';
+      return 'Popup was blocked on your phone/browser. Switching to direct Google sign-in...';
     case 'auth/unauthorized-domain':
-      return 'Domain not authorized! Please add "vinayaksharmaji43-dot.github.io" in Firebase Console → Authentication → Settings → Authorized domains.';
+      return `Domain "${host}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -56,6 +58,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialMode = 'login',
   currentUser,
 }) => {
+  const { needsRegistration } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -63,6 +66,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [popupSlow, setPopupSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setError(null);
+    }
+  }, [isOpen, initialMode]);
 
   if (!isOpen) return null;
 
@@ -96,10 +106,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }, 3500);
 
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
       clearTimeout(slowTimer);
-      onClose();
-      navigate('/dashboard');
+      if (cred?.user) {
+        onClose();
+        navigate('/dashboard');
+      }
     } catch (err) {
       clearTimeout(slowTimer);
       setError(getFriendlyAuthError(err));
@@ -138,7 +150,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-2xl shadow-black/60 overflow-hidden"
+        className="relative w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-2xl shadow-black/60"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Ambient Top Glow */}
@@ -213,10 +225,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  onClose();
+                  navigate(needsRegistration ? '/complete-registration' : '/dashboard');
+                }}
                 className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-xs font-semibold text-white transition-all cursor-pointer"
               >
-                Continue to Overview
+                {needsRegistration ? 'Complete Registration →' : 'Open Dashboard →'}
               </button>
               <button
                 type="button"

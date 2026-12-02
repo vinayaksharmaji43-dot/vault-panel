@@ -8,18 +8,25 @@ import {
 import {
   auth,
   db,
+  checkRedirectResult,
   onAuthStateChanged,
   onIdTokenChanged,
   signOutUser,
   type User,
 } from '../lib/firebase';
 import type { UserProfile } from '../types/dashboard';
-import { syncUserToDirectory } from '../lib/walletApi';
+import {
+  checkUserRegistrationStatus,
+  syncUserToDirectory,
+} from '../lib/walletApi';
 
 interface AuthContextValue {
   user: User | null;
   userProfile: UserProfile | null;
   loading: boolean;
+  needsRegistration: boolean;
+  checkingRegistration: boolean;
+  markRegistrationComplete: (displayName?: string) => void;
   sessionError: string | null;
   clearSessionError: () => void;
   logout: () => Promise<void>;
@@ -32,6 +39,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [needsRegistration, setNeedsRegistration] = useState<boolean>(false);
+  const [checkingRegistration, setCheckingRegistration] = useState<boolean>(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   const syncAndVerifyUser = useCallback(async (firebaseUser: User) => {
@@ -163,6 +172,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubToken: (() => void) | undefined;
     let mounted = true;
 
+    // Handle returning from a mobile/direct Google redirect sign-in once globally
+    checkRedirectResult().catch((err) => {
+      if (!mounted) return;
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setSessionError(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (err?.message && code !== 'auth/null-user') {
+        setSessionError(err.message);
+      }
+    });
+
     // Attach auth listener immediately
     unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
       if (!mounted) return;
@@ -190,9 +212,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           notificationsEnabled: true,
           emailAlerts: true,
         });
+
+        let cachedRegistered = false;
+        try {
+          cachedRegistered =
+            isSuperAdminEmail || localStorage.getItem(`vp_reg_${firebaseUser.uid}`) === '1';
+        } catch {}
+
+        if (cachedRegistered) {
+          setNeedsRegistration(false);
+          setCheckingRegistration(false);
+        } else {
+          setCheckingRegistration(true);
+          checkUserRegistrationStatus(firebaseUser.uid, firebaseUser.email)
+            .then((isReg) => {
+              if (!mounted) return;
+              setNeedsRegistration(!isReg);
+            })
+            .catch(() => {
+              if (!mounted) return;
+              setNeedsRegistration(true);
+            })
+            .finally(() => {
+              if (mounted) setCheckingRegistration(false);
+            });
+        }
       } else {
         setUser(null);
         setUserProfile(null);
+        setNeedsRegistration(false);
+        setCheckingRegistration(false);
       }
       // ✅ Clear loading IMMEDIATELY — no waiting for Firestore or /api calls
       setLoading(false);
@@ -213,6 +262,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!firebaseUser) {
         setUser(null);
         setUserProfile(null);
+        setNeedsRegistration(false);
+        setCheckingRegistration(false);
       }
     });
 
@@ -228,6 +279,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOutUser();
     setUser(null);
     setUserProfile(null);
+    setNeedsRegistration(false);
+    setCheckingRegistration(false);
+  }, []);
+
+  const markRegistrationComplete = useCallback((displayName?: string) => {
+    setNeedsRegistration(false);
+    setCheckingRegistration(false);
+    if (displayName) {
+      setUserProfile((prev) => (prev ? { ...prev, displayName } : prev));
+    }
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -244,6 +305,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         userProfile,
         loading,
+        needsRegistration,
+        checkingRegistration,
+        markRegistrationComplete,
         sessionError,
         clearSessionError,
         logout,

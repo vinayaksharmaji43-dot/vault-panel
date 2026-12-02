@@ -18,15 +18,19 @@ export const AuthLoadingScreen: React.FC = () => (
 );
 
 export const ProtectedRoute: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, needsRegistration, checkingRegistration } = useAuth();
   const location = useLocation();
 
-  if (loading) {
+  if (loading || checkingRegistration) {
     return <AuthLoadingScreen />;
   }
 
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+
+  if (needsRegistration) {
+    return <Navigate to="/complete-registration" replace state={{ from: location }} />;
   }
 
   return <Outlet />;

@@ -620,6 +620,9 @@ export interface DirectoryUserRecord {
   uid: string;
   email: string;
   displayName: string;
+  phone?: string;
+  registered?: boolean;
+  registeredAt?: string;
   lastSeenAt?: string;
 }
 
@@ -655,6 +658,7 @@ export async function syncUserToDirectory(params: {
     const updated = {
       ...current,
       [params.uid]: {
+        ...existing,
         uid: params.uid,
         email: cleanEmail,
         displayName: cleanName,
@@ -673,6 +677,162 @@ export async function syncUserToDirectory(params: {
   } catch {
     // Non-blocking directory sync
   }
+}
+
+export async function checkUserRegistrationStatus(
+  uid: string,
+  email?: string | null
+): Promise<boolean> {
+  if (!uid) return false;
+  if (email && email.toLowerCase() === 'vinayaksharmaji43@gmail.com') {
+    try {
+      localStorage.setItem(`vp_reg_${uid}`, '1');
+    } catch {
+      // ignore
+    }
+    return true;
+  }
+
+  try {
+    if (localStorage.getItem(`vp_reg_${uid}`) === '1') {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const [{ data: dirData }, { data: walletData }] = await Promise.all([
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'user_directory')
+        .maybeSingle(),
+      supabase.from('wallets').select('user_id').eq('user_id', uid).maybeSingle(),
+    ]);
+
+    const dirMap = (dirData?.value as Record<string, DirectoryUserRecord>) || {};
+    const entry = dirMap[uid];
+
+    if (entry?.registered === true || Boolean(walletData?.user_id)) {
+      try {
+        localStorage.setItem(`vp_reg_${uid}`, '1');
+      } catch {
+        // ignore
+      }
+      return true;
+    }
+  } catch {
+    // ignore transient lookup failure
+  }
+
+  // Fallback check Firestore users doc if configured
+  try {
+    const snap = await Promise.race([
+      getDoc(doc(db, 'users', uid)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (snap && snap.exists() && (snap.data() as { registered?: boolean })?.registered === true) {
+      try {
+        localStorage.setItem(`vp_reg_${uid}`, '1');
+      } catch {
+        // ignore
+      }
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  return false;
+}
+
+export async function completeGoogleRegistration(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+  phone?: string;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const cleanEmail = params.email.trim();
+  const cleanName = params.displayName.trim() || cleanEmail.split('@')[0];
+  const cleanPhone = (params.phone || '').trim();
+
+  // 1. Update user_directory with registered: true
+  const { data } = await supabase
+    .from('admin_settings')
+    .select('value')
+    .eq('key', 'user_directory')
+    .maybeSingle();
+
+  const current = ((data?.value as Record<string, DirectoryUserRecord>) || {}) as Record<
+    string,
+    DirectoryUserRecord
+  >;
+
+  const nextDir = {
+    ...current,
+    [params.uid]: {
+      ...(current[params.uid] || {}),
+      uid: params.uid,
+      email: cleanEmail,
+      displayName: cleanName,
+      phone: cleanPhone,
+      registered: true,
+      registeredAt: current[params.uid]?.registeredAt || nowIso,
+      lastSeenAt: nowIso,
+    },
+  };
+
+  const { error: dirErr } = await supabase.from('admin_settings').upsert(
+    {
+      key: 'user_directory',
+      value: nextDir,
+      updated_at: nowIso,
+    },
+    { onConflict: 'key' }
+  );
+
+  if (dirErr) {
+    throw new Error(dirErr.message);
+  }
+
+  // 2. Ensure INR wallet row exists without resetting any existing balance
+  await supabase.from('wallets').upsert(
+    {
+      user_id: params.uid,
+      available_balance: 0,
+      total_deposits: 0,
+      total_spending: 0,
+      currency: 'INR',
+      updated_at: nowIso,
+    },
+    { onConflict: 'user_id', ignoreDuplicates: true }
+  );
+
+  // 3. Cache locally so future loads are instant & stay logged in
+  try {
+    localStorage.setItem(`vp_reg_${params.uid}`, '1');
+  } catch {
+    // ignore
+  }
+
+  // 4. Best-effort Firestore profile sync (non-blocking)
+  Promise.race([
+    setDoc(
+      doc(db, 'users', params.uid),
+      {
+        uid: params.uid,
+        email: cleanEmail,
+        displayName: cleanName,
+        phone: cleanPhone,
+        registered: true,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+    new Promise((resolve) => setTimeout(resolve, 2000)),
+  ]).catch(() => undefined);
 }
 
 export async function fetchAllWalletsForAdmin(): Promise<AdminWalletSummary[]> {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { Hero } from '../components/Hero';
@@ -12,26 +12,10 @@ import { AuthModal } from '../components/AuthModal';
 import { ContactModal } from '../components/ContactModal';
 import { LegalModal } from '../components/LegalModal';
 import { useAuth } from '../context/AuthContext';
-import { checkRedirectResult } from '../lib/firebase';
 
 export const PublicOverviewPage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, needsRegistration } = useAuth();
   const navigate = useNavigate();
-
-  // Handle returning from a direct Google redirect sign-in
-  useEffect(() => {
-    let mounted = true;
-    checkRedirectResult()
-      .then((result) => {
-        if (mounted && result?.user) {
-          navigate('/dashboard', { replace: true });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      mounted = false;
-    };
-  }, [navigate]);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -42,7 +26,7 @@ export const PublicOverviewPage: React.FC = () => {
 
   const handleOpenLogin = () => {
     if (user) {
-      navigate('/dashboard');
+      navigate(needsRegistration ? '/complete-registration' : '/dashboard');
       return;
     }
     setAuthMode('login');
@@ -51,7 +35,7 @@ export const PublicOverviewPage: React.FC = () => {
 
   const handleOpenGetStarted = () => {
     if (user) {
-      navigate('/dashboard');
+      navigate(needsRegistration ? '/complete-registration' : '/dashboard');
       return;
     }
     setAuthMode('register');

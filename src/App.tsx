@@ -9,6 +9,7 @@ import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { AdminLayout } from './components/admin/AdminLayout';
 import { PublicOverviewPage } from './pages/PublicOverviewPage';
 import { LoginPage } from './pages/LoginPage';
+import { CompleteRegistrationPage } from './pages/CompleteRegistrationPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 
@@ -110,8 +111,9 @@ export function App() {
             {/* Public Overview Page */}
             <Route path="/" element={<PublicOverviewPage />} />
 
-            {/* Dedicated Login Route */}
+            {/* Dedicated Login & Google Registration Routes */}
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/complete-registration" element={<CompleteRegistrationPage />} />
 
             {/* Protected User Dashboard Routes */}
             <Route element={<ProtectedRoute />}>

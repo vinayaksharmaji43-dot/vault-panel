@@ -158,16 +158,16 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Mobile menu button */}
           <div className="flex md:hidden items-center gap-2">
             {currentUser ? (
-              <button
-                onClick={onOpenLogin}
-                className="px-2.5 py-1 text-xs font-semibold text-cyan-300 bg-slate-900 border border-slate-800 rounded-lg sm:hidden truncate max-w-[110px]"
+              <Link
+                to="/dashboard"
+                className="px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-lg sm:hidden shadow-md"
               >
-                {currentUser.displayName || currentUser.email}
-              </button>
+                Dashboard
+              </Link>
             ) : (
               <button
                 onClick={onOpenLogin}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-slate-900 border border-slate-800 rounded-lg sm:hidden"
+                className="px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white bg-slate-900 border border-slate-700 rounded-lg sm:hidden cursor-pointer"
               >
                 Login
               </button>

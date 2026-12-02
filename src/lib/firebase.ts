@@ -1,9 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import { getAnalytics, isSupported } from 'firebase/analytics';
 import {
-  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
   browserLocalPersistence,
-  setPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -28,18 +29,17 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+export const auth = initializeAuth(app, {
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
 export const db = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,
 });
 
-// Set persistence in background without blocking user gestures
-setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.warn('browserLocalPersistence initialization:', err);
-});
-
-// Configure Google provider without forced account picker delay
+// Configure Google provider
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // Initialize Analytics safely in supported browser environments
 if (typeof window !== 'undefined') {
@@ -55,10 +55,22 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * Fast Google Sign-in via popup (synchronous invocation preserves user gesture)
+ * Google Sign-in via popup with automatic redirect fallback when mobile browsers block popups
  */
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 /**
