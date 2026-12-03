@@ -22,16 +22,12 @@ import {
   X,
   ExternalLink,
   ChevronRight,
-  Sparkles,
-  MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 const ADMIN_NAV_ITEMS = [
   { label: 'Overview', to: '/admin', icon: LayoutDashboard, end: true },
   { label: 'User Management', to: '/admin/users', icon: Users },
-  { label: 'Digital Subscriptions', to: '/admin/subscriptions', icon: Sparkles },
-  { label: 'Subscription Orders', to: '/admin/subscription-orders', icon: MessageSquare },
   { label: 'Manual Services', to: '/admin/services', icon: Layers },
   { label: 'API Providers', to: '/admin/providers', icon: Globe },
   { label: 'Import & Approve', to: '/admin/import-services', icon: FileCheck },

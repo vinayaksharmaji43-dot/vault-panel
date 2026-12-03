@@ -1,18 +1,23 @@
 /**
- * Server-Side Full NotPanel Catalog Sync Engine
+ * Server-Side Multi-Provider SMM Catalog Sync Engine
+ * Supports NotPanel (USD) and PrimeSMM (INR).
  * Pure TypeScript (no DOM/browser/Firebase-client dependencies).
  * Safe for Node.js (scripts & server.mjs) and Cloudflare Workers.
  */
 
 import {
   calculateServicePricing,
+  calculateServicePricingFromINR,
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
 } from './pricingCore.ts';
 import {
   buildServiceDescription,
+  detectPlatformSlugFromText,
   formatPlatformName,
 } from './platformUtils.ts';
+
+export type SyncProviderKey = 'notpanel' | 'primesmm';
 
 export interface SyncEnvironment {
   providerApiUrl: string;
@@ -20,6 +25,19 @@ export interface SyncEnvironment {
   supabaseUrl: string;
   supabaseKey: string;
   exchangeRateOverride?: number;
+  providerKey?: SyncProviderKey;
+  providerCurrency?: 'USD' | 'INR';
+}
+
+export interface MultiSyncEnvironment {
+  providerApiUrl?: string;
+  providerApiKey?: string;
+  provider2ApiUrl?: string;
+  provider2ApiKey?: string;
+  supabaseUrl: string;
+  supabaseKey: string;
+  exchangeRateOverride?: number;
+  onlyProvider?: SyncProviderKey;
 }
 
 export interface NotPanelRawService {
@@ -27,8 +45,9 @@ export interface NotPanelRawService {
   name?: string;
   canonical_name?: string;
   type?: string;
-  category?: string;
+  category?: string | null;
   platform?: string;
+  desc?: string | null;
   rate?: string | number;
   min?: string | number;
   max?: string | number;
@@ -56,6 +75,35 @@ export interface SyncResult {
   exchangeRateUsed: number;
 }
 
+const PROVIDER_METADATA: Record<
+  SyncProviderKey,
+  {
+    dbId: string;
+    displayName: string;
+    defaultUrl: string;
+    idPrefix: string;
+    metaSettingKey: string;
+    defaultCurrency: 'USD' | 'INR';
+  }
+> = {
+  notpanel: {
+    dbId: 'prov_notpanel_v3',
+    displayName: 'NotPanel',
+    defaultUrl: 'https://notpanel.com/api/v3',
+    idPrefix: 'notpanel-',
+    metaSettingKey: 'notpanel_service_meta',
+    defaultCurrency: 'USD',
+  },
+  primesmm: {
+    dbId: 'prov_primesmm_v2',
+    displayName: 'PrimeSMM',
+    defaultUrl: 'https://primesmm.org/api/v2',
+    idPrefix: 'primesmm-',
+    metaSettingKey: 'primesmm_service_meta',
+    defaultCurrency: 'INR',
+  },
+};
+
 async function supabaseFetch(
   supabaseUrl: string,
   supabaseKey: string,
@@ -81,6 +129,7 @@ async function fetchExistingServicesMap(
   Map<
     string,
     {
+      category?: string;
       description?: string;
       approved?: boolean;
       active?: boolean;
@@ -91,6 +140,7 @@ async function fetchExistingServicesMap(
   const existing = new Map<
     string,
     {
+      category?: string;
       description?: string;
       approved?: boolean;
       active?: boolean;
@@ -106,7 +156,7 @@ async function fetchExistingServicesMap(
     const res = await supabaseFetch(
       supabaseUrl,
       supabaseKey,
-      '/services?select=id,description,approved,active,created_at&order=id.asc',
+      '/services?select=id,category,description,approved,active,created_at&order=id.asc',
       {
         headers: {
           Range: `${offset}-${offset + pageSize - 1}`,
@@ -124,6 +174,7 @@ async function fetchExistingServicesMap(
 
     const rows = (await res.json()) as Array<{
       id: string;
+      category?: string;
       description?: string;
       approved?: boolean;
       active?: boolean;
@@ -133,6 +184,7 @@ async function fetchExistingServicesMap(
     if (!Array.isArray(rows) || rows.length === 0) break;
     for (const r of rows) {
       existing.set(r.id, {
+        category: r.category,
         description: r.description,
         approved: r.approved,
         active: r.active,
@@ -147,22 +199,90 @@ async function fetchExistingServicesMap(
   return existing;
 }
 
+async function ensureProviderInSupabase(
+  supabaseUrl: string,
+  supabaseKey: string,
+  providerKey: SyncProviderKey,
+  apiUrl: string,
+  nowIso: string
+): Promise<boolean> {
+  const meta = PROVIDER_METADATA[providerKey];
+  try {
+    const res = await supabaseFetch(
+      supabaseUrl,
+      supabaseKey,
+      '/api_providers?on_conflict=id',
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          id: meta.dbId,
+          name: meta.displayName,
+          api_url: apiUrl,
+          api_credentials_ref: 'Configured & Encrypted (Server-Side Secret)',
+          status: 'active',
+          connection_status: 'connected',
+          last_checked: nowIso,
+          error_message: null,
+          updated_at: nowIso,
+        }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function detectProviderCurrency(
+  apiUrl: string,
+  apiKey: string,
+  fallback: 'USD' | 'INR'
+): Promise<'USD' | 'INR'> {
+  try {
+    const res = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        key: apiKey,
+        action: 'balance',
+      }).toString(),
+    });
+    if (!res.ok) return fallback;
+    const data = (await res.json()) as { currency?: string };
+    const cur = String(data?.currency || '').trim().toUpperCase();
+    if (cur === 'INR' || cur === 'USD') return cur;
+  } catch {
+    // ignore and use fallback
+  }
+  return fallback;
+}
+
 /**
- * Synchronize ALL services from NotPanel API into Supabase `services` & `admin_settings`.
+ * Synchronize ALL services from a single upstream SMM provider into Supabase `services` & `admin_settings`.
  * Preserves existing service IDs, manual services, and custom descriptions/flags.
  */
-export async function syncFullNotPanelCatalog(
-  env: SyncEnvironment
+export async function syncProviderCatalog(
+  env: SyncEnvironment,
+  options: { skipGlobalDiagnostics?: boolean } = {}
 ): Promise<SyncResult> {
+  const providerKey: SyncProviderKey = env.providerKey || 'notpanel';
+  const meta = PROVIDER_METADATA[providerKey];
   const nowIso = new Date().toISOString();
   const apiErrors: string[] = [];
 
   if (!env.providerApiKey) {
-    throw new Error('PROVIDER_API_KEY is not configured on the server.');
+    throw new Error(
+      `${meta.displayName} API key is not configured on the server.`
+    );
   }
   if (!env.supabaseUrl || !env.supabaseKey) {
     throw new Error('Supabase credentials are not configured on the server.');
   }
+
+  const apiUrl = env.providerApiUrl || meta.defaultUrl;
 
   // 1. Read active exchange rate from Supabase admin_settings ('pricing')
   let exchangeRate = Number(env.exchangeRateOverride) || 0;
@@ -188,8 +308,15 @@ export async function syncFullNotPanelCatalog(
   }
   if (exchangeRate <= 0) exchangeRate = DEFAULT_USD_INR_RATE;
 
-  // 2. Fetch ALL services from NotPanel API
-  const apiUrl = env.providerApiUrl || 'https://notpanel.com/api/v3';
+  // 2. Ensure provider row exists in public.api_providers & detect billing currency
+  const [providerPersisted, detectedCurrency] = await Promise.all([
+    ensureProviderInSupabase(env.supabaseUrl, env.supabaseKey, providerKey, apiUrl, nowIso),
+    env.providerCurrency
+      ? Promise.resolve(env.providerCurrency)
+      : detectProviderCurrency(apiUrl, env.providerApiKey, meta.defaultCurrency),
+  ]);
+
+  // 3. Fetch ALL services from upstream API
   const npRes = await fetch(apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -200,21 +327,21 @@ export async function syncFullNotPanelCatalog(
   });
 
   if (!npRes.ok) {
-    throw new Error(`NotPanel API HTTP ${npRes.status}: ${npRes.statusText}`);
+    throw new Error(`${meta.displayName} API HTTP ${npRes.status}: ${npRes.statusText}`);
   }
 
   const rawData = (await npRes.json()) as NotPanelRawService[] | { error?: string };
   if (!Array.isArray(rawData)) {
     throw new Error(
       (rawData as { error?: string })?.error ||
-        'NotPanel API returned a non-array response.'
+        `${meta.displayName} API returned a non-array response.`
     );
   }
 
-  // 3. Fetch existing DB services to preserve IDs, descriptions, and flags
+  // 4. Fetch existing DB services to preserve IDs, descriptions, and flags
   const existingMap = await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey);
 
-  // 4. Transform all provider services using centralized 25% markup pricing
+  // 5. Transform all provider services using centralized 25% markup pricing
   const upsertRows: Array<Record<string, any>> = [];
   const serviceMetaMap: Record<
     string,
@@ -222,26 +349,29 @@ export async function syncFullNotPanelCatalog(
   > = {};
   const platformCounts: Record<string, number> = {};
   const subCategoriesSet = new Set<string>();
-  const providerServiceIds = new Set<string>();
 
   for (const s of rawData) {
     const extId = String(s.service || '').trim();
     if (!extId) continue;
 
-    const rateUSD = Number(s.rate);
-    if (!Number.isFinite(rateUSD) || rateUSD < 0) continue;
+    const rawRate = Number(s.rate);
+    if (!Number.isFinite(rawRate) || rawRate < 0) continue;
 
-    const id = `notpanel-${extId}`;
-    providerServiceIds.add(id);
+    const id = `${meta.idPrefix}${extId}`;
 
-    const platformSlug = (s.platform || '').trim().toLowerCase() || 'other';
-    const platformDisplay = formatPlatformName(platformSlug, s.category);
-    const subCategory = (s.category || 'General').trim();
+    const rawPlatform = (s.platform || '').trim().toLowerCase();
+    const platformSlug = rawPlatform || detectPlatformSlugFromText(s.category, s.name);
+    const platformDisplay = formatPlatformName(platformSlug, s.category || undefined);
+    const subCategory = (s.category || platformDisplay || 'General').trim();
 
     platformCounts[platformDisplay] = (platformCounts[platformDisplay] || 0) + 1;
     subCategoriesSet.add(`${platformDisplay}::${subCategory}`);
 
-    const pricing = calculateServicePricing(rateUSD, exchangeRate);
+    const pricing =
+      detectedCurrency === 'INR'
+        ? calculateServicePricingFromINR(rawRate)
+        : calculateServicePricing(rawRate, exchangeRate);
+
     const rawMin = parseInt(String(s.min ?? '1'), 10);
     const rawMax = parseInt(String(s.max ?? '100000'), 10);
     const minQty = Number.isFinite(rawMin) && rawMin >= 1 ? rawMin : 1;
@@ -256,7 +386,7 @@ export async function syncFullNotPanelCatalog(
         ? existing.description
         : buildServiceDescription(s);
 
-    upsertRows.push({
+    const row: Record<string, any> = {
       id,
       name: (s.name || s.canonical_name || `Service #${extId}`).trim(),
       category: platformDisplay,
@@ -268,10 +398,15 @@ export async function syncFullNotPanelCatalog(
       active: existing?.active !== undefined ? existing.active : true,
       updated_at: nowIso,
       created_at: existing?.created_at || nowIso,
-    });
+    };
+    if (providerPersisted) {
+      row.provider_id = meta.dbId;
+    }
+
+    upsertRows.push(row);
 
     serviceMetaMap[extId] = [
-      rateUSD,
+      rawRate,
       subCategory,
       platformSlug,
       s.refill ? 1 : 0,
@@ -281,7 +416,7 @@ export async function syncFullNotPanelCatalog(
     ];
   }
 
-  // 5. Upsert in chunks of 500 rows into Supabase `public.services`
+  // 6. Upsert in chunks of 500 rows into Supabase `public.services`
   const CHUNK_SIZE = 500;
   for (let i = 0; i < upsertRows.length; i += CHUNK_SIZE) {
     const chunk = upsertRows.slice(i, i + CHUNK_SIZE);
@@ -299,11 +434,11 @@ export async function syncFullNotPanelCatalog(
     );
     if (!upRes.ok) {
       const errText = await upRes.text().catch(() => upRes.statusText);
-      apiErrors.push(`Chunk ${i}-${i + chunk.length} upsert error: ${errText}`);
+      apiErrors.push(`${meta.displayName} chunk ${i}-${i + chunk.length} upsert error: ${errText}`);
     }
   }
 
-  // 6. Save compact service metadata & verify DB counts
+  // 7. Save compact service metadata
   const metaRes = await supabaseFetch(
     env.supabaseUrl,
     env.supabaseKey,
@@ -314,7 +449,7 @@ export async function syncFullNotPanelCatalog(
         Prefer: 'resolution=merge-duplicates,return=minimal',
       },
       body: JSON.stringify({
-        key: 'notpanel_service_meta',
+        key: meta.metaSettingKey,
         value: serviceMetaMap,
         updated_at: nowIso,
       }),
@@ -322,10 +457,10 @@ export async function syncFullNotPanelCatalog(
   );
   if (!metaRes.ok) {
     const errText = await metaRes.text().catch(() => metaRes.statusText);
-    apiErrors.push(`Service meta save warning: ${errText}`);
+    apiErrors.push(`${meta.displayName} meta save warning: ${errText}`);
   }
 
-  // Verify post-sync DB counts and detect any missing records
+  // 8. Verify post-sync DB counts
   const afterMap = await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey);
   let totalDisplayedOnWebsite = 0;
   afterMap.forEach((v) => {
@@ -363,32 +498,177 @@ export async function syncFullNotPanelCatalog(
     exchangeRateUsed: exchangeRate,
   };
 
-  // Persist diagnostics and updated pricing timestamp
-  await Promise.all([
-    supabaseFetch(env.supabaseUrl, env.supabaseKey, '/admin_settings?on_conflict=key', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({
-        key: 'notpanel_sync_diagnostics',
-        value: diagnostics,
-        updated_at: nowIso,
+  if (!options.skipGlobalDiagnostics) {
+    await Promise.all([
+      supabaseFetch(env.supabaseUrl, env.supabaseKey, '/admin_settings?on_conflict=key', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          key: 'notpanel_sync_diagnostics',
+          value: diagnostics,
+          updated_at: nowIso,
+        }),
       }),
-    }),
-    supabaseFetch(env.supabaseUrl, env.supabaseKey, '/admin_settings?on_conflict=key', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({
-        key: 'pricing',
-        value: {
-          ...existingPricingValue,
-          usdInrRate: exchangeRate,
-          markupPercent: MARKUP_PERCENT,
-          lastSyncedAt: nowIso,
+      supabaseFetch(env.supabaseUrl, env.supabaseKey, '/admin_settings?on_conflict=key', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          key: 'pricing',
+          value: {
+            ...existingPricingValue,
+            usdInrRate: exchangeRate,
+            markupPercent: MARKUP_PERCENT,
+            lastSyncedAt: nowIso,
+          },
+          updated_at: nowIso,
+        }),
+      }),
+    ]);
+  }
+
+  return diagnostics;
+}
+
+/**
+ * Synchronize ALL services from NotPanel API into Supabase `services` & `admin_settings`.
+ * Preserves backwards compatibility with existing callers.
+ */
+export async function syncFullNotPanelCatalog(
+  env: SyncEnvironment
+): Promise<SyncResult> {
+  return syncProviderCatalog({ ...env, providerKey: env.providerKey || 'notpanel' });
+}
+
+/**
+ * Synchronize all configured upstream API providers (NotPanel + PrimeSMM).
+ */
+export async function syncAllProviderCatalogs(
+  env: MultiSyncEnvironment
+): Promise<SyncResult> {
+  const nowIso = new Date().toISOString();
+  const tasks: Array<{ key: SyncProviderKey; promise: Promise<SyncResult> }> = [];
+
+  if ((!env.onlyProvider || env.onlyProvider === 'notpanel') && env.providerApiKey) {
+    tasks.push({
+      key: 'notpanel',
+      promise: syncProviderCatalog(
+        {
+          providerKey: 'notpanel',
+          providerApiUrl: env.providerApiUrl || PROVIDER_METADATA.notpanel.defaultUrl,
+          providerApiKey: env.providerApiKey,
+          supabaseUrl: env.supabaseUrl,
+          supabaseKey: env.supabaseKey,
+          exchangeRateOverride: env.exchangeRateOverride,
+          providerCurrency: 'USD',
         },
-        updated_at: nowIso,
-      }),
+        { skipGlobalDiagnostics: true }
+      ),
+    });
+  }
+
+  if ((!env.onlyProvider || env.onlyProvider === 'primesmm') && env.provider2ApiKey) {
+    tasks.push({
+      key: 'primesmm',
+      promise: syncProviderCatalog(
+        {
+          providerKey: 'primesmm',
+          providerApiUrl: env.provider2ApiUrl || PROVIDER_METADATA.primesmm.defaultUrl,
+          providerApiKey: env.provider2ApiKey,
+          supabaseUrl: env.supabaseUrl,
+          supabaseKey: env.supabaseKey,
+          exchangeRateOverride: env.exchangeRateOverride,
+          providerCurrency: 'INR',
+        },
+        { skipGlobalDiagnostics: true }
+      ),
+    });
+  }
+
+  if (tasks.length === 0) {
+    throw new Error('No upstream provider API key is configured on the server.');
+  }
+
+  const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+  const combinedPlatformCounts: Record<string, number> = {};
+  const combinedErrors: string[] = [];
+  const combinedMissingIds: string[] = [];
+  const combinedMissingCats = new Set<string>();
+
+  let totalFromProvider = 0;
+  let totalSubCategoriesDetected = 0;
+  let totalSavedInDb = 0;
+  let totalDisplayedOnWebsite = 0;
+  let exchangeRateUsed = env.exchangeRateOverride || DEFAULT_USD_INR_RATE;
+
+  settled.forEach((res, idx) => {
+    const key = tasks[idx].key;
+    if (res.status === 'fulfilled') {
+      const r = res.value;
+      totalFromProvider += r.totalFromProvider;
+      totalSubCategoriesDetected += r.totalSubCategoriesDetected;
+      totalSavedInDb = Math.max(totalSavedInDb, r.totalSavedInDb);
+      totalDisplayedOnWebsite = Math.max(totalDisplayedOnWebsite, r.totalDisplayedOnWebsite);
+      exchangeRateUsed = r.exchangeRateUsed;
+      for (const [plat, count] of Object.entries(r.platformCounts)) {
+        combinedPlatformCounts[plat] = (combinedPlatformCounts[plat] || 0) + count;
+      }
+      combinedErrors.push(...r.apiErrors);
+      combinedMissingIds.push(...r.missingServiceIds);
+      r.missingCategories.forEach((c) => combinedMissingCats.add(c));
+    } else {
+      combinedErrors.push(`${PROVIDER_METADATA[key].displayName}: ${res.reason?.message || 'Sync failed'}`);
+    }
+  });
+
+  // Refresh authoritative total DB counts after all providers complete
+  const afterMap = await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey);
+  if (afterMap.size > 0) {
+    totalSavedInDb = afterMap.size;
+    let activeCount = 0;
+    const allPlatforms = new Set<string>();
+    afterMap.forEach((v) => {
+      if (v.approved && v.active) activeCount++;
+      if (v.category) allPlatforms.add(v.category);
+    });
+    totalDisplayedOnWebsite = activeCount;
+    if (Object.keys(combinedPlatformCounts).length === 0) {
+      allPlatforms.forEach((p) => {
+        combinedPlatformCounts[p] = 0;
+      });
+    }
+  }
+
+  const diagnostics: SyncResult = {
+    success: combinedErrors.length === 0 && combinedMissingIds.length === 0,
+    totalFromProvider,
+    totalSavedInDb,
+    totalDisplayedOnWebsite,
+    totalPlatformsDetected: Object.keys(combinedPlatformCounts).length,
+    totalSubCategoriesDetected,
+    platformCounts: combinedPlatformCounts,
+    missingServicesCount: combinedMissingIds.length,
+    missingServiceIds: combinedMissingIds.slice(0, 50),
+    missingCategories: Array.from(combinedMissingCats),
+    apiErrors: combinedErrors,
+    syncStatus:
+      combinedErrors.length > 0
+        ? combinedMissingIds.length > 0
+          ? 'error'
+          : 'warning'
+        : 'healthy',
+    lastSyncedAt: nowIso,
+    exchangeRateUsed,
+  };
+
+  await supabaseFetch(env.supabaseUrl, env.supabaseKey, '/admin_settings?on_conflict=key', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({
+      key: 'notpanel_sync_diagnostics',
+      value: diagnostics,
+      updated_at: nowIso,
     }),
-  ]);
+  });
 
   return diagnostics;
 }

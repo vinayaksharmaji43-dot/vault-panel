@@ -11,7 +11,7 @@ import { doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc, serv
 import { auth, db } from './firebase';
 import { supabase } from './supabase';
 import type { WalletDoc, TransactionDoc, OrderDoc, UserProfile, OrderStatus } from '../types/dashboard';
-import type { PaymentDoc, AdminWalletTransaction, AdminOrderDoc } from '../types/admin';
+import type { PaymentDoc, AdminWalletTransaction, AdminOrderDoc, AdminDashboardStats, AdminSupportTicket } from '../types/admin';
 
 export interface DepositGatewaySettings {
   addFundsEnabled: boolean;
@@ -251,7 +251,7 @@ function normalizeTxType(raw: unknown, description?: string): TransactionDoc['ty
   return 'Deposit';
 }
 
-function toTimestampMs(value: unknown): number {
+export function toTimestampMs(value: unknown): number {
   if (!value) return 0;
   if (typeof value === 'string') {
     const ms = new Date(value).getTime();
@@ -1165,4 +1165,266 @@ export async function updateAdminOrderStatus(
     }),
     new Promise((resolve) => setTimeout(resolve, 1500)),
   ]).catch(() => undefined);
+}
+
+export async function fetchAllUsersForAdmin(): Promise<UserProfile[]> {
+  const [sbDirRes, sbWalletsRes, sbLedgerRes, fsUsersSnap] = await Promise.all([
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'user_directory')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.resolve(supabase.from('wallets').select('user_id,updated_at')).catch(() => ({
+      data: null,
+    })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'payment_gateway_ledger')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.race([
+      getDocs(collection(db, 'users')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]).catch(() => null),
+  ]);
+
+  const userMap = new Map<string, UserProfile>();
+
+  // 1. Firestore users (authoritative for role/status/photoURL when accessible)
+  if (fsUsersSnap && (fsUsersSnap as any).docs) {
+    for (const d of (fsUsersSnap as any).docs) {
+      const data = d.data() as UserProfile;
+      const uid = data.uid || d.id;
+      userMap.set(uid, {
+        uid,
+        email: data.email || '',
+        displayName: data.displayName || 'Vault User',
+        photoURL: data.photoURL || '',
+        role:
+          data.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com'
+            ? 'super_admin'
+            : data.role || 'user',
+        status: data.status === 'suspended' ? 'suspended' : 'active',
+        notificationsEnabled: data.notificationsEnabled ?? true,
+        emailAlerts: data.emailAlerts ?? true,
+        createdAt: data.createdAt || data.updatedAt || null,
+        updatedAt: data.updatedAt || null,
+      });
+    }
+  }
+
+  // 2. Supabase user_directory (always populated on login/registration)
+  const dirMap = ((sbDirRes as { data?: { value?: Record<string, DirectoryUserRecord> } })?.data
+    ?.value || {}) as Record<string, DirectoryUserRecord>;
+  for (const [uid, entry] of Object.entries(dirMap)) {
+    const key = entry?.uid || uid;
+    if (!key) continue;
+    const existing = userMap.get(key);
+    const email = existing?.email || entry.email || '';
+    const isSuperAdmin = email.toLowerCase() === 'vinayaksharmaji43@gmail.com';
+    if (existing) {
+      if (!existing.createdAt && (entry.registeredAt || entry.lastSeenAt)) {
+        existing.createdAt = entry.registeredAt || entry.lastSeenAt || null;
+      }
+      if (!existing.displayName && entry.displayName) {
+        existing.displayName = entry.displayName;
+      }
+    } else {
+      userMap.set(key, {
+        uid: key,
+        email: email || key,
+        displayName: entry.displayName || (email ? email.split('@')[0] : 'Vault User'),
+        photoURL: '',
+        role: isSuperAdmin ? 'super_admin' : 'user',
+        status: 'active',
+        notificationsEnabled: true,
+        emailAlerts: true,
+        createdAt: entry.registeredAt || entry.lastSeenAt || null,
+        updatedAt: entry.lastSeenAt || null,
+      });
+    }
+  }
+
+  // 3. Supabase payment ledger emails (for any depositor missing from directory)
+  const ledgerPayments = ((sbLedgerRes as { data?: { value?: { payments?: PaymentDoc[] } } })
+    ?.data?.value?.payments || []) as PaymentDoc[];
+  for (const p of ledgerPayments) {
+    if (p.userId && !userMap.has(p.userId)) {
+      const email = p.userEmail || p.userId;
+      userMap.set(p.userId, {
+        uid: p.userId,
+        email,
+        displayName: p.userEmail ? p.userEmail.split('@')[0] : 'Vault User',
+        photoURL: '',
+        role: email.toLowerCase() === 'vinayaksharmaji43@gmail.com' ? 'super_admin' : 'user',
+        status: 'active',
+        notificationsEnabled: true,
+        emailAlerts: true,
+        createdAt: (p.createdAt as string) || null,
+      });
+    }
+  }
+
+  // 4. Supabase wallets (for any wallet owner missing from directory/Firestore)
+  const sbWallets = ((sbWalletsRes as { data?: Array<{ user_id: string; updated_at?: string }> })
+    ?.data || []) as Array<{ user_id: string; updated_at?: string }>;
+  for (const w of sbWallets) {
+    if (w.user_id && !userMap.has(w.user_id)) {
+      userMap.set(w.user_id, {
+        uid: w.user_id,
+        email: w.user_id,
+        displayName: 'Vault User',
+        photoURL: '',
+        role: 'user',
+        status: 'active',
+        notificationsEnabled: true,
+        emailAlerts: true,
+        createdAt: w.updated_at || null,
+      });
+    }
+  }
+
+  return Array.from(userMap.values()).sort(
+    (a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt)
+  );
+}
+
+export async function fetchAdminOverviewMetrics(): Promise<{
+  stats: AdminDashboardStats;
+  recentOrders: AdminOrderDoc[];
+  recentUsers: UserProfile[];
+  pendingApprovalsCount: number;
+  pendingTickets: AdminSupportTicket[];
+}> {
+  const [
+    users,
+    orders,
+    wallets,
+    sbPendingServicesRes,
+    sbDepositTxRes,
+    sbLedgerRes,
+    fsImpRes,
+    fsTicketsRes,
+  ] = await Promise.all([
+    fetchAllUsersForAdmin().catch(() => [] as UserProfile[]),
+    fetchAllOrdersForAdmin().catch(() => [] as AdminOrderDoc[]),
+    fetchAllWalletsForAdmin().catch(() => [] as AdminWalletSummary[]),
+    Promise.resolve(
+      supabase
+        .from('services')
+        .select('id', { count: 'exact', head: true })
+        .eq('approved', false)
+    ).catch(() => ({ count: 0 })),
+    Promise.resolve(
+      supabase
+        .from('transactions')
+        .select('amount,type,status')
+        .in('type', ['deposit', 'adjustment'])
+        .eq('status', 'Completed')
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'payment_gateway_ledger')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.race([
+      getDocs(collection(db, 'importedServices')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]).catch(() => null),
+    Promise.race([
+      getDocs(collection(db, 'supportTickets')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]).catch(() => null),
+  ]);
+
+  const activeUsers = users.filter((u) => u.status === 'active').length;
+
+  let pendingOrders = 0;
+  let processingOrders = 0;
+  let completedOrders = 0;
+  let cancelledOrders = 0;
+  let totalSales = 0;
+
+  for (const o of orders) {
+    const statusStr = String(o.status || 'Pending');
+    if (statusStr === 'Pending') {
+      pendingOrders++;
+      totalSales += Number(o.totalAmount || 0);
+    } else if (statusStr === 'Processing' || statusStr === 'In Progress') {
+      processingOrders++;
+      totalSales += Number(o.totalAmount || 0);
+    } else if (statusStr === 'Completed') {
+      completedOrders++;
+      totalSales += Number(o.totalAmount || 0);
+    } else if (statusStr === 'Cancelled' || statusStr === 'Failed' || statusStr === 'Refunded') {
+      cancelledOrders++;
+    }
+  }
+
+  let totalWalletBalance = 0;
+  let walletDepositsSum = 0;
+  for (const w of wallets) {
+    totalWalletBalance += Math.max(0, Number(w.availableBalance || 0));
+    walletDepositsSum += Math.max(0, Number(w.totalDeposits || 0));
+  }
+
+  // Cross-check verified deposits from Supabase transactions & gateway ledger so nothing is undercounted
+  const sbTxList = ((sbDepositTxRes as { data?: Array<{ amount?: number; type?: string }> })?.data ||
+    []) as Array<{ amount?: number; type?: string }>;
+  const txDepositSum = sbTxList
+    .filter((t) => t.type === 'deposit')
+    .reduce((acc, t) => acc + Math.max(0, Number(t.amount || 0)), 0);
+
+  const ledgerPayments = ((sbLedgerRes as { data?: { value?: { payments?: PaymentDoc[] } } })
+    ?.data?.value?.payments || []) as PaymentDoc[];
+  const ledgerSuccessSum = ledgerPayments
+    .filter((p) => p.status === 'Success')
+    .reduce((acc, p) => acc + Math.max(0, Number(p.amount || 0)), 0);
+
+  const totalDeposits = Math.max(walletDepositsSum, txDepositSum, ledgerSuccessSum);
+
+  let fsPendingApprovals = 0;
+  if (fsImpRes && (fsImpRes as any).docs) {
+    for (const d of (fsImpRes as any).docs) {
+      if (d.data()?.status === 'Pending') fsPendingApprovals++;
+    }
+  }
+  const sbPendingCount = Number((sbPendingServicesRes as { count?: number | null })?.count || 0);
+  const pendingApprovalsCount = Math.max(sbPendingCount, fsPendingApprovals);
+
+  const pendingTickets: AdminSupportTicket[] = [];
+  if (fsTicketsRes && (fsTicketsRes as any).docs) {
+    for (const d of (fsTicketsRes as any).docs) {
+      const t = { id: d.id, ...d.data() } as AdminSupportTicket;
+      if (t.status === 'Open' || t.status === 'In Progress') {
+        pendingTickets.push(t);
+      }
+    }
+    pendingTickets.sort((a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt));
+  }
+
+  return {
+    stats: {
+      totalUsers: users.length,
+      activeUsers,
+      totalOrders: orders.length,
+      pendingOrders,
+      processingOrders,
+      completedOrders,
+      cancelledOrders,
+      totalDeposits: Math.round(totalDeposits * 100) / 100,
+      totalWalletBalance: Math.round(totalWalletBalance * 100) / 100,
+      totalSales: Math.round(totalSales * 100) / 100,
+    },
+    recentOrders: orders.slice(0, 5),
+    recentUsers: users.slice(0, 5),
+    pendingApprovalsCount,
+    pendingTickets: pendingTickets.slice(0, 5),
+  };
 }

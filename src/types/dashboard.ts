@@ -35,7 +35,8 @@ export interface ServiceDoc {
   active: boolean;
   providerId?: string;
   providerCost?: number; // Provider cost in INR per 1,000 units
-  providerRateUSD?: number; // Raw provider rate in USD per 1,000 units from NotPanel API
+  providerRateUSD?: number; // Raw provider rate in USD per 1,000 units (for USD providers)
+  providerCurrency?: 'USD' | 'INR'; // Upstream provider billing currency
   externalServiceId?: string;
   markupPercent?: number; // 25
   lastRateSyncAt?: string;

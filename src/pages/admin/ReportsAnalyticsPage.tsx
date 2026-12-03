@@ -2,12 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   Download,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { formatCurrency, formatDate } from '../../lib/formatters';
+import { fetchAllOrdersForAdmin, toTimestampMs } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import type { AdminOrderDoc } from '../../types/admin';
 
@@ -19,9 +15,7 @@ export const ReportsAnalyticsPage: React.FC = () => {
 
   const fetchReportData = async () => {
     try {
-      const oSnap = await getDocs(collection(db, 'orders'));
-      const oList: AdminOrderDoc[] = [];
-      oSnap.forEach((d) => oList.push({ id: d.id, ...d.data() } as AdminOrderDoc));
+      const oList = await fetchAllOrdersForAdmin();
       setOrders(oList);
     } catch (err: any) {
       showToast('error', 'Error fetching report data: ' + err.message);
@@ -36,9 +30,9 @@ export const ReportsAnalyticsPage: React.FC = () => {
   const now = Date.now();
   const filteredOrders = orders.filter((o) => {
     if (timeRange === 'all') return true;
-    const createdAtSec = (o.createdAt as any)?.seconds;
-    if (!createdAtSec) return true;
-    const daysDiff = (now - createdAtSec * 1000) / (1000 * 3600 * 24);
+    const createdAtMs = toTimestampMs(o.createdAt);
+    if (!createdAtMs) return true;
+    const daysDiff = (now - createdAtMs) / (1000 * 3600 * 24);
     return timeRange === '7d' ? daysDiff <= 7 : daysDiff <= 30;
   });
 

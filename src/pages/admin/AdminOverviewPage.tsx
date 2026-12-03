@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -15,15 +15,8 @@ import {
   PlusCircle,
   RefreshCw,
 } from 'lucide-react';
-import {
-  collection,
-  query,
-  getDocs,
-  orderBy,
-  limit,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { formatCurrency } from '../../lib/formatters';
+import { fetchAdminOverviewMetrics } from '../../lib/walletApi';
 import type { AdminDashboardStats, AdminOrderDoc, AdminSupportTicket } from '../../types/admin';
 import type { UserProfile } from '../../types/dashboard';
 
@@ -46,123 +39,35 @@ export const AdminOverviewPage: React.FC = () => {
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
 
-  const fetchOverviewData = async () => {
+  const fetchOverviewData = useCallback(async () => {
     setLoading(true);
     try {
-      const tixQuery = query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(5));
-
-      // Fetch all overview collections concurrently
-      const [usersRes, ordersRes, walletsRes, impRes, tixRes] = await Promise.allSettled([
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'orders')),
-        getDocs(collection(db, 'wallets')),
-        getDocs(collection(db, 'importedServices')),
-        getDocs(tixQuery),
-      ]);
-
-      // 1. Process Users
-      let activeU = 0;
-      let totalUsersCount = 0;
-      const uList: UserProfile[] = [];
-      if (usersRes.status === 'fulfilled') {
-        totalUsersCount = usersRes.value.size;
-        usersRes.value.forEach((d) => {
-          const u = d.data() as UserProfile;
-          uList.push(u);
-          if (u.status === 'active') activeU++;
-        });
-      }
-
-      // 2. Process Orders
-      let pendingO = 0;
-      let procO = 0;
-      let compO = 0;
-      let cancO = 0;
-      let sales = 0;
-      let totalOrdersCount = 0;
-      const oList: AdminOrderDoc[] = [];
-      if (ordersRes.status === 'fulfilled') {
-        totalOrdersCount = ordersRes.value.size;
-        ordersRes.value.forEach((d) => {
-          const o = { id: d.id, ...d.data() } as AdminOrderDoc;
-          oList.push(o);
-          if (o.status === 'Pending') pendingO++;
-          if (o.status === 'Processing') procO++;
-          if (o.status === 'Completed') compO++;
-          if (o.status === 'Cancelled' || o.status === 'Failed') cancO++;
-          sales += o.totalAmount || 0;
-        });
-      }
-
-      // 3. Process Wallets
-      let totalBal = 0;
-      let totalDep = 0;
-      if (walletsRes.status === 'fulfilled') {
-        walletsRes.value.forEach((d) => {
-          const w = d.data();
-          totalBal += w.availableBalance || 0;
-          totalDep += w.totalDeposits || 0;
-        });
-      }
-
-      // 4. Process Pending Imported Services
-      let pImp = 0;
-      if (impRes.status === 'fulfilled') {
-        impRes.value.forEach((d) => {
-          if (d.data().status === 'Pending') pImp++;
-        });
-      }
-      setPendingApprovalsCount(pImp);
-
-      // 5. Process Tickets
-      const tList: AdminSupportTicket[] = [];
-      if (tixRes.status === 'fulfilled') {
-        tixRes.value.forEach((d) => {
-          const t = { id: d.id, ...d.data() } as AdminSupportTicket;
-          if (t.status === 'Open' || t.status === 'In Progress') {
-            tList.push(t);
-          }
-        });
-      }
-      setPendingTickets(tList);
-
-      setStats({
-        totalUsers: totalUsersCount,
-        activeUsers: activeU,
-        totalOrders: totalOrdersCount,
-        pendingOrders: pendingO,
-        processingOrders: procO,
-        completedOrders: compO,
-        cancelledOrders: cancO,
-        totalDeposits: totalDep,
-        totalWalletBalance: totalBal,
-        totalSales: sales,
-      });
-
-      // Sort recent orders & users
-      oList.sort((a, b) => {
-        const tA = (a.createdAt as any)?.seconds || 0;
-        const tB = (b.createdAt as any)?.seconds || 0;
-        return tB - tA;
-      });
-      setRecentOrders(oList.slice(0, 5));
-
-      uList.sort((a, b) => {
-        const tA = (a.createdAt as any)?.seconds || 0;
-        const tB = (b.createdAt as any)?.seconds || 0;
-        return tB - tA;
-      });
-      setRecentUsers(uList.slice(0, 5));
+      const overview = await fetchAdminOverviewMetrics();
+      setStats(overview.stats);
+      setRecentOrders(overview.recentOrders);
+      setRecentUsers(overview.recentUsers);
+      setPendingApprovalsCount(overview.pendingApprovalsCount);
+      setPendingTickets(overview.pendingTickets);
     } catch (err) {
       console.error('Error fetching admin dashboard overview data:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchOverviewData();
-  }, []);
+    void fetchOverviewData();
+
+    const handleSync = () => {
+      void fetchOverviewData();
+    };
+    window.addEventListener('vault:wallet-updated', handleSync);
+    window.addEventListener('focus', handleSync);
+    return () => {
+      window.removeEventListener('vault:wallet-updated', handleSync);
+      window.removeEventListener('focus', handleSync);
+    };
+  }, [fetchOverviewData]);
 
   const statCards = [
     { label: 'Total Users', value: stats.totalUsers, icon: Users, color: 'text-blue-400', border: 'border-blue-500/20' },

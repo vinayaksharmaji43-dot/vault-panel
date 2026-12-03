@@ -91,6 +91,27 @@ export function calculateServicePricing(
 }
 
 /**
+ * Calculate per-1,000 units rates for an INR-denominated provider (e.g. PrimeSMM).
+ */
+export function calculateServicePricingFromINR(
+  providerRateINR: number
+): ServicePricingPer1000 {
+  const safeRateINR = Math.max(0, Number(providerRateINR) || 0);
+  const providerCostPer1000INR = ceilTo2Decimals(safeRateINR);
+  const sellingPricePer1000INR = ceilTo2Decimals(providerCostPer1000INR * MARKUP_MULTIPLIER);
+  const profitPer1000INR = roundTo2Decimals(sellingPricePer1000INR - providerCostPer1000INR);
+
+  return {
+    providerRateUSD: 0,
+    exchangeRate: 1,
+    providerCostPer1000INR,
+    sellingPricePer1000INR,
+    profitPer1000INR,
+    markupPercent: MARKUP_PERCENT,
+  };
+}
+
+/**
  * Calculate order pricing for a specific customer requested quantity.
  *
  * Rule:

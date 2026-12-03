@@ -17,18 +17,13 @@ import {
   X,
   ExternalLink,
   Plus,
-  Sparkles,
-  MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
-import { fetchMySubscriptionOrders } from '../../lib/subscriptionsApi';
 
 const NAV_ITEMS = [
   { label: 'Overview', to: '/dashboard', icon: LayoutDashboard, end: true },
-  { label: 'Digital Subscriptions', to: '/dashboard/subscriptions', icon: Sparkles },
-  { label: 'Subscription Orders', to: '/dashboard/subscription-orders', icon: MessageSquare },
   { label: 'All Services', to: '/dashboard/services', icon: Layers },
   { label: 'New Order', to: '/dashboard/new-order', icon: PlusCircle },
   { label: 'My Orders', to: '/dashboard/orders', icon: ClipboardList },
@@ -47,7 +42,6 @@ export const DashboardLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [walletCurrency, setWalletCurrency] = useState('INR');
-  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   const isOverviewPage =
     location.pathname === '/dashboard' || location.pathname === '/dashboard/';
@@ -60,13 +54,6 @@ export const DashboardLayout: React.FC = () => {
       setWalletCurrency(wallet.currency || 'INR');
     } catch {
       // keep existing value on transient network errors
-    }
-    try {
-      const subOrders = await fetchMySubscriptionOrders();
-      const unread = subOrders.reduce((acc, o) => acc + Number(o.unread_customer_count || 0), 0);
-      setUnreadChatCount(unread);
-    } catch {
-      // ignore if subscriptions schema not migrated yet
     }
   }, [user]);
 
@@ -122,11 +109,6 @@ export const DashboardLayout: React.FC = () => {
           >
             <Icon className="w-4 h-4 flex-shrink-0" />
             <span className="flex-1 truncate">{item.label}</span>
-            {item.to === '/dashboard/subscription-orders' && unreadChatCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-extrabold">
-                {unreadChatCount}
-              </span>
-            )}
           </NavLink>
         );
       })}

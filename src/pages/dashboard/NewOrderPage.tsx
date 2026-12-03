@@ -44,6 +44,7 @@ export const NewOrderPage: React.FC = () => {
   const [loading, setLoading] = useState(!initialCached);
   const [submitting, setSubmitting] = useState(false);
 
+  const [selectedServer, setSelectedServer] = useState<'All' | 'PrimeSMM' | 'NotPanel'>('All');
   const [selectedCategory, setSelectedCategory] = useState(initialPre?.category || '');
   const [selectedServiceId, setSelectedServiceId] = useState(initialPre?.id || '');
   const [target, setTarget] = useState('');
@@ -121,15 +122,24 @@ export const NewOrderPage: React.FC = () => {
     };
   }, [user, preselectedId]);
 
+  const serverScopedServices = useMemo(() => {
+    if (selectedServer === 'All') return services;
+    return services.filter((s) => {
+      const isPrimeSmm =
+        s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+      return selectedServer === 'PrimeSMM' ? isPrimeSmm : !isPrimeSmm;
+    });
+  }, [services, selectedServer]);
+
   const categoryStats = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of services) {
+    for (const s of serverScopedServices) {
       counts.set(s.category, (counts.get(s.category) || 0) + 1);
     }
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [services]);
+  }, [serverScopedServices]);
 
   const topQuickPlatforms = useMemo(() => categoryStats.slice(0, 8), [categoryStats]);
 
@@ -141,7 +151,7 @@ export const NewOrderPage: React.FC = () => {
 
   const categoryServices = useMemo(() => {
     const q = serviceSearch.trim().toLowerCase();
-    return services.filter((s) => {
+    return serverScopedServices.filter((s) => {
       if (s.category !== selectedCategory) return false;
       if (!q) return true;
       return (
@@ -150,10 +160,10 @@ export const NewOrderPage: React.FC = () => {
         (s.externalServiceId || '').toLowerCase().includes(q)
       );
     });
-  }, [services, selectedCategory, serviceSearch]);
+  }, [serverScopedServices, selectedCategory, serviceSearch]);
 
   const visibleServiceOptions = useMemo(
-    () => categoryServices.slice(0, 100),
+    () => categoryServices.slice(0, 200),
     [categoryServices]
   );
 
@@ -177,12 +187,33 @@ export const NewOrderPage: React.FC = () => {
 
   const estimatedTotal = orderPricing ? orderPricing.sellingPrice : 0;
 
+  const handleServerChange = (srv: 'All' | 'PrimeSMM' | 'NotPanel') => {
+    setSelectedServer(srv);
+    setPlatformOpen(false);
+    setServiceOpen(false);
+    setPlatformSearch('');
+    setServiceSearch('');
+    const pool =
+      srv === 'All'
+        ? services
+        : services.filter((s) => {
+            const isPrime = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+            return srv === 'PrimeSMM' ? isPrime : !isPrime;
+          });
+    const first = pool.find((s) => s.category === selectedCategory) || pool[0];
+    if (first) {
+      setSelectedCategory(first.category);
+      setSelectedServiceId(first.id);
+      setQuantity(String(first.minQuantity));
+    }
+  };
+
   const handleCategoryChange = (cat: string) => {
     setSelectedCategory(cat);
     setPlatformOpen(false);
     setPlatformSearch('');
     setServiceSearch('');
-    const first = services.find((s) => s.category === cat);
+    const first = serverScopedServices.find((s) => s.category === cat);
     if (first) {
       setSelectedServiceId(first.id);
       setQuantity(String(first.minQuantity));
@@ -342,6 +373,39 @@ export const NewOrderPage: React.FC = () => {
         onSubmit={handleConfirmOrder}
         className="rounded-2xl bg-slate-900/70 border border-slate-800 p-6 sm:p-8 space-y-6"
       >
+        {/* API Server Switcher */}
+        <div className="space-y-2">
+          <label className="block text-xs font-semibold text-slate-300">
+            API Server
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {(['All', 'PrimeSMM', 'NotPanel'] as const).map((srv) => {
+              const count =
+                srv === 'All'
+                  ? services.length
+                  : services.filter((s) => {
+                      const isPrime =
+                        s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+                      return srv === 'PrimeSMM' ? isPrime : !isPrime;
+                    }).length;
+              return (
+                <button
+                  key={srv}
+                  type="button"
+                  onClick={() => handleServerChange(srv)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                    selectedServer === srv
+                      ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white border-cyan-400/50'
+                      : 'bg-slate-950/80 text-slate-300 hover:text-white border-slate-800'
+                  }`}
+                >
+                  {srv === 'All' ? 'All Servers' : srv} ({count.toLocaleString()})
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Quick Popular Platforms Bar */}
         <div className="space-y-2">
           <label className="block text-xs font-semibold text-slate-300">
@@ -522,9 +586,9 @@ export const NewOrderPage: React.FC = () => {
                     className="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-xs text-white placeholder-slate-500 focus:outline-none"
                   />
                 </div>
-                {categoryServices.length > 100 && (
+                {categoryServices.length > 200 && (
                   <div className="text-[10px] text-slate-400 px-1">
-                    Showing top 100 of {categoryServices.length.toLocaleString()} services — type keywords to narrow results.
+                    Showing top 200 of {categoryServices.length.toLocaleString()} services — type keywords to narrow results.
                   </div>
                 )}
               </div>

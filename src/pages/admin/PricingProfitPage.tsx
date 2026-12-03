@@ -11,10 +11,9 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate } from '../../lib/formatters';
+import { fetchAllOrdersForAdmin } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { PlatformLogo } from '../../components/PlatformLogo';
 import {
@@ -42,15 +41,6 @@ interface PricingRow extends ServiceDoc {
 
 const PAGE_SIZE = 50;
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error('Operation timed out')), ms)
-    ),
-  ]);
-}
-
 export const PricingProfitPage: React.FC = () => {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -76,7 +66,7 @@ export const PricingProfitPage: React.FC = () => {
   const fetchPricingData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const [config, allServices, diag, oSnap] = await Promise.all([
+      const [config, allServices, diag, allOrders] = await Promise.all([
         getPricingConfig().catch(
           () =>
             ({
@@ -87,7 +77,7 @@ export const PricingProfitPage: React.FC = () => {
         ),
         fetchAllAdminServices({ forceRefresh }),
         fetchAdminSyncDiagnostics().catch(() => null),
-        withTimeout(getDocs(collection(db, 'orders')), 2500).catch(() => null),
+        fetchAllOrdersForAdmin().catch(() => []),
       ]);
 
       const activeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
@@ -114,9 +104,8 @@ export const PricingProfitPage: React.FC = () => {
       let rev = 0;
       let cost = 0;
       let ref = 0;
-      oSnap?.forEach((d) => {
-        const o = d.data();
-        if (o.status === 'Completed' || o.status === 'Processing') {
+      for (const o of allOrders) {
+        if (o.status === 'Completed' || o.status === 'Processing' || o.status === 'Pending') {
           rev += o.totalAmount || 0;
           const pCost =
             typeof o.providerCost === 'number' && o.providerCost > 0
@@ -126,7 +115,7 @@ export const PricingProfitPage: React.FC = () => {
         } else if (o.status === 'Refunded') {
           ref += o.totalAmount || 0;
         }
-      });
+      }
 
       setTotalRevenue(rev);
       setTotalProviderCosts(cost);
@@ -247,14 +236,14 @@ export const PricingProfitPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-2xl font-bold text-white tracking-tight">
-              Centralized NotPanel Pricing & Diagnostics
+              Centralized Provider Pricing &amp; Diagnostics
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
               {services.length.toLocaleString()} Services · {platformOptions.length} Platforms
             </span>
           </div>
           <p className="text-sm text-slate-400 mt-1">
-            Full-catalog NotPanel rate conversion, markup rules, and live integration diagnostics.
+            Full-catalog provider rate conversion (NotPanel USD &amp; PrimeSMM INR), markup rules, and live integration diagnostics.
           </p>
         </div>
 
@@ -273,7 +262,7 @@ export const PricingProfitPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-cyan-300 font-bold text-sm">
             <Activity className="w-4 h-4" />
-            <span>NotPanel API Integration Diagnostics</span>
+            <span>Upstream API Integration Diagnostics</span>
           </div>
           <div className="flex items-center gap-2">
             {lastSyncedAt && (
@@ -297,7 +286,7 @@ export const PricingProfitPage: React.FC = () => {
 
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-            <div className="text-[11px] text-slate-400">Received from NotPanel</div>
+            <div className="text-[11px] text-slate-400">Received from Providers</div>
             <div className="text-lg font-extrabold text-white mt-0.5 font-mono">
               {(diagnostics?.totalFromProvider ?? services.length).toLocaleString()}
             </div>
@@ -471,8 +460,8 @@ export const PricingProfitPage: React.FC = () => {
               <tr className="border-b border-slate-800 bg-slate-950/40 text-xs font-semibold uppercase tracking-wider text-slate-400">
                 <th className="px-5 py-3.5">Service</th>
                 <th className="px-5 py-3.5">Platform</th>
-                <th className="px-5 py-3.5 font-mono">NotPanel ID</th>
-                <th className="px-5 py-3.5 font-mono">Rate (USD / 1K)</th>
+                <th className="px-5 py-3.5 font-mono">Provider ID</th>
+                <th className="px-5 py-3.5 font-mono">Base Rate / 1K</th>
                 <th className="px-5 py-3.5 font-mono">Provider Cost (INR)</th>
                 <th className="px-5 py-3.5 font-mono text-emerald-400">Selling Price (INR)</th>
                 <th className="px-5 py-3.5 font-mono text-amber-400">Profit</th>
@@ -511,7 +500,11 @@ export const PricingProfitPage: React.FC = () => {
                       {s.externalServiceId || '—'}
                     </td>
                     <td className="px-5 py-3.5 font-mono text-slate-300 text-xs">
-                      {s.providerRateUSD !== undefined ? `$${s.providerRateUSD.toFixed(4)}` : '—'}
+                      {s.providerCurrency === 'INR'
+                        ? `₹${s.providerCost.toFixed(2)} INR`
+                        : s.providerRateUSD !== undefined
+                        ? `$${s.providerRateUSD.toFixed(4)} USD`
+                        : '—'}
                     </td>
                     <td className="px-5 py-3.5 font-mono text-slate-300 text-xs">
                       {formatCurrency(s.providerCost, 'INR')}

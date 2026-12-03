@@ -6,7 +6,10 @@ import {
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
 } from '../lib/pricingCore';
-import { syncFullNotPanelCatalog } from '../lib/notpanelSync';
+import {
+  syncAllProviderCatalogs,
+  syncFullNotPanelCatalog,
+} from '../lib/notpanelSync';
 import {
   checkFamPayHealth,
   createFamPayDeposit,
@@ -17,11 +20,6 @@ import {
   type FamPayEnv,
 } from '../lib/famappGateway';
 import { createOrderWithSupabaseWallet } from '../lib/orderEngine';
-import {
-  dispatchSubscriptionRoute,
-  parseFileFromRequest,
-} from '../lib/subscriptionsRouter';
-import type { SubscriptionCaller } from '../lib/subscriptionsEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -33,6 +31,8 @@ export interface Env {
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   PROVIDER_API_URL?: string;
   PROVIDER_API_KEY?: string;
+  PROVIDER2_API_URL?: string;
+  PROVIDER2_API_KEY?: string;
   FAMPAY_API_URL?: string;
   FAMPAY_API_KEY?: string;
   SUPABASE_URL?: string;
@@ -432,6 +432,8 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
         supabaseKey,
         providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
         providerApiKey: env.PROVIDER_API_KEY || '',
+        provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+        provider2ApiKey: env.PROVIDER2_API_KEY || '',
       },
       {
         userId: verified.uid,
@@ -734,13 +736,32 @@ async function handleAdminVerify(request: Request, env: Env): Promise<Response> 
 }
 
 async function handleProviderProxy(request: Request, env: Env, action: string): Promise<Response> {
-  const apiUrl = env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
-  const apiKey = env.PROVIDER_API_KEY;
+  const url = new URL(request.url);
+  const body =
+    action === 'add' ? ((await request.json().catch(() => null)) as any) : null;
+  const rawProvider = String(
+    url.searchParams.get('provider') || body?.provider || 'notpanel'
+  )
+    .trim()
+    .toLowerCase();
+  const isPrimeSmm =
+    rawProvider === 'primesmm' ||
+    rawProvider === 'prov_primesmm_v2' ||
+    rawProvider === 'provider2';
+
+  const apiUrl = isPrimeSmm
+    ? env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2'
+    : env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
+  const apiKey = isPrimeSmm ? env.PROVIDER2_API_KEY : env.PROVIDER_API_KEY;
   if (!apiKey) {
-    return jsonResponse({ error: 'PROVIDER_API_KEY secret is not configured on the server' }, 503);
+    return jsonResponse(
+      {
+        error: `${isPrimeSmm ? 'PROVIDER2_API_KEY' : 'PROVIDER_API_KEY'} secret is not configured on the server`,
+      },
+      503
+    );
   }
 
-  const url = new URL(request.url);
   const params = new URLSearchParams();
   params.set('key', apiKey);
   params.set('action', action);
@@ -754,7 +775,6 @@ async function handleProviderProxy(request: Request, env: Env, action: string): 
     params.set('order', orderId);
   } else if (action === 'add') {
     if (request.method !== 'POST') return jsonResponse({ error: 'POST required for add order' }, 405);
-    const body = (await request.json().catch(() => null)) as any;
     if (!body || !body.service || !body.link || !body.quantity) {
       return jsonResponse({ error: 'Missing required order fields: service, link, quantity' }, 400);
     }
@@ -809,8 +829,9 @@ async function handleCatalogSync(request: Request, env: Env): Promise<Response> 
   }
 
   const apiKey = env.PROVIDER_API_KEY;
-  if (!apiKey) {
-    return jsonResponse({ error: 'PROVIDER_API_KEY secret is not configured on the server' }, 503);
+  const api2Key = env.PROVIDER2_API_KEY;
+  if (!apiKey && !api2Key) {
+    return jsonResponse({ error: 'No upstream provider API key secret is configured on the server' }, 503);
   }
 
   const supabaseUrl = env.SUPABASE_URL || '';
@@ -819,16 +840,29 @@ async function handleCatalogSync(request: Request, env: Env): Promise<Response> 
     return jsonResponse({ error: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/ANON_KEY are required' }, 503);
   }
 
-  const result = await syncFullNotPanelCatalog({
-    providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
-    providerApiKey: apiKey,
-    supabaseUrl,
-    supabaseKey,
-  });
+  const url = new URL(request.url);
+  const targetProvider = url.searchParams.get('provider') || 'all';
+  const result =
+    targetProvider === 'notpanel'
+      ? await syncFullNotPanelCatalog({
+          providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+          providerApiKey: apiKey || '',
+          supabaseUrl,
+          supabaseKey,
+        })
+      : await syncAllProviderCatalogs({
+          providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+          providerApiKey: apiKey || '',
+          provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+          provider2ApiKey: api2Key || '',
+          supabaseUrl,
+          supabaseKey,
+          onlyProvider: targetProvider === 'primesmm' ? 'primesmm' : undefined,
+        });
 
   return jsonResponse({
     ...result,
-    message: `Synchronized ${result.totalSavedInDb} services across ${result.totalPlatformsDetected} platforms from NotPanel.`,
+    message: `Synchronized ${result.totalSavedInDb} services across ${result.totalPlatformsDetected} platforms from upstream API servers.`,
   });
 }
 
@@ -857,10 +891,12 @@ async function handlePricingSync(request: Request, env: Env): Promise<Response> 
   await verifyAdminCaller(request, env);
 
   // If Supabase is configured on Worker, run full catalog sync first
-  if (env.PROVIDER_API_KEY && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
-    const syncRes = await syncFullNotPanelCatalog({
+  if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
+    const syncRes = await syncAllProviderCatalogs({
       providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
-      providerApiKey: env.PROVIDER_API_KEY,
+      providerApiKey: env.PROVIDER_API_KEY || '',
+      provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+      provider2ApiKey: env.PROVIDER2_API_KEY || '',
       supabaseUrl: env.SUPABASE_URL,
       supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '',
     });
@@ -1209,56 +1245,6 @@ async function handlePaymentsRoute(
   return jsonResponse({ status: 'error', error: 'Payment route not found' }, 404);
 }
 
-async function resolveSubscriptionCaller(
-  request: Request,
-  env: Env
-): Promise<SubscriptionCaller> {
-  const authHeader = request.headers.get('Authorization') || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!token) {
-    throw new Error('Authentication required');
-  }
-  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
-  const verified = await verifyFirebaseIdToken(token, projectId);
-
-  const superAdmins = ['vinayaksharmaji43@gmail.com'];
-  if (verified.email && superAdmins.includes(verified.email.toLowerCase())) {
-    return {
-      uid: verified.uid,
-      email: verified.email,
-      name: verified.name,
-      isAdmin: true,
-      role: 'super_admin',
-    };
-  }
-
-  let role = 'user';
-  if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    try {
-      const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
-      const userRes = await firestoreRequest(projectId, saToken, `/users/${verified.uid}`);
-      if (userRes.ok) {
-        const userDoc = (await userRes.json()) as { fields?: Record<string, FirestoreValue> };
-        const status = String(readFirestoreValue(userDoc.fields?.status) || 'active');
-        if (status === 'suspended') {
-          throw new Error('Account is suspended');
-        }
-        role = String(readFirestoreValue(userDoc.fields?.role) || 'user');
-      }
-    } catch (err) {
-      if ((err as Error)?.message === 'Account is suspended') throw err;
-    }
-  }
-
-  return {
-    uid: verified.uid,
-    email: verified.email,
-    name: verified.name,
-    isAdmin: ['admin', 'super_admin', 'support'].includes(role),
-    role,
-  };
-}
-
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -1272,24 +1258,6 @@ export default {
           'access-control-allow-headers': 'Content-Type, Authorization',
         },
       });
-    }
-
-    if (url.pathname.startsWith('/api/subscriptions/')) {
-      const result = await dispatchSubscriptionRoute({
-        method: request.method,
-        pathname: url.pathname,
-        searchParams: url.searchParams,
-        env: {
-          supabaseUrl: env.SUPABASE_URL,
-          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
-          supabaseJwtSecret: env.SUPABASE_JWT_SECRET,
-        },
-        readJsonBody: async () =>
-          ((await request.json().catch(() => ({}))) as Record<string, unknown>) || {},
-        readFilePayload: () => parseFileFromRequest(request),
-        authenticateCaller: () => resolveSubscriptionCaller(request, env),
-      });
-      return jsonResponse(result.body, result.statusCode);
     }
 
     if (url.pathname.startsWith('/api/payments/')) {
@@ -1370,7 +1338,7 @@ export default {
         method: 'POST',
         headers: { 'X-Scheduled-Worker': 'true' },
       });
-      if (env.PROVIDER_API_KEY && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
+      if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
         ctx.waitUntil(handleCatalogSync(mockReq, env).catch((err) => console.error('[Cron] Catalog sync error:', err)));
       } else if (env.FIREBASE_SERVICE_ACCOUNT_JSON && env.PROVIDER_API_KEY) {
         ctx.waitUntil(handlePricingSync(mockReq, env).catch((err) => console.error('[Cron] Rate sync error:', err)));

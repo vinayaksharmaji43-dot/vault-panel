@@ -7,7 +7,10 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { syncFullNotPanelCatalog } from './src/lib/notpanelSync.ts';
+import {
+  syncAllProviderCatalogs,
+  syncFullNotPanelCatalog,
+} from './src/lib/notpanelSync.ts';
 import {
   checkFamPayHealth,
   createFamPayDeposit,
@@ -17,10 +20,6 @@ import {
   verifyFamPayDeposit,
 } from './src/lib/famappGateway.ts';
 import { createOrderWithSupabaseWallet } from './src/lib/orderEngine.ts';
-import {
-  dispatchSubscriptionRoute,
-  parseFileFromJsonOrBody,
-} from './src/lib/subscriptionsRouter.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -50,6 +49,8 @@ const PORT = Number(process.env.PORT || 3000);
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
 const PROVIDER_API_URL = process.env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
 const PROVIDER_API_KEY = process.env.PROVIDER_API_KEY || '';
+const PROVIDER2_API_URL = process.env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2';
+const PROVIDER2_API_KEY = process.env.PROVIDER2_API_KEY || '';
 const FAMPAY_API_URL = process.env.FAMPAY_API_URL || 'https://famapp.nobelots.cv';
 const FAMPAY_API_KEY = process.env.FAMPAY_API_KEY || '';
 const FIREBASE_PROJECT_ID =
@@ -154,13 +155,40 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+function resolveUpstreamProvider(reqUrl, parsedBody) {
+  const raw = String(
+    reqUrl.searchParams.get('provider') || parsedBody?.provider || 'notpanel'
+  )
+    .trim()
+    .toLowerCase();
+  if (raw === 'primesmm' || raw === 'prov_primesmm_v2' || raw === 'provider2') {
+    return {
+      key: 'primesmm',
+      apiUrl: PROVIDER2_API_URL,
+      apiKey: PROVIDER2_API_KEY,
+      envVarName: 'PROVIDER2_API_KEY',
+    };
+  }
+  return {
+    key: 'notpanel',
+    apiUrl: PROVIDER_API_URL,
+    apiKey: PROVIDER_API_KEY,
+    envVarName: 'PROVIDER_API_KEY',
+  };
+}
+
 async function proxyProvider(action, reqUrl, bodyText) {
-  if (!PROVIDER_API_KEY) {
-    return { status: 503, data: { error: 'PROVIDER_API_KEY is not configured on the server' } };
+  const parsed = bodyText ? JSON.parse(bodyText) : {};
+  const provider = resolveUpstreamProvider(reqUrl, parsed);
+  if (!provider.apiKey) {
+    return {
+      status: 503,
+      data: { error: `${provider.envVarName} is not configured on the server` },
+    };
   }
 
   const params = new URLSearchParams();
-  params.set('key', PROVIDER_API_KEY);
+  params.set('key', provider.apiKey);
   params.set('action', action);
 
   if (action === 'services') {
@@ -171,7 +199,6 @@ async function proxyProvider(action, reqUrl, bodyText) {
     if (!order) return { status: 400, data: { error: 'Order ID is required' } };
     params.set('order', order);
   } else if (action === 'add') {
-    const parsed = JSON.parse(bodyText || '{}');
     if (!parsed.service || !parsed.link || !parsed.quantity) {
       return { status: 400, data: { error: 'Missing required order fields: service, link, quantity' } };
     }
@@ -182,7 +209,7 @@ async function proxyProvider(action, reqUrl, bodyText) {
     if (parsed.comments) params.set('comments', String(parsed.comments));
   }
 
-  const upstreamRes = await fetch(PROVIDER_API_URL, {
+  const upstreamRes = await fetch(provider.apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: params.toString(),
@@ -203,44 +230,6 @@ const server = http.createServer(async (req, res) => {
         'access-control-allow-headers': 'Content-Type, Authorization',
       });
       return res.end();
-    }
-
-    if (pathname.startsWith('/api/subscriptions/')) {
-      let cachedBodyText = null;
-      const getBodyText = async () => {
-        if (cachedBodyText === null) {
-          cachedBodyText = await readBody(req);
-        }
-        return cachedBodyText;
-      };
-      const result = await dispatchSubscriptionRoute({
-        method: req.method || 'GET',
-        pathname,
-        searchParams: reqUrl.searchParams,
-        env: {
-          supabaseUrl: SUPABASE_URL,
-          supabaseKey: SUPABASE_KEY,
-          supabaseJwtSecret: SUPABASE_JWT_SECRET,
-        },
-        readJsonBody: async () => {
-          const txt = await getBodyText();
-          return txt ? JSON.parse(txt) : {};
-        },
-        readFilePayload: async () => parseFileFromJsonOrBody(await getBodyText()),
-        authenticateCaller: async () => {
-          const verified = await verifyNodeFirebaseToken(req);
-          const isSuperAdmin =
-            verified.email && verified.email.toLowerCase() === 'vinayaksharmaji43@gmail.com';
-          return {
-            uid: verified.uid,
-            email: verified.email,
-            name: verified.name,
-            isAdmin: Boolean(isSuperAdmin),
-            role: isSuperAdmin ? 'super_admin' : 'user',
-          };
-        },
-      });
-      return sendJson(res, result.statusCode, result.body);
     }
 
     if (pathname === '/api/health') {
@@ -338,6 +327,8 @@ const server = http.createServer(async (req, res) => {
           supabaseKey: SUPABASE_KEY,
           providerApiUrl: PROVIDER_API_URL,
           providerApiKey: PROVIDER_API_KEY,
+          provider2ApiUrl: PROVIDER2_API_URL,
+          provider2ApiKey: PROVIDER2_API_KEY,
         },
         {
           userId: verified.uid,
@@ -376,12 +367,24 @@ const server = http.createServer(async (req, res) => {
       (pathname === '/api/catalog/sync' || pathname === '/api/pricing/sync') &&
       req.method === 'POST'
     ) {
-      const syncRes = await syncFullNotPanelCatalog({
-        providerApiUrl: PROVIDER_API_URL,
-        providerApiKey: PROVIDER_API_KEY,
-        supabaseUrl: SUPABASE_URL,
-        supabaseKey: SUPABASE_KEY,
-      });
+      const targetProvider = reqUrl.searchParams.get('provider') || 'all';
+      const syncRes =
+        targetProvider === 'notpanel'
+          ? await syncFullNotPanelCatalog({
+              providerApiUrl: PROVIDER_API_URL,
+              providerApiKey: PROVIDER_API_KEY,
+              supabaseUrl: SUPABASE_URL,
+              supabaseKey: SUPABASE_KEY,
+            })
+          : await syncAllProviderCatalogs({
+              providerApiUrl: PROVIDER_API_URL,
+              providerApiKey: PROVIDER_API_KEY,
+              provider2ApiUrl: PROVIDER2_API_URL,
+              provider2ApiKey: PROVIDER2_API_KEY,
+              supabaseUrl: SUPABASE_URL,
+              supabaseKey: SUPABASE_KEY,
+              onlyProvider: targetProvider === 'primesmm' ? 'primesmm' : undefined,
+            });
       return sendJson(res, 200, {
         ...syncRes,
         message: `Synchronized ${syncRes.totalFromProvider} services across ${syncRes.totalPlatformsDetected} platforms.`,
@@ -428,11 +431,13 @@ server.listen(PORT, () => {
 });
 
 // Automatic periodic catalog & rate sync (every 60 minutes)
-if (PROVIDER_API_KEY && SUPABASE_URL && SUPABASE_KEY) {
+if ((PROVIDER_API_KEY || PROVIDER2_API_KEY) && SUPABASE_URL && SUPABASE_KEY) {
   setInterval(() => {
-    syncFullNotPanelCatalog({
+    syncAllProviderCatalogs({
       providerApiUrl: PROVIDER_API_URL,
       providerApiKey: PROVIDER_API_KEY,
+      provider2ApiUrl: PROVIDER2_API_URL,
+      provider2ApiKey: PROVIDER2_API_KEY,
       supabaseUrl: SUPABASE_URL,
       supabaseKey: SUPABASE_KEY,
     })

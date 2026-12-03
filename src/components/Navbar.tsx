@@ -32,7 +32,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const navLinks: Array<{ label: string; href?: string; to?: string }> = [
     { label: 'Home', href: '#home' },
     { label: 'Services', href: '#services' },
-    { label: 'Digital Subscriptions', to: '/subscriptions' },
     { label: 'How It Works', href: '#how-it-works' },
     { label: 'About', href: '#about' },
   ];

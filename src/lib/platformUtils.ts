@@ -138,16 +138,82 @@ const PLATFORM_DISPLAY_MAP: Record<string, string> = {
   'potato-chat': 'Potato Chat',
 };
 
+const PLATFORM_KEYWORD_RULES: Array<[RegExp, string]> = [
+  [/\binstagram\b|\big\b|\breels?\b|\bigtv\b/i, 'instagram'],
+  [/\byoutube\b|\byt\b|\bshorts?\b/i, 'youtube'],
+  [/\btelegram\b|\btg\b/i, 'telegram'],
+  [/\btiktok\b|\bfyp\b/i, 'tiktok'],
+  [/\bfacebook\b|\bfb\b/i, 'facebook'],
+  [/\btwitter\b|\btweets?\b|\bx\.com\b/i, 'twitter-x'],
+  [/\bwhatsapp\b/i, 'whatsapp'],
+  [/\bspotify\b/i, 'spotify'],
+  [/\bdiscord\b/i, 'discord'],
+  [/\btwitch\b/i, 'twitch'],
+  [/\bsnapchat\b/i, 'snapchat'],
+  [/\blinkedin\b/i, 'linkedin'],
+  [/\breddit\b/i, 'reddit'],
+  [/\bpinterest\b/i, 'pinterest'],
+  [/\bthreads\b/i, 'threads'],
+  [/\bsoundcloud\b/i, 'soundcloud'],
+  [/\bkick\b/i, 'kick'],
+  [/\brumble\b/i, 'rumble'],
+  [/\broblox\b/i, 'roblox'],
+  [/\bwebsite\s*traffic\b|\bweb\s*traffic\b/i, 'website-traffic'],
+  [/\bseo\b/i, 'seo'],
+  [/\bgoogle\s*reviews?\b/i, 'google-reviews'],
+  [/\bgoogle\s*maps?\b/i, 'google-maps'],
+  [/\bgoogle\s*play\b/i, 'google-play'],
+  [/\bapp\s*store\b/i, 'app-store'],
+  [/\btrustpilot\b/i, 'trustpilot'],
+  [/\bapple\s*music\b/i, 'apple-music'],
+  [/\bjiosaavn\b/i, 'jiosaavn'],
+  [/\bimdb\b/i, 'imdb'],
+  [/\bamazon\b/i, 'amazon'],
+  [/\bquora\b/i, 'quora'],
+  [/\bmedium\b/i, 'medium'],
+  [/\bgithub\b/i, 'github'],
+  [/\bvimeo\b/i, 'vimeo'],
+  [/\bdailymotion\b/i, 'dailymotion'],
+  [/\bvk\b/i, 'vk'],
+  [/\blikee\b/i, 'likee'],
+  [/\bkwai\b/i, 'kwai'],
+  [/\bclubhouse\b/i, 'clubhouse'],
+  [/\btumblr\b/i, 'tumblr'],
+  [/\bsteam\b/i, 'steam'],
+  [/\bonlyfans\b/i, 'onlyfans'],
+  [/\bfansly\b/i, 'fansly'],
+  [/\bcoinmarketcap\b/i, 'coinmarketcap'],
+  [/\bcoingecko\b/i, 'coingecko'],
+];
+
+/**
+ * Infer a platform slug from category/service name when an upstream provider
+ * (such as PrimeSMM) does not emit an explicit `platform` field.
+ */
+export function detectPlatformSlugFromText(
+  category?: string | null,
+  name?: string | null
+): string {
+  const combined = `${category || ''} ${name || ''}`.trim();
+  if (!combined) return 'other';
+  for (const [pattern, slug] of PLATFORM_KEYWORD_RULES) {
+    if (pattern.test(combined)) {
+      return slug;
+    }
+  }
+  return 'other';
+}
+
 /**
  * Dynamically format any NotPanel platform slug into a clean display name.
  * Unknown future slugs are automatically Title-Cased without needing code changes.
  */
 export function formatPlatformName(platformSlug?: string, fallbackCategory?: string): string {
   const raw = (platformSlug || '').trim().toLowerCase();
-  if (raw && PLATFORM_DISPLAY_MAP[raw]) {
+  if (raw && raw !== 'other' && PLATFORM_DISPLAY_MAP[raw]) {
     return PLATFORM_DISPLAY_MAP[raw];
   }
-  if (raw) {
+  if (raw && raw !== 'other') {
     return raw
       .split(/[-_]+/)
       .filter(Boolean)
@@ -159,16 +225,28 @@ export function formatPlatformName(platformSlug?: string, fallbackCategory?: str
 }
 
 /**
- * Build a clean description for a NotPanel service if no custom description exists.
+ * Build a clean description for a provider service if no custom description exists.
  */
 export function buildServiceDescription(service: {
-  category?: string;
+  category?: string | null;
   type?: string;
+  desc?: string | null;
   refill?: boolean;
   cancel?: boolean;
   dripfeed?: boolean;
   average_time_minutes?: number;
 }): string {
+  const rawDesc = (service.desc || '').replace(/\r\n/g, '\n').trim();
+  if (rawDesc) {
+    const compact = rawDesc
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .join(' • ');
+    if (compact.length > 0) {
+      return compact.length > 420 ? `${compact.slice(0, 417)}...` : compact;
+    }
+  }
   const parts: string[] = [];
   if (service.category) parts.push(service.category);
   if (service.type && service.type !== 'Default') parts.push(service.type);

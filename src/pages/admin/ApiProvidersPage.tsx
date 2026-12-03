@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Database,
   RotateCcw,
+  Download,
 } from 'lucide-react';
 import {
   getApiProviders,
@@ -20,6 +21,8 @@ import {
   testApiProviderConnection,
   type ApiProvider,
 } from '../../lib/supabaseDb';
+import { triggerServerCatalogSync } from '../../lib/servicesManager';
+import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
 
@@ -37,10 +40,12 @@ export const ApiProvidersPage: React.FC = () => {
 
   // Operation states
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [storageSource, setStorageSource] = useState<'supabase' | 'fallback'>('supabase');
 
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const fetchProviders = async () => {
@@ -185,6 +190,35 @@ export const ApiProvidersPage: React.FC = () => {
     }
   };
 
+  const handleSyncProvider = async (p: ApiProvider) => {
+    const isPrimeSmm =
+      p.api_url.includes('primesmm.org') || p.name.toLowerCase().includes('primesmm');
+    const isNotPanel =
+      p.api_url.includes('notpanel.com') || p.name.toLowerCase().includes('notpanel');
+    if (!isPrimeSmm && !isNotPanel) {
+      showToast('info', 'Direct server catalog sync is configured for NotPanel and PrimeSMM.');
+      return;
+    }
+
+    setSyncingId(p.id);
+    try {
+      const idToken = user ? await user.getIdToken().catch(() => undefined) : undefined;
+      const res = await triggerServerCatalogSync(
+        idToken,
+        isPrimeSmm ? 'primesmm' : 'notpanel'
+      );
+      if (res.serverSupported && res.success) {
+        showToast('success', res.message || `Synced services from "${p.name}".`);
+      } else {
+        showToast('warning', res.message || `Unable to sync "${p.name}" from this host.`);
+      }
+    } catch (err: any) {
+      showToast('error', `Sync failed for "${p.name}": ${err.message}`);
+    } finally {
+      setSyncingId(null);
+    }
+  };
+
   const handleDelete = async (id: string, name: string) => {
     if (!confirm(`Delete API Provider "${name}"? Historical logs will be preserved.`)) return;
     try {
@@ -311,14 +345,27 @@ export const ApiProvidersPage: React.FC = () => {
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
-                <button
-                  onClick={() => handleTestConnection(p)}
-                  disabled={testingId === p.id}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3 h-3 ${testingId === p.id ? 'animate-spin text-amber-400' : ''}`} />
-                  <span>{testingId === p.id ? 'Testing...' : 'Test Connection'}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => handleTestConnection(p)}
+                    disabled={testingId === p.id}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${testingId === p.id ? 'animate-spin text-amber-400' : ''}`} />
+                    <span>{testingId === p.id ? 'Testing...' : 'Test Connection'}</span>
+                  </button>
+                  {(p.api_url.includes('primesmm.org') || p.api_url.includes('notpanel.com')) && (
+                    <button
+                      onClick={() => handleSyncProvider(p)}
+                      disabled={syncingId === p.id}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/30 text-xs font-semibold text-indigo-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
+                      title={`Sync services from ${p.name}`}
+                    >
+                      <Download className={`w-3 h-3 ${syncingId === p.id ? 'animate-bounce text-cyan-300' : ''}`} />
+                      <span>{syncingId === p.id ? 'Syncing...' : 'Sync'}</span>
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-1">
                   <button

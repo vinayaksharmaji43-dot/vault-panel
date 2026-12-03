@@ -5,7 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { syncFullNotPanelCatalog } from '../src/lib/notpanelSync.ts';
+import { syncAllProviderCatalogs } from '../src/lib/notpanelSync.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -34,11 +34,13 @@ loadEnvFile(path.resolve(process.cwd(), '.dev.vars'));
 
 const providerApiUrl = process.env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
 const providerApiKey = process.env.PROVIDER_API_KEY || '';
+const provider2ApiUrl = process.env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2';
+const provider2ApiKey = process.env.PROVIDER2_API_KEY || '';
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
 
-if (!providerApiKey) {
-  console.error('ERROR: PROVIDER_API_KEY is missing in environment or .env');
+if (!providerApiKey && !provider2ApiKey) {
+  console.error('ERROR: PROVIDER_API_KEY or PROVIDER2_API_KEY is missing in environment or .env');
   process.exit(1);
 }
 if (!supabaseUrl || !supabaseKey) {
@@ -46,11 +48,13 @@ if (!supabaseUrl || !supabaseKey) {
   process.exit(1);
 }
 
-console.log('[Sync] Starting full NotPanel catalog sync...');
+console.log('[Sync] Starting full multi-provider catalog sync...');
 const start = Date.now();
-const result = await syncFullNotPanelCatalog({
+const result = await syncAllProviderCatalogs({
   providerApiUrl,
   providerApiKey,
+  provider2ApiUrl,
+  provider2ApiKey,
   supabaseUrl,
   supabaseKey,
 });

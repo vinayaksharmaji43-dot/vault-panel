@@ -8,6 +8,8 @@
 
 import { getApiBase } from './walletApi';
 
+export type ProviderKey = 'notpanel' | 'primesmm';
+
 export interface NotPanelService {
   service: string;
   name: string;
@@ -85,34 +87,43 @@ async function callServerProviderProxy<T>(
 /**
  * Check provider account balance via server-side proxy
  */
-export async function fetchNotPanelBalance(): Promise<NotPanelBalanceResponse> {
-  return callServerProviderProxy<NotPanelBalanceResponse>('/api/provider/balance', {
-    method: 'GET',
-  });
+export async function fetchNotPanelBalance(
+  provider: ProviderKey = 'notpanel'
+): Promise<NotPanelBalanceResponse> {
+  return callServerProviderProxy<NotPanelBalanceResponse>(
+    `/api/provider/balance?provider=${encodeURIComponent(provider)}`,
+    { method: 'GET' }
+  );
 }
 
 /**
  * List all available services via server-side proxy (with optional Hindi localized names)
  */
 export async function fetchNotPanelServices(
-  language?: 'en' | 'hi'
+  language?: 'en' | 'hi',
+  provider: ProviderKey = 'notpanel'
 ): Promise<NotPanelService[]> {
-  const qs = language ? `?language=${encodeURIComponent(language)}` : '';
-  return callServerProviderProxy<NotPanelService[]>(`/api/provider/services${qs}`, {
-    method: 'GET',
-  });
+  const params = new URLSearchParams();
+  params.set('provider', provider);
+  if (language) params.set('language', language);
+  return callServerProviderProxy<NotPanelService[]>(
+    `/api/provider/services?${params.toString()}`,
+    { method: 'GET' }
+  );
 }
 
 /**
  * Place a new order via server-side proxy
  */
 export async function placeNotPanelOrder(
-  req: NotPanelOrderRequest
+  req: NotPanelOrderRequest,
+  provider: ProviderKey = 'notpanel'
 ): Promise<NotPanelOrderResponse> {
   return callServerProviderProxy<NotPanelOrderResponse>('/api/provider/order', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      provider,
       service: req.service,
       link: req.link.trim(),
       quantity: req.quantity,
@@ -126,10 +137,11 @@ export async function placeNotPanelOrder(
  * Check real-time order status via server-side proxy
  */
 export async function checkNotPanelOrderStatus(
-  orderId: string | number
+  orderId: string | number,
+  provider: ProviderKey = 'notpanel'
 ): Promise<NotPanelStatusResponse> {
   return callServerProviderProxy<NotPanelStatusResponse>(
-    `/api/provider/status?order=${encodeURIComponent(String(orderId))}`,
+    `/api/provider/status?order=${encodeURIComponent(String(orderId))}&provider=${encodeURIComponent(provider)}`,
     { method: 'GET' }
   );
 }
@@ -137,7 +149,9 @@ export async function checkNotPanelOrderStatus(
 /**
  * Health check & latency test
  */
-export async function testNotPanelConnection(): Promise<{
+export async function testNotPanelConnection(
+  provider: ProviderKey = 'notpanel'
+): Promise<{
   connected: boolean;
   latencyMs: number;
   balance?: string;
@@ -146,14 +160,14 @@ export async function testNotPanelConnection(): Promise<{
 }> {
   const start = performance.now();
   try {
-    const res = await fetchNotPanelBalance();
+    const res = await fetchNotPanelBalance(provider);
     const latencyMs = Math.round(performance.now() - start);
     if (res.balance !== undefined) {
       return {
         connected: true,
         latencyMs,
         balance: res.balance,
-        currency: res.currency || 'USD',
+        currency: res.currency || (provider === 'primesmm' ? 'INR' : 'USD'),
       };
     }
     return {
@@ -169,3 +183,5 @@ export async function testNotPanelConnection(): Promise<{
     };
   }
 }
+
+export const testProviderConnection = testNotPanelConnection;

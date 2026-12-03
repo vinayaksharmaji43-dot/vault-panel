@@ -43,6 +43,30 @@ export const DEFAULT_NOTPANEL_PROVIDER: ApiProvider = {
   updated_at: new Date().toISOString(),
 };
 
+export const DEFAULT_PRIMESMM_PROVIDER: ApiProvider = {
+  id: 'prov_primesmm_v2',
+  name: 'PrimeSMM',
+  api_url: 'https://primesmm.org/api/v2',
+  api_credentials_ref: 'Configured & Encrypted (Server-Side Secret)',
+  status: 'active',
+  connection_status: 'connected',
+  last_checked: new Date().toISOString(),
+  error_message: null,
+  created_at: '2026-12-03T12:00:00.000Z',
+  updated_at: new Date().toISOString(),
+};
+
+function ensureDefaultProviders(list: ApiProvider[]): ApiProvider[] {
+  const result = [...list];
+  if (!result.some((p) => p.api_url.includes('notpanel.com') || p.name.toLowerCase() === 'notpanel')) {
+    result.unshift(DEFAULT_NOTPANEL_PROVIDER);
+  }
+  if (!result.some((p) => p.api_url.includes('primesmm.org') || p.name.toLowerCase() === 'primesmm')) {
+    result.push(DEFAULT_PRIMESMM_PROVIDER);
+  }
+  return result;
+}
+
 /**
  * Fetch all API Providers from Supabase with Firestore fallback.
  */
@@ -76,11 +100,7 @@ export async function getApiProviders(): Promise<ApiProvider[]> {
         updated_at: d.updated_at,
       }));
 
-      // Ensure NotPanel is always present
-      if (!mapped.some((p: ApiProvider) => p.api_url.includes('notpanel.com') || p.name.toLowerCase() === 'notpanel')) {
-        mapped.unshift(DEFAULT_NOTPANEL_PROVIDER);
-      }
-      return mapped;
+      return ensureDefaultProviders(mapped);
     }
 
     if (error && error.code !== 'PGRST116') {
@@ -109,26 +129,27 @@ export async function getApiProviders(): Promise<ApiProvider[]> {
         updated_at: data.updatedAt ? new Date().toISOString() : undefined,
       });
     });
-    if (!list.some((p) => p.api_url.includes('notpanel.com') || p.name.toLowerCase() === 'notpanel')) {
-      list.unshift(DEFAULT_NOTPANEL_PROVIDER);
-      // Background seed to Firestore
-      try {
-        setDoc(doc(db, 'serviceProviders', DEFAULT_NOTPANEL_PROVIDER.id), {
-          name: DEFAULT_NOTPANEL_PROVIDER.name,
-          apiEndpoint: DEFAULT_NOTPANEL_PROVIDER.api_url,
-          enabled: true,
-          status: 'connected',
-          apiKeyConfigured: true,
-          updatedAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-        }, { merge: true }).catch(() => {});
-      } catch {}
+    const hydrated = ensureDefaultProviders(list);
+    for (const def of [DEFAULT_NOTPANEL_PROVIDER, DEFAULT_PRIMESMM_PROVIDER]) {
+      if (!list.some((p) => p.id === def.id || p.api_url === def.api_url)) {
+        try {
+          setDoc(doc(db, 'serviceProviders', def.id), {
+            name: def.name,
+            apiEndpoint: def.api_url,
+            enabled: true,
+            status: 'connected',
+            apiKeyConfigured: true,
+            updatedAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+          }, { merge: true }).catch(() => {});
+        } catch {}
+      }
     }
-    console.info(`[SupabaseDB] Loaded ${list.length} providers via fallback in ${(performance.now() - startTime).toFixed(1)}ms`);
-    return list;
+    console.info(`[SupabaseDB] Loaded ${hydrated.length} providers via fallback in ${(performance.now() - startTime).toFixed(1)}ms`);
+    return hydrated;
   } catch (fallbackErr: any) {
     console.error('[SupabaseDB] Both Supabase and fallback provider fetch failed:', fallbackErr);
-    return [DEFAULT_NOTPANEL_PROVIDER];
+    return [DEFAULT_NOTPANEL_PROVIDER, DEFAULT_PRIMESMM_PROVIDER];
   }
 }
 
@@ -297,9 +318,18 @@ export async function testApiProviderConnection(provider: ApiProvider): Promise<
   message: string;
 }> {
   try {
-    // If NotPanel, run live API health check
-    if (provider.api_url.includes('notpanel.com') || provider.name.toLowerCase() === 'notpanel') {
-      const npHealth = await testNotPanelConnection();
+    // If NotPanel or PrimeSMM, run live server-side API health check
+    const isNotPanel =
+      provider.api_url.includes('notpanel.com') ||
+      provider.name.toLowerCase() === 'notpanel';
+    const isPrimeSmm =
+      provider.api_url.includes('primesmm.org') ||
+      provider.name.toLowerCase().includes('primesmm');
+
+    if (isNotPanel || isPrimeSmm) {
+      const providerKey = isPrimeSmm ? 'primesmm' : 'notpanel';
+      const label = isPrimeSmm ? 'PrimeSMM' : 'NotPanel';
+      const npHealth = await testNotPanelConnection(providerKey);
       const now = new Date().toISOString();
       if (npHealth.connected) {
         try {
@@ -317,9 +347,10 @@ export async function testApiProviderConnection(provider: ApiProvider): Promise<
           }, { merge: true });
         } catch {}
 
+        const currencySymbol = npHealth.currency === 'INR' ? '₹' : '$';
         return {
           status: 'connected',
-          message: `NotPanel API Live (${npHealth.latencyMs}ms latency) · Balance: $${npHealth.balance} ${npHealth.currency}`,
+          message: `${label} API Live (${npHealth.latencyMs}ms latency) · Balance: ${currencySymbol}${npHealth.balance} ${npHealth.currency}`,
         };
       }
     }

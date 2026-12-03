@@ -30,6 +30,7 @@ export const AllServicesPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedSubCategory, setSelectedSubCategory] = useState('All');
+  const [selectedServer, setSelectedServer] = useState<'All' | 'PrimeSMM' | 'NotPanel'>('All');
   const [showAllPlatforms, setShowAllPlatforms] = useState(false);
   const [platformSearch, setPlatformSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -62,17 +63,25 @@ export const AllServicesPage: React.FC = () => {
     };
   }, []);
 
+  const serverScopedServices = useMemo(() => {
+    if (selectedServer === 'All') return services;
+    return services.filter((s) => {
+      const isPrimeSmm = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+      return selectedServer === 'PrimeSMM' ? isPrimeSmm : !isPrimeSmm;
+    });
+  }, [services, selectedServer]);
+
   // Dynamically derive all platforms from actual services sorted by count descending
   const platformStats = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of services) {
+    for (const s of serverScopedServices) {
       const cat = s.category || 'Other';
       counts.set(cat, (counts.get(cat) || 0) + 1);
     }
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [services]);
+  }, [serverScopedServices]);
 
   const topPlatforms = useMemo(() => platformStats.slice(0, 14), [platformStats]);
 
@@ -86,7 +95,7 @@ export const AllServicesPage: React.FC = () => {
   const subCategories = useMemo(() => {
     if (selectedCategory === 'All') return [];
     const counts = new Map<string, number>();
-    for (const s of services) {
+    for (const s of serverScopedServices) {
       if (s.category === selectedCategory && s.subCategory) {
         counts.set(s.subCategory, (counts.get(s.subCategory) || 0) + 1);
       }
@@ -94,11 +103,11 @@ export const AllServicesPage: React.FC = () => {
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [services, selectedCategory]);
+  }, [serverScopedServices, selectedCategory]);
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return services.filter((s) => {
+    return serverScopedServices.filter((s) => {
       if (selectedCategory !== 'All' && s.category !== selectedCategory) return false;
       if (selectedSubCategory !== 'All' && s.subCategory !== selectedSubCategory) return false;
       if (!q) return true;
@@ -110,7 +119,7 @@ export const AllServicesPage: React.FC = () => {
         (s.externalServiceId || '').toLowerCase().includes(q)
       );
     });
-  }, [services, selectedCategory, selectedSubCategory, searchQuery]);
+  }, [serverScopedServices, selectedCategory, selectedSubCategory, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -180,6 +189,26 @@ export const AllServicesPage: React.FC = () => {
             )}
           </div>
 
+          <select
+            value={selectedServer}
+            onChange={(e) => {
+              setSelectedServer(e.target.value as 'All' | 'PrimeSMM' | 'NotPanel');
+              setSelectedCategory('All');
+              setSelectedSubCategory('All');
+              setCurrentPage(1);
+            }}
+            className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-cyan-500 text-xs sm:text-sm text-slate-100 focus:outline-none cursor-pointer"
+            aria-label="Select API server"
+          >
+            <option value="All">All Servers ({services.length.toLocaleString()})</option>
+            <option value="PrimeSMM">
+              PrimeSMM ({services.filter((s) => s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2').length.toLocaleString()})
+            </option>
+            <option value="NotPanel">
+              NotPanel ({services.filter((s) => !(s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2')).length.toLocaleString()})
+            </option>
+          </select>
+
           {platformStats.length > 0 && (
             <select
               value={selectedCategory}
@@ -187,7 +216,7 @@ export const AllServicesPage: React.FC = () => {
               className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-cyan-500 text-xs sm:text-sm text-slate-100 focus:outline-none cursor-pointer"
               aria-label="Select platform"
             >
-              <option value="All">All Platforms ({services.length.toLocaleString()})</option>
+              <option value="All">All Platforms ({serverScopedServices.length.toLocaleString()})</option>
               {platformStats.map((p) => (
                 <option key={p.name} value={p.name}>
                   {p.name} ({p.count.toLocaleString()})
@@ -211,7 +240,7 @@ export const AllServicesPage: React.FC = () => {
                   : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
               }`}
             >
-              All ({services.length.toLocaleString()})
+              All ({serverScopedServices.length.toLocaleString()})
             </button>
 
             {topPlatforms.map((plat) => (
@@ -356,10 +385,11 @@ export const AllServicesPage: React.FC = () => {
               of <strong className="text-white">{filtered.length.toLocaleString()}</strong> services
               {selectedCategory !== 'All' ? ` in ${selectedCategory}` : ''}
             </span>
-            {(selectedCategory !== 'All' || searchQuery) && (
+            {(selectedCategory !== 'All' || selectedServer !== 'All' || searchQuery) && (
               <button
                 type="button"
                 onClick={() => {
+                  setSelectedServer('All');
                   setSelectedCategory('All');
                   setSelectedSubCategory('All');
                   setSearchQuery('');
@@ -384,6 +414,19 @@ export const AllServicesPage: React.FC = () => {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
                         {service.category}
+                      </span>
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                          service.id.startsWith('primesmm-') ||
+                          service.providerId === 'prov_primesmm_v2'
+                            ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                            : 'bg-slate-800/80 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {service.id.startsWith('primesmm-') ||
+                        service.providerId === 'prov_primesmm_v2'
+                          ? 'PrimeSMM'
+                          : 'NotPanel'}
                       </span>
                       {service.externalServiceId && (
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">

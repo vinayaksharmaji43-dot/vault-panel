@@ -1,5 +1,4 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
 import { 
   Shield, 
   ArrowUp, 
@@ -65,11 +64,6 @@ export const Footer: React.FC<FooterProps> = ({
                 <a href="#services" className="text-slate-400 hover:text-white transition-colors">
                   Services Catalog
                 </a>
-              </li>
-              <li>
-                <Link to="/subscriptions" className="text-slate-400 hover:text-white transition-colors">
-                  Digital Subscriptions
-                </Link>
               </li>
               <li>
                 <a href="#how-it-works" className="text-slate-400 hover:text-white transition-colors">

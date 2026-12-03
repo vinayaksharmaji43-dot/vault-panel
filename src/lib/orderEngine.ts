@@ -11,6 +11,7 @@
 
 import {
   calculateOrderPricing,
+  calculateOrderPricingFromINR,
   ceilTo2Decimals,
   DEFAULT_USD_INR_RATE,
   roundTo2Decimals,
@@ -21,6 +22,8 @@ export interface OrderEngineEnv {
   supabaseKey?: string;
   providerApiUrl?: string;
   providerApiKey?: string;
+  provider2ApiUrl?: string;
+  provider2ApiKey?: string;
 }
 
 export interface CreateOrderInput {
@@ -132,27 +135,48 @@ export async function createOrderWithSupabaseWallet(
   }
 
   // 3. Server-side authoritative pricing calculation
+  const isPrimeSmmService = serviceId.startsWith('primesmm-');
+  const isNotPanelService =
+    serviceId.startsWith('notpanel-') || serviceId.startsWith('np_');
+  const extServiceId = isPrimeSmmService
+    ? serviceId.slice('primesmm-'.length)
+    : serviceId.startsWith('notpanel-')
+    ? serviceId.slice('notpanel-'.length)
+    : serviceId.startsWith('np_')
+    ? serviceId.slice(3)
+    : serviceId;
+
   let exchangeRate = DEFAULT_USD_INR_RATE;
   let metaRateUSD = 0;
+  let metaRateINR = 0;
 
   try {
     const settingsRes = await supabaseRest(
       env,
-      `admin_settings?key=in.(pricing_config,notpanel_service_meta)&select=key,value`
+      `admin_settings?key=in.(pricing,pricing_config,notpanel_service_meta,primesmm_service_meta)&select=key,value`
     );
     if (settingsRes.ok) {
       const rows = (await settingsRes.json()) as Array<{ key: string; value: any }>;
-      const pricingRow = rows.find((r) => r.key === 'pricing_config')?.value;
-      const metaRow = rows.find((r) => r.key === 'notpanel_service_meta')?.value;
+      const pricingRow =
+        rows.find((r) => r.key === 'pricing')?.value ||
+        rows.find((r) => r.key === 'pricing_config')?.value;
+      const npMetaRow = rows.find((r) => r.key === 'notpanel_service_meta')?.value;
+      const psMetaRow = rows.find((r) => r.key === 'primesmm_service_meta')?.value;
 
       if (pricingRow?.usdInrRate > 0) {
         exchangeRate = Number(pricingRow.usdInrRate);
       }
 
-      const extId = serviceId.startsWith('np_') ? serviceId.slice(3) : serviceId;
-      const metaTuple = metaRow?.[extId];
-      if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
-        metaRateUSD = Number(metaTuple[0]);
+      if (isPrimeSmmService) {
+        const metaTuple = psMetaRow?.[extServiceId];
+        if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
+          metaRateINR = Number(metaTuple[0]);
+        }
+      } else {
+        const metaTuple = npMetaRow?.[extServiceId];
+        if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
+          metaRateUSD = Number(metaTuple[0]);
+        }
       }
     }
   } catch {
@@ -160,7 +184,9 @@ export async function createOrderWithSupabaseWallet(
   }
 
   const pricing =
-    metaRateUSD > 0
+    metaRateINR > 0
+      ? calculateOrderPricingFromINR(metaRateINR, quantity, 0, exchangeRate)
+      : metaRateUSD > 0
       ? calculateOrderPricing(metaRateUSD, quantity, exchangeRate)
       : (() => {
           const sellingPrice = ceilTo2Decimals(
@@ -266,21 +292,31 @@ export async function createOrderWithSupabaseWallet(
   const orderId = `VP-${Date.now().toString().slice(-6)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
   const txId = `TX-${Date.now().toString().slice(-6)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
 
-  // 5. Optionally submit to NotPanel upstream API for synced np_* services
+  // 5. Submit to matching upstream API provider (NotPanel or PrimeSMM)
   let finalStatus: 'Pending' | 'Processing' = 'Pending';
   let providerOrderId: number | undefined;
-  if (env.providerApiKey && serviceId.startsWith('np_')) {
+  const targetProviderUrl = isPrimeSmmService
+    ? env.provider2ApiUrl || 'https://primesmm.org/api/v2'
+    : env.providerApiUrl || 'https://notpanel.com/api/v3';
+  const targetProviderKey = isPrimeSmmService
+    ? env.provider2ApiKey
+    : isNotPanelService
+    ? env.providerApiKey
+    : '';
+
+  if (targetProviderKey && extServiceId) {
     try {
-      const extServiceId = serviceId.slice(3);
       const params = new URLSearchParams();
-      params.set('key', env.providerApiKey);
+      params.set('key', targetProviderKey);
       params.set('action', 'add');
       params.set('service', extServiceId);
       params.set('link', target);
       params.set('quantity', String(quantity));
-      params.set('request_id', idempotencyKey);
+      if (!isPrimeSmmService) {
+        params.set('request_id', idempotencyKey);
+      }
 
-      const upstreamRes = await fetch(env.providerApiUrl || 'https://notpanel.com/api/v3', {
+      const upstreamRes = await fetch(targetProviderUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString(),
