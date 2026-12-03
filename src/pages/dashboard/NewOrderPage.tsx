@@ -25,6 +25,10 @@ import {
   calculateOrderPricingFromINR,
   getPricingConfig,
   DEFAULT_USD_INR_RATE,
+  MARKUP_MULTIPLIER,
+  MARKUP_PERCENT,
+  SERVER2_MARKUP_MULTIPLIER,
+  SERVER2_MARKUP_PERCENT,
 } from '../../lib/pricing';
 import type { ServiceDoc } from '../../types/dashboard';
 
@@ -197,16 +201,28 @@ export const NewOrderPage: React.FC = () => {
 
   const qtyNum = Number(quantity) || 0;
 
-  // Centralized Pricing Rule: Selling Price = Provider Cost × 1.25 (rounded UP to 2 decimal places)
+  const isCurrentServer2 = Boolean(
+    currentService &&
+      (currentService.id.startsWith('primesmm-') ||
+        currentService.providerId === 'prov_primesmm_v2')
+  );
+  const currentMarkupPercent = isCurrentServer2 ? SERVER2_MARKUP_PERCENT : MARKUP_PERCENT;
+  const currentMarkupMultiplier = isCurrentServer2
+    ? SERVER2_MARKUP_MULTIPLIER
+    : MARKUP_MULTIPLIER;
+
+  // Server 1: Cost × 1.25 (+25%), Server 2: Cost × 1.30 (+30%)
   const orderPricing = currentService
-    ? (currentService.providerRateUSD
-        ? calculateOrderPricing(currentService.providerRateUSD, qtyNum, exchangeRate)
-        : calculateOrderPricingFromINR(
-            currentService.providerCost || (currentService.pricePer1000 / 1.25),
-            qtyNum,
-            0,
-            exchangeRate
-          ))
+    ? currentService.providerRateUSD
+      ? calculateOrderPricing(currentService.providerRateUSD, qtyNum, exchangeRate)
+      : calculateOrderPricingFromINR(
+          currentService.providerCost ||
+            currentService.pricePer1000 / currentMarkupMultiplier,
+          qtyNum,
+          0,
+          exchangeRate,
+          currentMarkupPercent
+        )
     : null;
 
   const estimatedTotal = orderPricing ? orderPricing.sellingPrice : 0;

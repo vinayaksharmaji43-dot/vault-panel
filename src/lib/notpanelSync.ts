@@ -10,6 +10,7 @@ import {
   calculateServicePricingFromINR,
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
+  SERVER2_MARKUP_PERCENT,
 } from './pricingCore.ts';
 import {
   buildServiceDescription,
@@ -369,7 +370,7 @@ export async function syncProviderCatalog(
 
     const pricing =
       detectedCurrency === 'INR'
-        ? calculateServicePricingFromINR(rawRate)
+        ? calculateServicePricingFromINR(rawRate, SERVER2_MARKUP_PERCENT)
         : calculateServicePricing(rawRate, exchangeRate);
 
     const rawMin = parseInt(String(s.min ?? '1'), 10);

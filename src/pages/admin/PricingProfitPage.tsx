@@ -87,10 +87,13 @@ export const PricingProfitPage: React.FC = () => {
       if (diag) setDiagnostics(diag);
 
       const rows: PricingRow[] = allServices.map((s) => {
-        const costINR = s.providerCost || Math.round((s.pricePer1000 / 1.25) * 100) / 100;
+        const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+        const mult = isServer2 ? 1.30 : 1.25;
+        const defaultPct = isServer2 ? 30 : MARKUP_PERCENT;
+        const costINR = s.providerCost || Math.round((s.pricePer1000 / mult) * 100) / 100;
         const sellingPrice = s.pricePer1000 || 0;
         const profit = Math.round((sellingPrice - costINR) * 100) / 100;
-        const marginPct = costINR > 0 ? Math.round((profit / costINR) * 100) : MARKUP_PERCENT;
+        const marginPct = costINR > 0 ? Math.round((profit / costINR) * 100) : defaultPct;
         return {
           ...s,
           providerCost: costINR,
@@ -352,12 +355,14 @@ export const PricingProfitPage: React.FC = () => {
 
       {/* PROFIT RULE BANNER */}
       <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 border border-amber-500/30 text-xs space-y-1.5">
-        <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
+          <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
           <TrendingUp className="w-4 h-4" />
-          <span>Active Platform Pricing Rule: Selling Price = Provider Cost × 1.25</span>
+          <span>
+            Active Platform Pricing Rules: Server 1 = Cost × 1.25 (+25%) · Server 2 = Cost × 1.30 (+30%)
+          </span>
         </div>
         <p className="text-slate-300 leading-relaxed text-xs">
-          Provider rate (USD/1,000) is converted to INR using the configured USD-INR exchange rate, marked up by 25% on provider cost, and rounded upward (<code className="text-amber-300">Math.ceil</code> to 2 decimal places) to prevent losses.
+          Server 1 USD rates are converted to INR and marked up by 25% (<code className="text-amber-300">× 1.25</code>). Server 2 INR rates are marked up by 30% commission (<code className="text-emerald-300">× 1.30</code>), rounded upward (<code className="text-amber-300">Math.ceil</code> to 2 decimal places) to prevent losses.
         </p>
       </div>
 
@@ -558,7 +563,9 @@ export const PricingProfitPage: React.FC = () => {
                     <td className="px-5 py-3.5 text-right">
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                         <CheckCircle2 className="w-3 h-3" />
-                        Cost × 1.25
+                        {s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2'
+                          ? 'Cost × 1.30'
+                          : 'Cost × 1.25'}
                       </span>
                     </td>
                   </tr>

@@ -10,6 +10,8 @@ import {
   DEFAULT_USD_INR_RATE,
   ceilTo2Decimals,
   MARKUP_PERCENT,
+  SERVER2_MARKUP_PERCENT,
+  SERVER2_MARKUP_MULTIPLIER,
 } from './pricing';
 import type { ServiceDoc } from '../types/dashboard';
 import type { NotPanelSyncDiagnostics } from '../types/admin';
@@ -264,13 +266,13 @@ function normalizeServicePricing(
   if (isPrimeSmm) {
     const rateINR = Number(meta ? meta[0] : 0);
     if (rateINR > 0) {
-      const pricing = calculateServicePricingFromINR(rateINR);
+      const pricing = calculateServicePricingFromINR(rateINR, SERVER2_MARKUP_PERCENT);
       providerCost = pricing.providerCostPer1000INR;
       sellingPrice = pricing.sellingPricePer1000INR;
     } else if (providerCost > 0) {
-      sellingPrice = ceilTo2Decimals(providerCost * 1.25);
+      sellingPrice = ceilTo2Decimals(providerCost * SERVER2_MARKUP_MULTIPLIER);
     } else if (sellingPrice > 0) {
-      providerCost = Math.round((sellingPrice / 1.25) * 100) / 100;
+      providerCost = Math.round((sellingPrice / SERVER2_MARKUP_MULTIPLIER) * 100) / 100;
     }
   } else {
     rateUSD = Number(
@@ -305,7 +307,7 @@ function normalizeServicePricing(
     providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
     providerCurrency: isPrimeSmm ? 'INR' : 'USD',
     externalServiceId: extId || undefined,
-    markupPercent: MARKUP_PERCENT,
+    markupPercent: isPrimeSmm ? SERVER2_MARKUP_PERCENT : MARKUP_PERCENT,
     refill: meta ? meta[3] === 1 : undefined,
     cancel: meta ? meta[4] === 1 : undefined,
     dripfeed: meta ? meta[5] === 1 : undefined,

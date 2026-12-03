@@ -177,7 +177,7 @@ export const OrderManagementPage: React.FC = () => {
                 <th className="px-5 py-3.5">Quantity</th>
                 <th className="px-5 py-3.5">Selling Price</th>
                 <th className="px-5 py-3.5">Provider Cost</th>
-                <th className="px-5 py-3.5">Profit (+25%)</th>
+                <th className="px-5 py-3.5">Profit</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5">Date</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
@@ -198,9 +198,11 @@ export const OrderManagementPage: React.FC = () => {
                 </tr>
               ) : (
                 filtered.map((o) => {
+                  const isS2 = o.serviceId?.startsWith('primesmm-') || o.markupPercent === 30;
+                  const mult = isS2 ? 1.30 : 1.25;
                   const pCost = typeof o.providerCost === 'number' && o.providerCost > 0
                     ? o.providerCost
-                    : Math.round(((o.totalAmount || 0) / 1.25) * 100) / 100;
+                    : Math.round(((o.totalAmount || 0) / mult) * 100) / 100;
                   const profit = typeof o.expectedProfit === 'number'
                     ? o.expectedProfit
                     : Math.round((o.totalAmount - pCost) * 100) / 100;
@@ -294,18 +296,42 @@ export const OrderManagementPage: React.FC = () => {
                 <div className="text-slate-400">Locked Provider Cost:</div>
                 <div className="font-bold text-rose-300 text-sm">
                   {formatCurrency(
-                    selectedOrder.providerCost || Math.round((selectedOrder.totalAmount / 1.25) * 100) / 100,
+                    selectedOrder.providerCost ||
+                      Math.round(
+                        (selectedOrder.totalAmount /
+                          (selectedOrder.serviceId?.startsWith('primesmm-') ||
+                          selectedOrder.markupPercent === 30
+                            ? 1.30
+                            : 1.25)) *
+                          100
+                      ) / 100,
                     'INR'
                   )}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Expected Profit (+25%):</div>
+                <div className="text-slate-400">
+                  Expected Profit (+
+                  {selectedOrder.serviceId?.startsWith('primesmm-') ||
+                  selectedOrder.markupPercent === 30
+                    ? '30'
+                    : '25'}
+                  %):
+                </div>
                 <div className="font-bold text-emerald-400 text-sm">
                   +{formatCurrency(
                     selectedOrder.expectedProfit !== undefined
                       ? selectedOrder.expectedProfit
-                      : Math.round((selectedOrder.totalAmount - (selectedOrder.providerCost || selectedOrder.totalAmount / 1.25)) * 100) / 100,
+                      : Math.round(
+                          (selectedOrder.totalAmount -
+                            (selectedOrder.providerCost ||
+                              selectedOrder.totalAmount /
+                                (selectedOrder.serviceId?.startsWith('primesmm-') ||
+                                selectedOrder.markupPercent === 30
+                                  ? 1.30
+                                  : 1.25))) *
+                            100
+                        ) / 100,
                     'INR'
                   )}
                 </div>

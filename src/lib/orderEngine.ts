@@ -14,7 +14,11 @@ import {
   calculateOrderPricingFromINR,
   ceilTo2Decimals,
   DEFAULT_USD_INR_RATE,
+  MARKUP_MULTIPLIER,
+  MARKUP_PERCENT,
   roundTo2Decimals,
+  SERVER2_MARKUP_MULTIPLIER,
+  SERVER2_MARKUP_PERCENT,
 } from './pricingCore.ts';
 
 export interface OrderEngineEnv {
@@ -185,24 +189,38 @@ export async function createOrderWithSupabaseWallet(
 
   const pricing =
     metaRateINR > 0
-      ? calculateOrderPricingFromINR(metaRateINR, quantity, 0, exchangeRate)
+      ? calculateOrderPricingFromINR(
+          metaRateINR,
+          quantity,
+          0,
+          exchangeRate,
+          SERVER2_MARKUP_PERCENT
+        )
       : metaRateUSD > 0
       ? calculateOrderPricing(metaRateUSD, quantity, exchangeRate)
       : (() => {
+          const activeMultiplier = isPrimeSmmService
+            ? SERVER2_MARKUP_MULTIPLIER
+            : MARKUP_MULTIPLIER;
+          const activePercent = isPrimeSmmService
+            ? SERVER2_MARKUP_PERCENT
+            : MARKUP_PERCENT;
           const sellingPrice = ceilTo2Decimals(
             (Math.max(0, Number(service.price_per_1000 || 0)) / 1000) * quantity
           );
-          const providerCost = roundTo2Decimals(sellingPrice / 1.25);
+          const providerCost = roundTo2Decimals(sellingPrice / activeMultiplier);
           return {
             quantity,
             providerRateUSD: 0,
             exchangeRate,
-            providerCostPer1000INR: roundTo2Decimals(Number(service.price_per_1000 || 0) / 1.25),
+            providerCostPer1000INR: roundTo2Decimals(
+              Number(service.price_per_1000 || 0) / activeMultiplier
+            ),
             sellingPricePer1000INR: Number(service.price_per_1000 || 0),
             providerCost,
             sellingPrice,
             expectedProfit: roundTo2Decimals(sellingPrice - providerCost),
-            markupPercent: 25,
+            markupPercent: activePercent,
           };
         })();
 
@@ -412,7 +430,7 @@ export async function createOrderWithSupabaseWallet(
       totalAmount,
       providerCost: roundTo2Decimals(pricing.providerCost),
       expectedProfit: roundTo2Decimals(pricing.expectedProfit),
-      markupPercent: 25,
+      markupPercent: pricing.markupPercent,
       remainingBalance: updatedBalance,
       status: finalStatus,
       providerOrderId,

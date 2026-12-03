@@ -41,6 +41,8 @@ import {
   getPricingConfig,
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
+  SERVER2_MARKUP_PERCENT,
+  SERVER2_MARKUP_MULTIPLIER,
 } from '../../lib/pricing';
 import type { ImportedService, NotPanelSyncDiagnostics } from '../../types/admin';
 
@@ -89,9 +91,10 @@ export const ImportServicesPage: React.FC = () => {
       const merged = new Map<string, ImportedService>();
 
       for (const s of allDbServices) {
-        const pCost = s.providerCost || Math.round((s.pricePer1000 / 1.25) * 100) / 100;
         const isPrimeSmm = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
         const isNotPanel = s.id.startsWith('notpanel-') || s.id.startsWith('np_') || s.providerId === 'prov_notpanel_v3';
+        const fallbackDiv = isPrimeSmm ? SERVER2_MARKUP_MULTIPLIER : 1.25;
+        const pCost = s.providerCost || Math.round((s.pricePer1000 / fallbackDiv) * 100) / 100;
         merged.set(s.id, {
           id: s.id,
           providerId: s.providerId || (isPrimeSmm ? 'prov_primesmm_v2' : 'prov_notpanel_v3'),
@@ -179,7 +182,7 @@ export const ImportServicesPage: React.FC = () => {
             detectPlatformSlugFromText(s.category, s.name);
           const platformDisplay = formatPlatformName(slug, s.category);
           const pricing = isPrimeSmm
-            ? calculateServicePricingFromINR(rawRate)
+            ? calculateServicePricingFromINR(rawRate, SERVER2_MARKUP_PERCENT)
             : calculateServicePricing(rawRate, exchangeRate);
           const minQty = Math.max(1, parseInt(String(s.min || '1'), 10) || 1);
           const maxQty = Math.min(
@@ -520,7 +523,7 @@ export const ImportServicesPage: React.FC = () => {
       <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-xs text-slate-400 flex items-start gap-3">
         <AlertCircle className="w-4 h-4 text-purple-400 flex-shrink-0 mt-0.5" />
         <div>
-          <span className="font-semibold text-white">Full Catalog Sync:</span> All platforms and services returned by the provider API are preserved with their original service IDs and existing descriptions, and priced using the centralized 25% markup rule.
+          <span className="font-semibold text-white">Full Catalog Sync:</span> All platforms and services returned by the provider API are preserved with their original service IDs and existing descriptions, and priced using +25% markup (Server 1) and +30% commission (Server 2).
         </div>
       </div>
 

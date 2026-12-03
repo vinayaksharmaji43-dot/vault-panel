@@ -7,8 +7,10 @@
  */
 
 export const DEFAULT_USD_INR_RATE = 87.0;
-export const MARKUP_PERCENT = 25; // 25% profit markup
+export const MARKUP_PERCENT = 25; // 25% profit markup (Server 1)
 export const MARKUP_MULTIPLIER = 1.25; // Selling Price = Provider Cost * 1.25
+export const SERVER2_MARKUP_PERCENT = 30; // 30% commission markup (Server 2)
+export const SERVER2_MARKUP_MULTIPLIER = 1.30; // Selling Price = Provider Cost * 1.30
 export const DEFAULT_SYNC_INTERVAL_MINUTES = 60;
 
 export interface PricingConfig {
@@ -91,14 +93,16 @@ export function calculateServicePricing(
 }
 
 /**
- * Calculate per-1,000 units rates for an INR-denominated provider (e.g. PrimeSMM).
+ * Calculate per-1,000 units rates for an INR-denominated provider (e.g. Server 2 / PrimeSMM).
  */
 export function calculateServicePricingFromINR(
-  providerRateINR: number
+  providerRateINR: number,
+  markupPercent: number = SERVER2_MARKUP_PERCENT
 ): ServicePricingPer1000 {
   const safeRateINR = Math.max(0, Number(providerRateINR) || 0);
+  const multiplier = 1 + Math.max(0, markupPercent) / 100;
   const providerCostPer1000INR = ceilTo2Decimals(safeRateINR);
-  const sellingPricePer1000INR = ceilTo2Decimals(providerCostPer1000INR * MARKUP_MULTIPLIER);
+  const sellingPricePer1000INR = ceilTo2Decimals(providerCostPer1000INR * multiplier);
   const profitPer1000INR = roundTo2Decimals(sellingPricePer1000INR - providerCostPer1000INR);
 
   return {
@@ -107,7 +111,7 @@ export function calculateServicePricingFromINR(
     providerCostPer1000INR,
     sellingPricePer1000INR,
     profitPer1000INR,
-    markupPercent: MARKUP_PERCENT,
+    markupPercent,
   };
 }
 
@@ -171,10 +175,12 @@ export function calculateOrderPricingFromINR(
   providerCostPer1000INR: number,
   quantity: number,
   providerRateUSD: number = 0,
-  exchangeRate: number = DEFAULT_USD_INR_RATE
+  exchangeRate: number = DEFAULT_USD_INR_RATE,
+  markupPercent: number = MARKUP_PERCENT
 ): OrderPricingCalculation {
   const safeQuantity = Math.max(0, Math.floor(quantity || 0));
   const costPer1K = Math.max(0, Number(providerCostPer1000INR) || 0);
+  const multiplier = 1 + Math.max(0, markupPercent) / 100;
 
   if (safeQuantity <= 0 || costPer1K <= 0) {
     return {
@@ -182,17 +188,17 @@ export function calculateOrderPricingFromINR(
       providerRateUSD,
       exchangeRate,
       providerCostPer1000INR: costPer1K,
-      sellingPricePer1000INR: ceilTo2Decimals(costPer1K * MARKUP_MULTIPLIER),
+      sellingPricePer1000INR: ceilTo2Decimals(costPer1K * multiplier),
       providerCost: 0,
       sellingPrice: 0,
       expectedProfit: 0,
-      markupPercent: MARKUP_PERCENT,
+      markupPercent,
     };
   }
 
-  const sellingPricePer1000INR = ceilTo2Decimals(costPer1K * MARKUP_MULTIPLIER);
+  const sellingPricePer1000INR = ceilTo2Decimals(costPer1K * multiplier);
   const providerCost = ceilTo2Decimals((costPer1K / 1000) * safeQuantity);
-  const sellingPrice = ceilTo2Decimals(providerCost * MARKUP_MULTIPLIER);
+  const sellingPrice = ceilTo2Decimals(providerCost * multiplier);
   const expectedProfit = roundTo2Decimals(sellingPrice - providerCost);
 
   return {
@@ -204,6 +210,6 @@ export function calculateOrderPricingFromINR(
     providerCost,
     sellingPrice,
     expectedProfit,
-    markupPercent: MARKUP_PERCENT,
+    markupPercent,
   };
 }
