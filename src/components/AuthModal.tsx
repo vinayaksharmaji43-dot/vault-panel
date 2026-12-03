@@ -9,6 +9,8 @@ import {
   Loader2,
   LogOut,
   Globe,
+  UserPlus,
+  LogIn,
 } from 'lucide-react';
 import {
   signInWithGoogle,
@@ -18,6 +20,10 @@ import {
   signOutUser,
   type User,
 } from '../lib/firebase';
+import {
+  checkUserRegistrationStatus,
+  completeGoogleRegistration,
+} from '../lib/walletApi';
 import { useAuth } from '../context/AuthContext';
 
 interface AuthModalProps {
@@ -34,15 +40,15 @@ function getFriendlyAuthError(err: unknown): string {
     case 'auth/popup-closed-by-user':
       return 'Sign-in popup was closed before completing. Please try again.';
     case 'auth/popup-blocked':
-      return 'Popup was blocked on your phone/browser. Switching to direct Google sign-in...';
+      return 'Popup was blocked by your browser. Please allow popups for this site or use Email/Password below.';
     case 'auth/unauthorized-domain':
       return `Domain "${host}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email or password. Please check your credentials and try again.';
+      return 'Invalid email or password. New user? Switch to the "Register" tab above.';
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
+      return 'An account with this email already exists. Switch to "Login" above.';
     case 'auth/weak-password':
       return 'Password should be at least 6 characters long.';
     case 'auth/operation-not-allowed':
@@ -55,11 +61,18 @@ function getFriendlyAuthError(err: unknown): string {
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
-  initialMode = 'login',
+  initialMode = 'register',
   currentUser,
 }) => {
-  const { needsRegistration } = useAuth();
+  const {
+    needsRegistration,
+    markRegistrationComplete,
+    sessionError,
+    clearSessionError,
+  } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -76,18 +89,50 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!isOpen) return null;
 
+  const activeError = error || sessionError;
+
+  const routeAfterAuth = async (signedInUser: User) => {
+    const isReg = await checkUserRegistrationStatus(
+      signedInUser.uid,
+      signedInUser.email
+    ).catch(() => false);
+    onClose();
+    navigate(isReg ? '/dashboard' : '/complete-registration', { replace: true });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearSessionError();
     setError(null);
+
+    if (mode === 'register') {
+      if (fullName.trim().length < 2) {
+        setError('Please enter your full name (at least 2 characters).');
+        return;
+      }
+      if (phone.replace(/\D/g, '').length < 10) {
+        setError('Please enter a valid 10-digit Mobile / WhatsApp number.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       if (mode === 'login') {
-        await signInWithEmail(email, password);
+        const cred = await signInWithEmail(email.trim(), password);
+        await routeAfterAuth(cred.user);
       } else {
-        await registerWithEmail(email, password);
+        const cred = await registerWithEmail(email.trim(), password);
+        await completeGoogleRegistration({
+          uid: cred.user.uid,
+          email: cred.user.email || email.trim(),
+          displayName: fullName.trim(),
+          phone: phone.trim(),
+        });
+        markRegistrationComplete(fullName.trim());
+        onClose();
+        navigate('/dashboard', { replace: true });
       }
-      onClose();
-      navigate('/dashboard');
     } catch (err) {
       setError(getFriendlyAuthError(err));
     } finally {
@@ -96,21 +141,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleGoogleClick = async () => {
+    clearSessionError();
     setError(null);
     setLoading(true);
     setPopupSlow(false);
 
-    // Watchdog timer: If popup hangs on white screen for >3.5s, notify user
     const slowTimer = setTimeout(() => {
       setPopupSlow(true);
-    }, 3500);
+    }, 4500);
 
     try {
       const cred = await signInWithGoogle();
       clearTimeout(slowTimer);
       if (cred?.user) {
-        onClose();
-        navigate('/dashboard');
+        await routeAfterAuth(cred.user);
       }
     } catch (err) {
       clearTimeout(slowTimer);
@@ -122,6 +166,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleGoogleDirect = async () => {
+    clearSessionError();
     setError(null);
     setLoading(true);
     try {
@@ -166,7 +211,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </button>
 
         {/* Header */}
-        <div className="text-center mb-6">
+        <div className="text-center mb-5">
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 mb-3 shadow-lg shadow-indigo-600/30">
             <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
               <Shield className="w-6 h-6 text-cyan-400" />
@@ -175,24 +220,60 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <h3 className="text-2xl font-bold text-white">
             {currentUser
               ? 'Signed In to Vault Panel'
-              : mode === 'login'
-              ? 'Login to Vault Panel'
-              : 'Get Started with Vault Panel'}
+              : mode === 'register'
+              ? 'New User Registration'
+              : 'Login to Vault Panel'}
           </h3>
           <p className="text-xs text-slate-400 mt-1">
             {currentUser
-              ? 'Your Google account is connected'
-              : mode === 'login'
-              ? 'Sign in securely with your Google (Gmail) account'
-              : 'Create your account in one click with Google'}
+              ? 'Your account is connected'
+              : mode === 'register'
+              ? 'Register first to create your VAULT PANEL account'
+              : 'Already registered? Sign in to access your panel'}
           </p>
         </div>
 
+        {/* Register First / Login Tab Switcher */}
+        {!currentUser && (
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                mode === 'register'
+                  ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Register (New User)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Login</span>
+            </button>
+          </div>
+        )}
+
         {/* Error Alert */}
-        {error && (
+        {activeError && (
           <div className="mb-5 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
-            <span>{error}</span>
+            <span>{activeError}</span>
           </div>
         )}
 
@@ -251,7 +332,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
                   <span className="leading-snug">
-                    Popup is taking longer or stuck white? Click below for Direct Google Sign-In (no popup window).
+                    Popup blocked or taking long? Allow popups in your browser, use Email &amp; Password below, or try Mobile Redirect.
                   </span>
                 </div>
                 <button
@@ -259,12 +340,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   onClick={handleGoogleDirect}
                   className="w-full py-1.5 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer text-center"
                 >
-                  ⚡ Switch to Direct Google Sign-In Now
+                  Try Mobile Redirect Sign-In
                 </button>
               </div>
             )}
 
-            {/* Google Sign-In Button */}
+            {/* Google Sign-In Button (Popup Primary - works even when third-party cookies are blocked) */}
             <button
               type="button"
               onClick={handleGoogleClick}
@@ -293,19 +374,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   />
                 </svg>
               )}
-              <span>{loading ? 'Connecting to Google...' : 'Continue with Google (Popup)'}</span>
+              <span>
+                {loading
+                  ? 'Connecting to Google...'
+                  : mode === 'register'
+                  ? 'Register with Google (Recommended)'
+                  : 'Continue with Google (Recommended)'}
+              </span>
             </button>
 
-            {/* Direct fallback for slow/blocked popup windows */}
-            <div className="mt-2.5">
+            <div className="mt-2">
               <button
                 type="button"
                 onClick={handleGoogleDirect}
                 disabled={loading}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Globe className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Direct Google Sign-In (No Popup / Recommended)</span>
+                <span>Redirect Google Sign-In (Mobile Browser Fallback)</span>
               </button>
             </div>
 
@@ -315,15 +401,46 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="w-full border-t border-slate-800" />
               </div>
               <span className="relative px-3 bg-slate-900 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                or sign in with email
+                {mode === 'register' ? 'or register with email' : 'or sign in with email'}
               </span>
             </div>
 
             {/* Email/Password Form */}
             <form onSubmit={handleSubmit} className="space-y-3.5">
+              {mode === 'register' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Enter your full name"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Mobile / WhatsApp Number *
+                    </label>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="10-digit mobile number"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Email Address
+                  Email Address *
                 </label>
                 <input
                   type="email"
@@ -337,7 +454,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Password
+                  Password *
                 </label>
                 <input
                   type="password"
@@ -354,37 +471,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 disabled={loading}
                 className="w-full mt-2 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
               >
-                <span>{mode === 'login' ? 'Sign In' : 'Create Account'}</span>
+                <span>{mode === 'register' ? 'Create Account & Continue' : 'Sign In'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
-
-            {/* Toggle Mode */}
-            <div className="mt-5 text-center text-xs text-slate-400">
-              {mode === 'login' ? (
-                <>
-                  Don&apos;t have an account yet?{' '}
-                  <button
-                    type="button"
-                    onClick={() => setMode('register')}
-                    className="text-cyan-400 font-semibold hover:underline cursor-pointer"
-                  >
-                    Register here
-                  </button>
-                </>
-              ) : (
-                <>
-                  Already registered?{' '}
-                  <button
-                    type="button"
-                    onClick={() => setMode('login')}
-                    className="text-cyan-400 font-semibold hover:underline cursor-pointer"
-                  >
-                    Sign in here
-                  </button>
-                </>
-              )}
-            </div>
           </>
         )}
       </div>

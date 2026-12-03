@@ -172,18 +172,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubToken: (() => void) | undefined;
     let mounted = true;
 
-    // Handle returning from a mobile/direct Google redirect sign-in once globally
-    checkRedirectResult().catch((err) => {
-      if (!mounted) return;
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/unauthorized-domain') {
-        setSessionError(
-          `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`
-        );
-      } else if (err?.message && code !== 'auth/null-user') {
-        setSessionError(err.message);
-      }
-    });
+    // Handle returning from a Google redirect sign-in once globally
+    checkRedirectResult()
+      .then((result) => {
+        if (!mounted) return;
+        let wasPending = false;
+        try {
+          wasPending = sessionStorage.getItem('vp_google_redirect_pending') === '1';
+          sessionStorage.removeItem('vp_google_redirect_pending');
+        } catch {}
+
+        if (result?.user) {
+          try {
+            sessionStorage.setItem('vp_post_login_redirect', '1');
+          } catch {}
+        } else if (wasPending && !auth.currentUser) {
+          try {
+            sessionStorage.setItem('vp_open_auth_on_error', '1');
+          } catch {}
+          setSessionError(
+            'Google redirect sign-in was blocked by browser third-party cookie protection. Please use "Continue with Google (Popup)" or Email & Password below.'
+          );
+        }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        try {
+          sessionStorage.removeItem('vp_google_redirect_pending');
+          sessionStorage.setItem('vp_open_auth_on_error', '1');
+        } catch {}
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setSessionError(
+            `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`
+          );
+        } else if (err?.message && code !== 'auth/null-user') {
+          setSessionError(err.message);
+        }
+      });
 
     // Attach auth listener immediately
     unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {

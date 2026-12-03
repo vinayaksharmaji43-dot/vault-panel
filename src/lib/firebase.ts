@@ -66,6 +66,9 @@ export async function signInWithGoogle() {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      try {
+        sessionStorage.setItem('vp_google_redirect_pending', '1');
+      } catch {}
       await signInWithRedirect(auth, googleProvider);
       return null;
     }
@@ -74,9 +77,12 @@ export async function signInWithGoogle() {
 }
 
 /**
- * Direct Google Sign-in via redirect (immune to popup blocking or cross-domain popup lag)
+ * Direct Google Sign-in via redirect (fallback for browsers where popups are blocked)
  */
 export async function signInWithGoogleRedirect() {
+  try {
+    sessionStorage.setItem('vp_google_redirect_pending', '1');
+  } catch {}
   return signInWithRedirect(auth, googleProvider);
 }
 

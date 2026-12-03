@@ -7,6 +7,8 @@ import {
   Loader2,
   ArrowLeft,
   Globe,
+  UserPlus,
+  LogIn,
 } from 'lucide-react';
 import {
   signInWithGoogle,
@@ -14,6 +16,10 @@ import {
   signInWithEmail,
   registerWithEmail,
 } from '../lib/firebase';
+import {
+  checkUserRegistrationStatus,
+  completeGoogleRegistration,
+} from '../lib/walletApi';
 import { useAuth } from '../context/AuthContext';
 import { AuthLoadingScreen } from '../components/ProtectedRoute';
 
@@ -24,15 +30,15 @@ function getFriendlyAuthError(err: unknown): string {
     case 'auth/popup-closed-by-user':
       return 'Sign-in popup was closed before completing. Please try again.';
     case 'auth/popup-blocked':
-      return 'Popup was blocked on your browser. Redirecting you directly to Google Sign-In...';
+      return 'Popup was blocked on your browser. Allow popups or use Email & Password below.';
     case 'auth/unauthorized-domain':
       return `Domain "${host}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email or password.';
+      return 'Invalid email or password. New user? Use the Register tab above.';
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in.';
+      return 'An account with this email already exists. Switch to Login above.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
     default:
@@ -46,13 +52,16 @@ export const LoginPage: React.FC = () => {
     loading,
     needsRegistration,
     checkingRegistration,
+    markRegistrationComplete,
     sessionError,
     clearSessionError,
   } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'register' | 'login'>('register');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -76,22 +85,25 @@ export const LoginPage: React.FC = () => {
     setSubmitting(true);
     setPopupSlow(false);
 
-    // Watchdog timer: If popup hangs on white screen for >3.5s, notify user
     const slowTimer = setTimeout(() => {
       setPopupSlow(true);
-    }, 3500);
+    }, 4500);
 
     try {
       const cred = await signInWithGoogle();
       clearTimeout(slowTimer);
       if (cred?.user) {
-        navigate(from, { replace: true });
+        const isReg = await checkUserRegistrationStatus(
+          cred.user.uid,
+          cred.user.email
+        ).catch(() => false);
+        navigate(isReg ? from : '/complete-registration', { replace: true });
       }
     } catch (err: any) {
       clearTimeout(slowTimer);
       const code = err?.code || '';
       if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
-        setError('Popup was blocked by your browser. Use Direct Google Login below.');
+        setError('Popup was blocked by your browser. Allow popups or register/login with Email below.');
       } else {
         setError(getFriendlyAuthError(err));
       }
@@ -117,14 +129,38 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     clearSessionError();
     setError(null);
+
+    if (mode === 'register') {
+      if (fullName.trim().length < 2) {
+        setError('Please enter your full name (at least 2 characters).');
+        return;
+      }
+      if (phone.replace(/\D/g, '').length < 10) {
+        setError('Please enter a valid 10-digit Mobile / WhatsApp number.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        await signInWithEmail(email, password);
+        const cred = await signInWithEmail(email.trim(), password);
+        const isReg = await checkUserRegistrationStatus(
+          cred.user.uid,
+          cred.user.email
+        ).catch(() => false);
+        navigate(isReg ? from : '/complete-registration', { replace: true });
       } else {
-        await registerWithEmail(email, password);
+        const cred = await registerWithEmail(email.trim(), password);
+        await completeGoogleRegistration({
+          uid: cred.user.uid,
+          email: cred.user.email || email.trim(),
+          displayName: fullName.trim(),
+          phone: phone.trim(),
+        });
+        markRegistrationComplete(fullName.trim());
+        navigate(from, { replace: true });
       }
-      navigate(from, { replace: true });
     } catch (err) {
       setError(getFriendlyAuthError(err));
     } finally {
@@ -148,7 +184,7 @@ export const LoginPage: React.FC = () => {
         </Link>
 
         <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
-          <div className="text-center mb-6">
+          <div className="text-center mb-5">
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 mb-3 shadow-lg shadow-indigo-600/30">
               <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
                 <Shield className="w-6 h-6 text-cyan-400" />
@@ -158,10 +194,44 @@ export const LoginPage: React.FC = () => {
               VAULT PANEL
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              {mode === 'login'
-                ? 'Sign in with Google to access your User Dashboard'
-                : 'Create your VAULT PANEL account'}
+              {mode === 'register'
+                ? 'New User Registration — Create your account first'
+                : 'Sign in to access your User Dashboard'}
             </p>
+          </div>
+
+          {/* Register First / Login Tabs */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                mode === 'register'
+                  ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Register (New User)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Login</span>
+            </button>
           </div>
 
           {activeError && (
@@ -176,7 +246,7 @@ export const LoginPage: React.FC = () => {
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
                 <span className="leading-snug">
-                  Google popup is stuck white or loading slowly? Use Direct Sign-In below — it opens Google directly in your browser with zero popups.
+                  Google popup is stuck or blocked? Allow popups in your browser, use Email &amp; Password below, or try Mobile Redirect.
                 </span>
               </div>
               <button
@@ -184,7 +254,7 @@ export const LoginPage: React.FC = () => {
                 onClick={handleGoogleDirectRedirect}
                 className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs shadow-md transition-all cursor-pointer text-center"
               >
-                ⚡ Switch to Direct Google Sign-In Now
+                Try Mobile Redirect Sign-In
               </button>
             </div>
           )}
@@ -217,26 +287,31 @@ export const LoginPage: React.FC = () => {
                 />
               </svg>
             )}
-            <span>{submitting ? 'Connecting to Google...' : 'Continue with Google (Popup)'}</span>
+            <span>
+              {submitting
+                ? 'Connecting to Google...'
+                : mode === 'register'
+                ? 'Register with Google (Recommended)'
+                : 'Continue with Google (Recommended)'}
+            </span>
           </button>
 
-          {/* Direct fallback for slow/blocked popup windows */}
-          <div className="mt-2.5">
+          <div className="mt-2">
             <button
               type="button"
               onClick={handleGoogleDirectRedirect}
               disabled={submitting || redirecting}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-slate-700/70 text-slate-300 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
             >
               {redirecting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                  <span>Redirecting directly to Google...</span>
+                  <span>Redirecting to Google...</span>
                 </>
               ) : (
                 <>
                   <Globe className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Direct Google Sign-In (No Popup / Recommended)</span>
+                  <span>Redirect Google Sign-In (Mobile Browser Fallback)</span>
                 </>
               )}
             </button>
@@ -247,14 +322,45 @@ export const LoginPage: React.FC = () => {
               <div className="w-full border-t border-slate-800" />
             </div>
             <span className="relative px-3 bg-slate-900 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              or sign in with email
+              {mode === 'register' ? 'or register with email' : 'or sign in with email'}
             </span>
           </div>
 
           <form onSubmit={handleEmailSubmit} className="space-y-3.5">
+            {mode === 'register' && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Enter your full name"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Mobile / WhatsApp Number *
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="10-digit mobile number"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+              </>
+            )}
+
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Email Address
+                Email Address *
               </label>
               <input
                 type="email"
@@ -268,7 +374,7 @@ export const LoginPage: React.FC = () => {
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Password
+                Password *
               </label>
               <input
                 type="password"
@@ -285,36 +391,10 @@ export const LoginPage: React.FC = () => {
               disabled={submitting}
               className="w-full mt-2 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              <span>{mode === 'login' ? 'Sign In' : 'Create Account'}</span>
+              <span>{mode === 'register' ? 'Create Account & Continue' : 'Sign In'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
-
-          <div className="mt-5 text-center text-xs text-slate-400">
-            {mode === 'login' ? (
-              <>
-                Don&apos;t have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('register')}
-                  className="text-cyan-400 font-semibold hover:underline cursor-pointer"
-                >
-                  Register here
-                </button>
-              </>
-            ) : (
-              <>
-                Already registered?{' '}
-                <button
-                  type="button"
-                  onClick={() => setMode('login')}
-                  className="text-cyan-400 font-semibold hover:underline cursor-pointer"
-                >
-                  Sign in here
-                </button>
-              </>
-            )}
-          </div>
         </div>
       </div>
     </div>

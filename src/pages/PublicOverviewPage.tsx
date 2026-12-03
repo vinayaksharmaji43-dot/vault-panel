@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { Hero } from '../components/Hero';
@@ -14,15 +14,42 @@ import { LegalModal } from '../components/LegalModal';
 import { useAuth } from '../context/AuthContext';
 
 export const PublicOverviewPage: React.FC = () => {
-  const { user, logout, needsRegistration } = useAuth();
+  const { user, logout, needsRegistration, checkingRegistration, sessionError } = useAuth();
   const navigate = useNavigate();
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
 
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalType, setLegalType] = useState<'privacy' | 'terms'>('privacy');
+
+  useEffect(() => {
+    if (user && !checkingRegistration) {
+      let shouldRedirect = false;
+      try {
+        shouldRedirect = sessionStorage.getItem('vp_post_login_redirect') === '1';
+        if (shouldRedirect) sessionStorage.removeItem('vp_post_login_redirect');
+      } catch {}
+      if (shouldRedirect) {
+        navigate(needsRegistration ? '/complete-registration' : '/dashboard', { replace: true });
+      }
+    }
+  }, [user, needsRegistration, checkingRegistration, navigate]);
+
+  useEffect(() => {
+    if (sessionError) {
+      let shouldOpen = false;
+      try {
+        shouldOpen = sessionStorage.getItem('vp_open_auth_on_error') === '1';
+        if (shouldOpen) sessionStorage.removeItem('vp_open_auth_on_error');
+      } catch {}
+      if (shouldOpen) {
+        setAuthMode('login');
+        setAuthModalOpen(true);
+      }
+    }
+  }, [sessionError]);
 
   const handleOpenLogin = () => {
     if (user) {
@@ -90,6 +117,7 @@ export const PublicOverviewPage: React.FC = () => {
         {/* Hero Section */}
         <Hero
           onOpenLogin={handleOpenLogin}
+          onOpenRegister={handleOpenGetStarted}
           onExploreHowItWorks={handleExploreHowItWorks}
         />
 
