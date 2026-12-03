@@ -373,8 +373,8 @@ export async function syncProviderCatalog(
         ? calculateServicePricingFromINR(rawRate, SERVER2_MARKUP_PERCENT)
         : calculateServicePricing(rawRate, exchangeRate);
 
-    const rawMin = parseInt(String(s.min ?? '1'), 10);
-    const rawMax = parseInt(String(s.max ?? '100000'), 10);
+    const rawMin = parseInt(String(s.min ?? '1').replace(/[^\d]/g, ''), 10);
+    const rawMax = parseInt(String(s.max ?? '100000').replace(/[^\d]/g, ''), 10);
     const minQty = Number.isFinite(rawMin) && rawMin >= 1 ? rawMin : 1;
     const maxQty =
       Number.isFinite(rawMax) && rawMax >= minQty

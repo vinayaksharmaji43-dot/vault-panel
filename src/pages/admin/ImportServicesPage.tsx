@@ -184,11 +184,13 @@ export const ImportServicesPage: React.FC = () => {
           const pricing = isPrimeSmm
             ? calculateServicePricingFromINR(rawRate, SERVER2_MARKUP_PERCENT)
             : calculateServicePricing(rawRate, exchangeRate);
-          const minQty = Math.max(1, parseInt(String(s.min || '1'), 10) || 1);
-          const maxQty = Math.min(
-            2147483647,
-            Math.max(minQty, parseInt(String(s.max || '100000'), 10) || 100000)
-          );
+          const rawMin = parseInt(String(s.min ?? '1').replace(/[^\d]/g, ''), 10);
+          const rawMax = parseInt(String(s.max ?? '100000').replace(/[^\d]/g, ''), 10);
+          const minQty = Number.isFinite(rawMin) && rawMin >= 1 ? rawMin : 1;
+          const maxQty =
+            Number.isFinite(rawMax) && rawMax >= minQty
+              ? Math.min(2147483647, rawMax)
+              : Math.max(minQty, 100000);
 
           rowsToUpsert.push({
             id: `${provKey}-${s.service}`,

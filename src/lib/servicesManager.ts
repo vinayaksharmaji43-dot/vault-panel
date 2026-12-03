@@ -227,6 +227,11 @@ function extractExternalId(id: string, explicitExtId?: string): string {
   return '';
 }
 
+function parseQuantityValue(val: unknown, fallback: number): number {
+  const num = Number(val);
+  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : fallback;
+}
+
 function normalizeServicePricing(
   raw: {
     id: string;
@@ -298,8 +303,8 @@ function normalizeServicePricing(
     platformSlug: meta?.[2] || undefined,
     description: raw.description || '',
     pricePer1000: sellingPrice,
-    minQuantity: Number(raw.minQuantity || 1),
-    maxQuantity: Number(raw.maxQuantity || 100000),
+    minQuantity: parseQuantityValue(raw.minQuantity, 1),
+    maxQuantity: parseQuantityValue(raw.maxQuantity, 100000),
     approved: raw.approved !== undefined ? Boolean(raw.approved) : true,
     active: raw.active !== undefined ? Boolean(raw.active) : true,
     providerId: isPrimeSmm ? 'prov_primesmm_v2' : raw.providerId || 'prov_notpanel_v3',
@@ -446,83 +451,77 @@ export async function fetchApprovedServices(options?: {
 
   inFlightServicesPromise = (async () => {
     try {
-      const configPromise = getPricingConfig().catch(() => ({
+      const config = await getPricingConfig().catch(() => ({
         usdInrRate: DEFAULT_USD_INR_RATE,
         markupPercent: MARKUP_PERCENT,
       }));
-
-      const supabaseFast = fetchAllSupabaseServices(true).then((res) => ({
-        source: 'supabase' as const,
-        ...res,
-      }));
-
-      const firestoreFast = withTimeout(
-        getDocs(
-          query(
-            collection(db, 'services'),
-            where('approved', '==', true),
-            where('active', '==', true)
-          )
-        ).then((snap) => {
-          if (snap.empty) throw new Error('No Firestore services');
-          return { source: 'firestore' as const, docs: snap.docs };
-        }),
-        3000
-      );
-
-      const [config, fastest] = await Promise.all([
-        configPromise,
-        Promise.any([supabaseFast, firestoreFast]).catch(() => null),
-      ]);
-
       const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
 
-      let result: ServiceDoc[];
-      if (fastest?.source === 'supabase') {
-        result = fastest.rows.map((d: any) =>
+      // Authoritative catalog lives in Supabase (synced from Server 1 & Server 2 APIs).
+      // Never race stale Firestore docs against Supabase via Promise.any.
+      let result: ServiceDoc[] | null = null;
+      try {
+        const supabaseData = await fetchAllSupabaseServices(true);
+        result = supabaseData.rows.map((d: any) =>
           normalizeServicePricing(
             {
               id: d.id,
               name: d.name,
               category: d.category,
               description: d.description,
-              pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
-              minQuantity: Number(d.min_quantity || d.minQuantity || 1),
-              maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
+              pricePer1000: Number(d.price_per_1000 ?? d.pricePer1000 ?? 0),
+              minQuantity: parseQuantityValue(d.min_quantity ?? d.minQuantity, 1),
+              maxQuantity: parseQuantityValue(d.max_quantity ?? d.maxQuantity, 100000),
               approved: d.approved,
               active: d.active,
               providerId: d.provider_id || d.providerId,
             },
             exchangeRate,
-            fastest.metaMap,
-            fastest.primeSmmMetaMap
+            supabaseData.metaMap,
+            supabaseData.primeSmmMetaMap
           )
         );
-      } else if (fastest?.source === 'firestore') {
-        result = fastest.docs.map((d) => {
-          const data = d.data() as Partial<ServiceDoc>;
-          return normalizeServicePricing(
-            {
-              id: d.id,
-              name: data.name,
-              category: data.category,
-              description: data.description,
-              pricePer1000: data.pricePer1000,
-              minQuantity: data.minQuantity,
-              maxQuantity: data.maxQuantity,
-              approved: data.approved,
-              active: data.active,
-              providerId: data.providerId,
-              providerCost: data.providerCost,
-              providerRateUSD: data.providerRateUSD,
-              externalServiceId: data.externalServiceId,
-            },
-            exchangeRate,
-            cachedMetaMap,
-            cachedPrimeSmmMetaMap
-          );
-        });
-      } else {
+      } catch {
+        // Fallback to Firestore ONLY if Supabase is completely unavailable
+        const firestoreDocs = await withTimeout(
+          getDocs(
+            query(
+              collection(db, 'services'),
+              where('approved', '==', true),
+              where('active', '==', true)
+            )
+          ).then((snap) => (snap.empty ? null : snap.docs)),
+          3500
+        ).catch(() => null);
+
+        if (firestoreDocs) {
+          result = firestoreDocs.map((d) => {
+            const data = d.data() as Partial<ServiceDoc>;
+            return normalizeServicePricing(
+              {
+                id: d.id,
+                name: data.name,
+                category: data.category,
+                description: data.description,
+                pricePer1000: data.pricePer1000,
+                minQuantity: data.minQuantity,
+                maxQuantity: data.maxQuantity,
+                approved: data.approved,
+                active: data.active,
+                providerId: data.providerId,
+                providerCost: data.providerCost,
+                providerRateUSD: data.providerRateUSD,
+                externalServiceId: data.externalServiceId,
+              },
+              exchangeRate,
+              cachedMetaMap,
+              cachedPrimeSmmMetaMap
+            );
+          });
+        }
+      }
+
+      if (!result || result.length === 0) {
         result = buildCoreServicesList(exchangeRate);
       }
 
@@ -566,9 +565,9 @@ export async function fetchAllAdminServices(options?: {
           name: d.name,
           category: d.category,
           description: d.description,
-          pricePer1000: Number(d.price_per_1000 || d.pricePer1000 || 0),
-          minQuantity: Number(d.min_quantity || d.minQuantity || 1),
-          maxQuantity: Number(d.max_quantity || d.maxQuantity || 100000),
+          pricePer1000: Number(d.price_per_1000 ?? d.pricePer1000 ?? 0),
+          minQuantity: parseQuantityValue(d.min_quantity ?? d.minQuantity, 1),
+          maxQuantity: parseQuantityValue(d.max_quantity ?? d.maxQuantity, 100000),
           approved: d.approved,
           active: d.active,
           providerId: d.provider_id || d.providerId,
