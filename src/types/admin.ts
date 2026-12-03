@@ -56,6 +56,7 @@ export interface AdminOrderDoc {
   orderId: string;
   userId: string;
   userEmail?: string;
+  userName?: string;
   serviceId: string;
   serviceName: string;
   category: string;
@@ -68,9 +69,15 @@ export interface AdminOrderDoc {
   expectedProfit?: number;
   markupPercent?: number;
   providerOrderId?: string;
+  providerKey?: 'notpanel' | 'primesmm' | 'manual';
+  providerName?: string;
   status: OrderStatus;
   providerStatus?: string;
   providerError?: string;
+  startCount?: string;
+  remains?: string;
+  dispatchedAt?: string;
+  lastCheckedAt?: string;
   idempotencyKey?: string;
   createdAt?: Timestamp | string | null;
   updatedAt?: Timestamp | string | null;

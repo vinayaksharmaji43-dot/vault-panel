@@ -7,11 +7,21 @@ import {
   Eye,
   X,
   AlertTriangle,
+  Copy,
+  Check,
+  ExternalLink,
+  Send,
+  RefreshCw,
+  Server,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
 import {
+  dispatchOrderToProviderApi,
   executeAdminWalletAdjustment,
   fetchAllOrdersForAdmin,
+  syncOrderStatusWithProviderApi,
   updateAdminOrderStatus,
 } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
@@ -28,6 +38,42 @@ const STATUS_OPTIONS: OrderStatus[] = [
   'Refunded',
 ];
 
+const CopyChipButton: React.FC<{
+  value: string;
+  label?: string;
+  compact?: boolean;
+}> = ({ value, label = 'Copy', compact = false }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={`Copy ${value}`}
+      className={`inline-flex items-center gap-1 rounded-lg border transition-all cursor-pointer shrink-0 ${
+        copied
+          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+          : 'bg-slate-800/80 hover:bg-slate-700 border-slate-700 text-slate-300 hover:text-white'
+      } ${compact ? 'px-2 py-1 text-[10px] font-semibold' : 'px-2.5 py-1.5 text-xs font-semibold'}`}
+    >
+      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+      <span>{copied ? 'Copied' : label}</span>
+    </button>
+  );
+};
+
 export const OrderManagementPage: React.FC = () => {
   const [orders, setOrders] = useState<AdminOrderDoc[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,6 +82,8 @@ export const OrderManagementPage: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<AdminOrderDoc | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [processingRefund, setProcessingRefund] = useState(false);
+  const [dispatchingId, setDispatchingId] = useState<string | null>(null);
+  const [syncingStatusId, setSyncingStatusId] = useState<string | null>(null);
 
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -56,18 +104,70 @@ export const OrderManagementPage: React.FC = () => {
     fetchOrders();
   }, []);
 
+  const patchLocalOrder = (orderId: string, patch: Partial<AdminOrderDoc>) => {
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o)));
+    setSelectedOrder((prev) => (prev && prev.id === orderId ? { ...prev, ...patch } : prev));
+  };
+
+  const handleDispatchToApi = async (order: AdminOrderDoc) => {
+    setDispatchingId(order.id);
+    try {
+      const res = await dispatchOrderToProviderApi(order.id);
+      if (!res.success) {
+        throw new Error(res.error || 'Upstream API rejected the order.');
+      }
+      const nextStatus: OrderStatus = res.status || 'Processing';
+      patchLocalOrder(order.id, {
+        status: nextStatus,
+        providerOrderId: res.providerOrderId,
+        providerKey: res.providerKey,
+        providerName: res.providerName,
+        providerStatus: res.providerStatus || 'In progress',
+        providerError: undefined,
+      });
+      showToast(
+        'success',
+        `Approved & sent to ${res.providerName || 'API'}! Provider Order #${res.providerOrderId}`
+      );
+    } catch (err: any) {
+      const errMsg = err?.message || 'API dispatch failed.';
+      patchLocalOrder(order.id, { providerError: errMsg });
+      showToast('error', errMsg);
+    } finally {
+      setDispatchingId(null);
+    }
+  };
+
+  const handleSyncProviderStatus = async (order: AdminOrderDoc) => {
+    setSyncingStatusId(order.id);
+    try {
+      const res = await syncOrderStatusWithProviderApi(order.id);
+      if (!res.success) {
+        throw new Error(res.error || 'Unable to fetch upstream order status.');
+      }
+      patchLocalOrder(order.id, {
+        status: res.status || order.status,
+        providerStatus: res.providerStatus || order.providerStatus,
+        startCount: res.startCount,
+        remains: res.remains,
+        providerError: undefined,
+      });
+      showToast(
+        'success',
+        `Synced status: ${res.providerStatus || res.status} (Remains: ${res.remains ?? '—'})`
+      );
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to sync status from API.');
+    } finally {
+      setSyncingStatusId(null);
+    }
+  };
+
   const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
     setUpdatingStatus(true);
     try {
       await updateAdminOrderStatus(orderId, newStatus);
-
-      setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
-      );
-      if (selectedOrder?.id === orderId) {
-        setSelectedOrder((prev) => (prev ? { ...prev, status: newStatus } : null));
-      }
-
+      patchLocalOrder(orderId, { status: newStatus });
       showToast('success', `Order status updated to "${newStatus}".`);
     } catch (err: any) {
       showToast('error', 'Status update failed: ' + (err?.message || 'Unknown error'));
@@ -102,14 +202,7 @@ export const OrderManagementPage: React.FC = () => {
         adminEmail: user?.email || 'admin',
       });
       await updateAdminOrderStatus(order.id, 'Refunded');
-
-      setOrders((prev) =>
-        prev.map((o) => (o.id === order.id ? { ...o, status: 'Refunded' } : o))
-      );
-      if (selectedOrder?.id === order.id) {
-        setSelectedOrder((prev) => (prev ? { ...prev, status: 'Refunded' } : null));
-      }
-
+      patchLocalOrder(order.id, { status: 'Refunded' });
       showToast('success', `Refund of ${formatCurrency(order.totalAmount, 'INR')} processed successfully.`);
     } catch (err: any) {
       showToast('error', 'Refund transaction failed: ' + (err?.message || 'Unknown error'));
@@ -123,19 +216,57 @@ export const OrderManagementPage: React.FC = () => {
     const matchesSearch =
       (o.orderId || o.id).toLowerCase().includes(term) ||
       o.userId.toLowerCase().includes(term) ||
+      (o.userEmail || '').toLowerCase().includes(term) ||
       o.serviceName.toLowerCase().includes(term) ||
-      (o.target || '').toLowerCase().includes(term);
+      (o.target || '').toLowerCase().includes(term) ||
+      (o.providerOrderId || '').toLowerCase().includes(term);
     const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
+  const getOrderServerInfo = (o: AdminOrderDoc) => {
+    const isS2 = o.serviceId?.startsWith('primesmm-') || o.markupPercent === 30;
+    const isApi =
+      isS2 || o.serviceId?.startsWith('notpanel-') || o.serviceId?.startsWith('np_');
+    const mult = isS2 ? 1.3 : 1.25;
+    const pCost =
+      typeof o.providerCost === 'number' && o.providerCost > 0
+        ? o.providerCost
+        : Math.round(((o.totalAmount || 0) / mult) * 100) / 100;
+    const profit =
+      typeof o.expectedProfit === 'number'
+        ? o.expectedProfit
+        : Math.round((o.totalAmount - pCost) * 100) / 100;
+    return {
+      isS2,
+      isApi,
+      serverLabel: isS2 ? 'Server 2 (PrimeSMM)' : isApi ? 'Server 1 (NotPanel)' : 'Manual Service',
+      extId: isS2
+        ? o.serviceId.replace(/^primesmm-/, '')
+        : o.serviceId.replace(/^(notpanel-|np_)/, ''),
+      markup: isS2 ? 30 : 25,
+      pCost,
+      profit,
+    };
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">Order Management</h1>
-        <p className="text-sm text-slate-400">
-          Track customer service requests, manage fulfillments, retry requests, and process refunds
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Order Management</h1>
+          <p className="text-sm text-slate-400">
+            Inspect full order details, copy targets/IDs, approve &amp; send to Server 1/2 API, or process refunds
+          </p>
+        </div>
+        <button
+          onClick={fetchOrders}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 text-xs font-semibold text-slate-200 transition-all cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>Refresh Orders</span>
+        </button>
       </div>
 
       {/* Filters and search */}
@@ -146,7 +277,7 @@ export const OrderManagementPage: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by Order ID, User UID, Target link, or Service..."
+            placeholder="Search by Order ID, Provider Order ID, Email, User UID, Target link, or Service..."
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
           />
         </div>
@@ -173,12 +304,12 @@ export const OrderManagementPage: React.FC = () => {
               <tr className="border-b border-slate-800 bg-slate-950/40 text-xs font-semibold uppercase tracking-wider text-slate-400">
                 <th className="px-5 py-3.5">Order ID</th>
                 <th className="px-5 py-3.5">User</th>
-                <th className="px-5 py-3.5">Service</th>
+                <th className="px-5 py-3.5">Service &amp; Target</th>
                 <th className="px-5 py-3.5">Quantity</th>
                 <th className="px-5 py-3.5">Selling Price</th>
                 <th className="px-5 py-3.5">Provider Cost</th>
                 <th className="px-5 py-3.5">Profit</th>
-                <th className="px-5 py-3.5">Status</th>
+                <th className="px-5 py-3.5">Status / API</th>
                 <th className="px-5 py-3.5">Date</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
@@ -198,26 +329,33 @@ export const OrderManagementPage: React.FC = () => {
                 </tr>
               ) : (
                 filtered.map((o) => {
-                  const isS2 = o.serviceId?.startsWith('primesmm-') || o.markupPercent === 30;
-                  const mult = isS2 ? 1.30 : 1.25;
-                  const pCost = typeof o.providerCost === 'number' && o.providerCost > 0
-                    ? o.providerCost
-                    : Math.round(((o.totalAmount || 0) / mult) * 100) / 100;
-                  const profit = typeof o.expectedProfit === 'number'
-                    ? o.expectedProfit
-                    : Math.round((o.totalAmount - pCost) * 100) / 100;
+                  const info = getOrderServerInfo(o);
 
                   return (
                     <tr key={o.id} className="hover:bg-slate-800/40 transition-colors">
-                      <td className="px-5 py-3.5 font-mono text-xs font-bold text-white">
-                        {o.orderId || o.id}
+                      <td className="px-5 py-3.5 font-mono text-xs font-bold text-white whitespace-nowrap">
+                        <div>{o.orderId || o.id}</div>
+                        <span
+                          className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            info.isS2
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                          }`}
+                        >
+                          {info.isS2 ? 'Server 2' : 'Server 1'} #{info.extId}
+                        </span>
                       </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-400">
-                        {o.userId.slice(0, 10)}...
+                      <td className="px-5 py-3.5 text-xs">
+                        {o.userEmail ? (
+                          <div className="text-slate-200 font-medium truncate max-w-[160px]">{o.userEmail}</div>
+                        ) : null}
+                        <div className="font-mono text-[11px] text-slate-400">
+                          {o.userId.slice(0, 12)}...
+                        </div>
                       </td>
-                      <td className="px-5 py-3.5 max-w-[200px]">
+                      <td className="px-5 py-3.5 max-w-[240px]">
                         <div className="font-semibold text-white truncate">{o.serviceName}</div>
-                        <div className="text-[11px] text-slate-400 truncate font-mono">{o.target}</div>
+                        <div className="text-[11px] text-cyan-400 truncate font-mono">{o.target}</div>
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-slate-200">
                         {o.quantity.toLocaleString()}
@@ -226,25 +364,49 @@ export const OrderManagementPage: React.FC = () => {
                         {formatCurrency(o.totalAmount, 'INR')}
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-rose-300">
-                        {formatCurrency(pCost, 'INR')}
+                        {formatCurrency(info.pCost, 'INR')}
                       </td>
                       <td className="px-5 py-3.5 font-mono font-semibold text-emerald-400 text-xs">
-                        +{formatCurrency(profit, 'INR')}
+                        +{formatCurrency(info.profit, 'INR')}
                       </td>
                       <td className="px-5 py-3.5">
                         <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${getOrderStatusBadge(o.status)}`}>
                           {o.status}
                         </span>
+                        {o.providerOrderId && (
+                          <div className="text-[10px] font-mono text-emerald-400 mt-1">
+                            API #{o.providerOrderId}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-400">{formatDate(o.createdAt)}</td>
-                      <td className="px-5 py-3.5 text-right">
-                        <button
-                          onClick={() => setSelectedOrder(o)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer inline-flex items-center gap-1"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Manage</span>
-                        </button>
+                      <td className="px-5 py-3.5 text-xs text-slate-400 whitespace-nowrap">
+                        {formatDate(o.createdAt)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {info.isApi && !o.providerOrderId && o.status === 'Pending' && (
+                            <button
+                              onClick={() => handleDispatchToApi(o)}
+                              disabled={dispatchingId === o.id}
+                              title="Approve & send directly to upstream API"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-semibold text-emerald-300 transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              {dispatchingId === o.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                              <span>Send API</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setSelectedOrder(o)}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Manage</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -255,140 +417,321 @@ export const OrderManagementPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Order Details & Actions Modal */}
-      {selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <ClipboardList className="w-5 h-5 text-amber-400" />
-                  <span>Order #{selectedOrder.orderId || selectedOrder.id}</span>
-                </h2>
-                <p className="text-xs text-slate-400 font-mono">User ID: {selectedOrder.userId}</p>
-              </div>
-              <button onClick={() => setSelectedOrder(null)} className="text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* Full Order Details & API Dispatch Modal */}
+      {selectedOrder && (() => {
+        const info = getOrderServerInfo(selectedOrder);
+        const orderIdText = selectedOrder.orderId || selectedOrder.id;
+        const isUrl = /^https?:\/\//i.test(selectedOrder.target || '');
+        const fullCopySummary = [
+          `Order ID: ${orderIdText}`,
+          `Server: ${info.serverLabel}`,
+          `Service: ${selectedOrder.serviceName} (${selectedOrder.serviceId})`,
+          `Target / Link: ${selectedOrder.target}`,
+          `Quantity: ${selectedOrder.quantity}`,
+          `Selling Price: ${formatCurrency(selectedOrder.totalAmount, 'INR')}`,
+          `Provider Cost: ${formatCurrency(info.pCost, 'INR')}`,
+          `Expected Profit (+${info.markup}%): +${formatCurrency(info.profit, 'INR')}`,
+          `Status: ${selectedOrder.status}`,
+          selectedOrder.providerOrderId ? `API Order ID: ${selectedOrder.providerOrderId}` : null,
+          selectedOrder.userEmail ? `User Email: ${selectedOrder.userEmail}` : null,
+          `User UID: ${selectedOrder.userId}`,
+          `Created: ${formatDate(selectedOrder.createdAt)}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-            {/* Info grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Service:</div>
-                <div className="font-semibold text-white truncate">{selectedOrder.serviceName}</div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Target / Link:</div>
-                <div className="font-mono text-cyan-400 truncate">{selectedOrder.target}</div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Quantity:</div>
-                <div className="font-bold text-white">{selectedOrder.quantity.toLocaleString()}</div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Customer Selling Price:</div>
-                <div className="font-bold text-amber-400 text-sm">
-                  {formatCurrency(selectedOrder.totalAmount, 'INR')}
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm animate-fade-in">
+            <div className="w-full max-w-2xl bg-slate-900 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto">
+              {/* Modal Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-800">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ClipboardList className="w-5 h-5 text-amber-400 shrink-0" />
+                    <h2 className="text-base sm:text-lg font-bold text-white break-all">
+                      Order #{orderIdText}
+                    </h2>
+                    <CopyChipButton value={orderIdText} label="Copy ID" compact />
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${getOrderStatusBadge(
+                        selectedOrder.status
+                      )}`}
+                    >
+                      {selectedOrder.status}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    {selectedOrder.userEmail && (
+                      <span className="text-slate-200 font-medium break-all">
+                        {selectedOrder.userEmail}
+                      </span>
+                    )}
+                    <span className="font-mono break-all">UID: {selectedOrder.userId}</span>
+                    <CopyChipButton value={selectedOrder.userId} label="Copy UID" compact />
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Placed: {formatDate(selectedOrder.createdAt)}
+                    {selectedOrder.updatedAt ? ` • Updated: ${formatDate(selectedOrder.updatedAt)}` : ''}
+                  </div>
                 </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">Locked Provider Cost:</div>
-                <div className="font-bold text-rose-300 text-sm">
-                  {formatCurrency(
-                    selectedOrder.providerCost ||
-                      Math.round(
-                        (selectedOrder.totalAmount /
-                          (selectedOrder.serviceId?.startsWith('primesmm-') ||
-                          selectedOrder.markupPercent === 30
-                            ? 1.30
-                            : 1.25)) *
-                          100
-                      ) / 100,
-                    'INR'
-                  )}
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-                <div className="text-slate-400">
-                  Expected Profit (+
-                  {selectedOrder.serviceId?.startsWith('primesmm-') ||
-                  selectedOrder.markupPercent === 30
-                    ? '30'
-                    : '25'}
-                  %):
-                </div>
-                <div className="font-bold text-emerald-400 text-sm">
-                  +{formatCurrency(
-                    selectedOrder.expectedProfit !== undefined
-                      ? selectedOrder.expectedProfit
-                      : Math.round(
-                          (selectedOrder.totalAmount -
-                            (selectedOrder.providerCost ||
-                              selectedOrder.totalAmount /
-                                (selectedOrder.serviceId?.startsWith('primesmm-') ||
-                                selectedOrder.markupPercent === 30
-                                  ? 1.30
-                                  : 1.25))) *
-                            100
-                        ) / 100,
-                    'INR'
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Provider Verification Info */}
-            {(selectedOrder.providerRateUSD || selectedOrder.exchangeRate) && (
-              <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] font-mono text-slate-400 flex items-center justify-between flex-wrap gap-2">
-                <span>NotPanel Rate: ${selectedOrder.providerRateUSD?.toFixed(3) || '—'} / 1K</span>
-                <span>Locked USD-INR Rate: ₹{selectedOrder.exchangeRate?.toFixed(2) || '—'}</span>
-                <span className="text-emerald-400 font-semibold">Markup: 25% Verified</span>
-              </div>
-            )}
-
-            {/* Status change actions */}
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-300">Update Fulfillment Status</label>
-              <div className="flex flex-wrap gap-2">
-                {STATUS_OPTIONS.map((st) => (
+                <div className="flex items-center gap-2">
+                  <CopyChipButton value={fullCopySummary} label="Copy All" />
                   <button
-                    key={st}
-                    onClick={() => handleUpdateStatus(selectedOrder.id, st)}
-                    disabled={updatingStatus || selectedOrder.status === st}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      selectedOrder.status === st
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                    }`}
+                    onClick={() => setSelectedOrder(null)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                   >
-                    {st}
+                    <X className="w-4 h-4" />
                   </button>
-                ))}
+                </div>
               </div>
-            </div>
 
-            {/* Refund Action Card */}
-            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-2">
-              <div className="flex items-center gap-2 text-rose-300 font-bold text-xs">
-                <AlertTriangle className="w-4 h-4" />
-                <span>Financial Refund Action</span>
+              {/* Full Service & Target Cards (Zero Truncation + Copyable) */}
+              <div className="space-y-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                        Service
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          info.isS2
+                            ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                            : 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
+                        }`}
+                      >
+                        <Server className="w-3 h-3" />
+                        {info.serverLabel}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-slate-300">
+                        ID: {selectedOrder.serviceId}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] text-slate-400">
+                        {selectedOrder.category}
+                      </span>
+                    </div>
+                    <CopyChipButton
+                      value={`${selectedOrder.serviceName} (${selectedOrder.serviceId})`}
+                      label="Copy"
+                      compact
+                    />
+                  </div>
+                  <div className="font-semibold text-white text-sm leading-relaxed break-words select-all">
+                    {selectedOrder.serviceName}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                      Target / Link / Details
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {isUrl && (
+                        <a
+                          href={selectedOrder.target}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/25 text-[10px] font-semibold transition-all"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Open</span>
+                        </a>
+                      )}
+                      <CopyChipButton value={selectedOrder.target} label="Copy Link" compact />
+                    </div>
+                  </div>
+                  <div className="font-mono text-cyan-300 text-xs sm:text-sm break-all leading-relaxed select-all bg-slate-900/80 p-2.5 rounded-lg border border-slate-800/80">
+                    {selectedOrder.target}
+                  </div>
+                </div>
               </div>
-              <p className="text-[11px] text-slate-400">
-                Executing a refund will credit {formatCurrency(selectedOrder.totalAmount, 'INR')} directly back to the customer's wallet balance through an atomic Firestore ledger transaction.
-              </p>
-              <button
-                onClick={() => handleRefundOrder(selectedOrder)}
-                disabled={processingRefund || selectedOrder.status === 'Refunded'}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold transition-all cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{processingRefund ? 'Processing...' : 'Process Order Refund'}</span>
-              </button>
+
+              {/* Quantity & Financial Breakdown */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-slate-400">Quantity</span>
+                    <CopyChipButton value={String(selectedOrder.quantity)} label="Copy" compact />
+                  </div>
+                  <div className="font-bold text-white text-sm font-mono">
+                    {selectedOrder.quantity.toLocaleString()}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                  <div className="text-slate-400">Selling Price</div>
+                  <div className="font-bold text-amber-400 text-sm font-mono">
+                    {formatCurrency(selectedOrder.totalAmount, 'INR')}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                  <div className="text-slate-400">Provider Cost</div>
+                  <div className="font-bold text-rose-300 text-sm font-mono">
+                    {formatCurrency(info.pCost, 'INR')}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                  <div className="text-slate-400">Profit (+{info.markup}%)</div>
+                  <div className="font-bold text-emerald-400 text-sm font-mono">
+                    +{formatCurrency(info.profit, 'INR')}
+                  </div>
+                </div>
+              </div>
+
+              {/* Automated Upstream API Approval & Live Status Sync */}
+              {info.isApi && (
+                <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-500/10 via-slate-950 to-cyan-500/10 border border-emerald-500/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Send className="w-4 h-4 text-emerald-400" />
+                      <span className="text-xs font-bold text-white">
+                        Automated API Dispatch ({info.serverLabel})
+                      </span>
+                    </div>
+                    {selectedOrder.providerOrderId ? (
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-mono font-bold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          API Order #{selectedOrder.providerOrderId}
+                        </span>
+                        <CopyChipButton
+                          value={selectedOrder.providerOrderId}
+                          label="Copy"
+                          compact
+                        />
+                      </div>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-semibold">
+                        Awaiting API Dispatch
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedOrder.providerError && (
+                    <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-200 break-words">
+                      <strong className="text-rose-300">Last API Response:</strong>{' '}
+                      {selectedOrder.providerError}
+                    </div>
+                  )}
+
+                  {selectedOrder.providerOrderId ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap gap-3 font-mono text-[11px] text-slate-300">
+                        <span>
+                          API Status:{' '}
+                          <strong className="text-cyan-300">
+                            {selectedOrder.providerStatus || 'In progress'}
+                          </strong>
+                        </span>
+                        {selectedOrder.startCount !== undefined && (
+                          <span>Start: {selectedOrder.startCount}</span>
+                        )}
+                        {selectedOrder.remains !== undefined && (
+                          <span>Remains: {selectedOrder.remains}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSyncProviderStatus(selectedOrder)}
+                        disabled={syncingStatusId === selectedOrder.id}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${
+                            syncingStatusId === selectedOrder.id ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>Sync Live Status from API</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-[11px] text-slate-300">
+                        Click Approve &amp; Send to submit this order directly to {info.serverLabel} via API and mark it Processing automatically.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleDispatchToApi(selectedOrder)}
+                        disabled={dispatchingId === selectedOrder.id}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {dispatchingId === selectedOrder.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {dispatchingId === selectedOrder.id
+                            ? 'Sending to API...'
+                            : 'Approve & Send to API Now'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Provider Verification Info */}
+              {(selectedOrder.providerRateUSD || selectedOrder.exchangeRate) && (
+                <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] font-mono text-slate-400 flex items-center justify-between flex-wrap gap-2">
+                  <span>
+                    {info.isS2 ? 'PrimeSMM Rate (INR)' : 'NotPanel Rate (USD)'}:{' '}
+                    {selectedOrder.providerRateUSD
+                      ? `$${selectedOrder.providerRateUSD.toFixed(3)} / 1K`
+                      : 'INR Native'}
+                  </span>
+                  <span>Locked USD-INR: ₹{selectedOrder.exchangeRate?.toFixed(2) || '—'}</span>
+                  <span className="text-emerald-400 font-semibold">
+                    Markup: {info.markup}% Verified
+                  </span>
+                </div>
+              )}
+
+              {/* Manual status override */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-300">
+                  Manual Fulfillment Status Override
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {STATUS_OPTIONS.map((st) => (
+                    <button
+                      key={st}
+                      onClick={() => handleUpdateStatus(selectedOrder.id, st)}
+                      disabled={updatingStatus || selectedOrder.status === st}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        selectedOrder.status === st
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Refund Action Card */}
+              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-2">
+                <div className="flex items-center gap-2 text-rose-300 font-bold text-xs">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>Financial Refund Action</span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Executing a refund will credit {formatCurrency(selectedOrder.totalAmount, 'INR')} directly back to the customer&apos;s wallet balance through an atomic ledger transaction.
+                </p>
+                <button
+                  onClick={() => handleRefundOrder(selectedOrder)}
+                  disabled={processingRefund || selectedOrder.status === 'Refunded'}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold transition-all cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{processingRefund ? 'Processing...' : 'Process Order Refund'}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

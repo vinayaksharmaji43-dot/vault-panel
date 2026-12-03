@@ -19,7 +19,11 @@ import {
   savePaymentSettings,
   verifyFamPayDeposit,
 } from './src/lib/famappGateway.ts';
-import { createOrderWithSupabaseWallet } from './src/lib/orderEngine.ts';
+import {
+  createOrderWithSupabaseWallet,
+  dispatchExistingOrderToProvider,
+  refreshOrderStatusFromProvider,
+} from './src/lib/orderEngine.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -339,6 +343,32 @@ const server = http.createServer(async (req, res) => {
           idempotencyKey: String(parsed.idempotencyKey || ''),
         }
       );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (
+      (pathname === '/api/admin/orders/dispatch' ||
+        pathname === '/api/admin/orders/sync-status') &&
+      req.method === 'POST'
+    ) {
+      try {
+        await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      const parsed = JSON.parse((await readBody(req)) || '{}');
+      const engineEnv = {
+        supabaseUrl: SUPABASE_URL,
+        supabaseKey: SUPABASE_KEY,
+        providerApiUrl: PROVIDER_API_URL,
+        providerApiKey: PROVIDER_API_KEY,
+        provider2ApiUrl: PROVIDER2_API_URL,
+        provider2ApiKey: PROVIDER2_API_KEY,
+      };
+      const result =
+        pathname === '/api/admin/orders/dispatch'
+          ? await dispatchExistingOrderToProvider(engineEnv, String(parsed.orderId || ''))
+          : await refreshOrderStatusFromProvider(engineEnv, String(parsed.orderId || ''));
       return sendJson(res, result.statusCode, result.body);
     }
 

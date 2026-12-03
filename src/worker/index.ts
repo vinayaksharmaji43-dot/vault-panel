@@ -19,7 +19,11 @@ import {
   verifyFamPayDeposit,
   type FamPayEnv,
 } from '../lib/famappGateway';
-import { createOrderWithSupabaseWallet } from '../lib/orderEngine';
+import {
+  createOrderWithSupabaseWallet,
+  dispatchExistingOrderToProvider,
+  refreshOrderStatusFromProvider,
+} from '../lib/orderEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -791,8 +795,75 @@ async function handleProviderProxy(request: Request, env: Env, action: string): 
     body: params.toString(),
   });
 
-  const data = await upstreamRes.json();
-  return jsonResponse(data, upstreamRes.status);
+  const rawText = await upstreamRes.text();
+  try {
+    const data = JSON.parse(rawText);
+    return jsonResponse(data, upstreamRes.status);
+  } catch {
+    return jsonResponse(
+      {
+        error: `Upstream ${isPrimeSmm ? 'Server 2' : 'Server 1'} returned non-JSON response (HTTP ${upstreamRes.status})`,
+        detail: rawText.slice(0, 200),
+      },
+      upstreamRes.status >= 400 ? upstreamRes.status : 502
+    );
+  }
+}
+
+async function handleAdminOrderDispatch(request: Request, env: Env): Promise<Response> {
+  try {
+    await verifyAdminCaller(request, env);
+  } catch (err: any) {
+    return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
+  }
+  const body = (await request.json().catch(() => null)) as { orderId?: string } | null;
+  if (!body?.orderId) {
+    return jsonResponse({ error: 'orderId is required' }, 400);
+  }
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+  if (!env.SUPABASE_URL || !supabaseKey) {
+    return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
+  }
+  const result = await dispatchExistingOrderToProvider(
+    {
+      supabaseUrl: env.SUPABASE_URL,
+      supabaseKey,
+      providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+      providerApiKey: env.PROVIDER_API_KEY || '',
+      provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+      provider2ApiKey: env.PROVIDER2_API_KEY || '',
+    },
+    String(body.orderId)
+  );
+  return jsonResponse(result.body, result.statusCode);
+}
+
+async function handleAdminOrderSyncStatus(request: Request, env: Env): Promise<Response> {
+  try {
+    await verifyAdminCaller(request, env);
+  } catch (err: any) {
+    return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
+  }
+  const body = (await request.json().catch(() => null)) as { orderId?: string } | null;
+  if (!body?.orderId) {
+    return jsonResponse({ error: 'orderId is required' }, 400);
+  }
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+  if (!env.SUPABASE_URL || !supabaseKey) {
+    return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
+  }
+  const result = await refreshOrderStatusFromProvider(
+    {
+      supabaseUrl: env.SUPABASE_URL,
+      supabaseKey,
+      providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+      providerApiKey: env.PROVIDER_API_KEY || '',
+      provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+      provider2ApiKey: env.PROVIDER2_API_KEY || '',
+    },
+    String(body.orderId)
+  );
+  return jsonResponse(result.body, result.statusCode);
 }
 
 async function handleGetPricingConfig(_request: Request, env: Env): Promise<Response> {
@@ -1284,6 +1355,14 @@ export default {
 
     if (url.pathname === '/api/orders/create' && request.method === 'POST') {
       return handleCreateOrder(request, env);
+    }
+
+    if (url.pathname === '/api/admin/orders/dispatch' && request.method === 'POST') {
+      return handleAdminOrderDispatch(request, env);
+    }
+
+    if (url.pathname === '/api/admin/orders/sync-status' && request.method === 'POST') {
+      return handleAdminOrderSyncStatus(request, env);
     }
 
     // Catalog Sync & Diagnostics Endpoints

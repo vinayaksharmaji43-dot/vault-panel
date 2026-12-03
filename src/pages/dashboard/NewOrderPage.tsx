@@ -13,6 +13,10 @@ import {
   Clock,
   RefreshCw,
   XCircle,
+  Copy,
+  Sparkles,
+  ArrowRight,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
@@ -71,6 +75,18 @@ export const NewOrderPage: React.FC = () => {
   const [serviceSearch, setServiceSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [orderPopup, setOrderPopup] = useState<{
+    orderId: string;
+    serviceName: string;
+    serverLabel: string;
+    target: string;
+    quantity: number;
+    totalAmount: number;
+    remainingBalance: number;
+    status: string;
+    providerOrderId?: string;
+  } | null>(null);
+  const [copiedPopupId, setCopiedPopupId] = useState(false);
 
   const platformMenuRef = useRef<HTMLDivElement>(null);
   const serviceMenuRef = useRef<HTMLDivElement>(null);
@@ -324,6 +340,8 @@ export const NewOrderPage: React.FC = () => {
         orderId?: string;
         totalAmount?: number;
         remainingBalance?: number;
+        status?: string;
+        providerOrderId?: string;
       };
 
       if (!res.ok) {
@@ -340,9 +358,22 @@ export const NewOrderPage: React.FC = () => {
       }
       const deducted = typeof data.totalAmount === 'number' ? data.totalAmount : estimatedTotal;
       const rem = typeof data.remainingBalance === 'number' ? data.remainingBalance : Math.max(0, walletBalance - deducted);
+      const createdId = data.orderId || 'VP-ORDER';
       setSuccessMsg(
-        `Order ${data.orderId || ''} placed successfully! ${formatCurrency(deducted, 'INR')} deducted • Remaining balance: ${formatCurrency(rem, 'INR')}`
+        `Order ${createdId} placed successfully! ${formatCurrency(deducted, 'INR')} deducted • Remaining balance: ${formatCurrency(rem, 'INR')}`
       );
+      setCopiedPopupId(false);
+      setOrderPopup({
+        orderId: createdId,
+        serviceName: currentService.name,
+        serverLabel: selectedServer === 'server2' ? 'Server 2 (PrimeSMM)' : 'Server 1 (NotPanel)',
+        target: trimmedTarget,
+        quantity: qtyNum,
+        totalAmount: deducted,
+        remainingBalance: rem,
+        status: data.status || (data.providerOrderId ? 'Processing' : 'Pending'),
+        providerOrderId: data.providerOrderId ? String(data.providerOrderId) : undefined,
+      });
       setTarget('');
       setIdempotencyKey(crypto.randomUUID());
     } catch (err) {
@@ -791,6 +822,172 @@ export const NewOrderPage: React.FC = () => {
           <span>{submitting ? 'Submitting Order...' : 'Confirm Order'}</span>
         </button>
       </form>
+
+      {/* Animated Order Success Confirmation Popup */}
+      {orderPopup && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md"
+          onClick={() => setOrderPopup(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-emerald-500/35 p-6 sm:p-7 shadow-2xl shadow-emerald-950/50 animate-order-pop overflow-hidden"
+          >
+            {/* Subtle top glow */}
+            <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-emerald-500/20 blur-3xl" />
+
+            <button
+              type="button"
+              onClick={() => setOrderPopup(null)}
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition-colors cursor-pointer"
+              aria-label="Close popup"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {/* Animated Checkmark + Confetti Sparkles */}
+            <div className="relative flex flex-col items-center text-center pt-2 pb-4">
+              <div className="relative flex items-center justify-center w-20 h-20 mb-4">
+                <span className="absolute inset-0 rounded-full border-2 border-emerald-400/40 animate-ripple-ring" />
+                <span
+                  className="absolute inset-0 rounded-full border-2 border-cyan-400/30 animate-ripple-ring"
+                  style={{ animationDelay: '0.55s' }}
+                />
+
+                {/* Confetti particles */}
+                {[
+                  { tx: '-68px', ty: '-54px', rot: '120deg', color: 'bg-emerald-400' },
+                  { tx: '68px', ty: '-52px', rot: '-140deg', color: 'bg-cyan-400' },
+                  { tx: '-82px', ty: '10px', rot: '90deg', color: 'bg-amber-400' },
+                  { tx: '82px', ty: '8px', rot: '-90deg', color: 'bg-indigo-400' },
+                  { tx: '-42px', ty: '-76px', rot: '200deg', color: 'bg-cyan-300' },
+                  { tx: '44px', ty: '-74px', rot: '-200deg', color: 'bg-emerald-300' },
+                ].map((p, idx) => (
+                  <span
+                    key={idx}
+                    style={
+                      {
+                        '--tx': p.tx,
+                        '--ty': p.ty,
+                        '--rot': p.rot,
+                      } as React.CSSProperties
+                    }
+                    className={`absolute w-2 h-2 rounded-sm ${p.color} animate-confetti-dot`}
+                  />
+                ))}
+
+                <div className="relative w-16 h-16 rounded-full bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-emerald-500/30">
+                  <svg
+                    viewBox="0 0 32 32"
+                    className="w-9 h-9 text-slate-950"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M7 16.5L13.2 22.5L25 10.5" className="animate-check-draw" />
+                  </svg>
+                </div>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold mb-2">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {orderPopup.providerOrderId
+                    ? `Dispatched Automatically • API #${orderPopup.providerOrderId}`
+                    : 'Order Confirmed & Queued'}
+                </span>
+              </div>
+
+              <h3 className="text-xl font-extrabold text-white tracking-tight">
+                Order Placed Successfully!
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                {orderPopup.serverLabel} • Status:{' '}
+                <span className="text-cyan-300 font-semibold">{orderPopup.status}</span>
+              </p>
+            </div>
+
+            {/* Order Receipt Card */}
+            <div className="rounded-2xl bg-slate-950/90 border border-slate-800 p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                <span className="text-slate-400">Order ID</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono font-bold text-white">{orderPopup.orderId}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(orderPopup.orderId).catch(() => {});
+                      setCopiedPopupId(true);
+                      setTimeout(() => setCopiedPopupId(false), 1600);
+                    }}
+                    className="p-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                    title="Copy Order ID"
+                  >
+                    {copiedPopupId ? (
+                      <Check className="w-3 h-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-slate-400 mb-0.5">Service</div>
+                <div className="font-semibold text-white break-words">{orderPopup.serviceName}</div>
+              </div>
+
+              <div>
+                <div className="text-slate-400 mb-0.5">Target Link</div>
+                <div className="font-mono text-cyan-300 break-all text-[11px]">
+                  {orderPopup.target}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80">
+                <div>
+                  <div className="text-slate-500 text-[10px] uppercase">Quantity</div>
+                  <div className="font-bold text-white font-mono">
+                    {orderPopup.quantity.toLocaleString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px] uppercase">Paid</div>
+                  <div className="font-bold text-amber-400 font-mono">
+                    {formatCurrency(orderPopup.totalAmount)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-500 text-[10px] uppercase">Balance Left</div>
+                  <div className="font-bold text-emerald-400 font-mono">
+                    {formatCurrency(orderPopup.remainingBalance)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Action buttons */}
+            <div className="grid grid-cols-2 gap-3 mt-5">
+              <Link
+                to="/dashboard/orders"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-white transition-all"
+              >
+                <span>View My Orders</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setOrderPopup(null)}
+                className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-xs font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
+              >
+                Place Another
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

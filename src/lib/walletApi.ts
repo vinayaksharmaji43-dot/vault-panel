@@ -1091,16 +1091,15 @@ export async function executeAdminWalletAdjustment(params: {
 }
 
 export async function fetchAllOrdersForAdmin(): Promise<AdminOrderDoc[]> {
-  const [sbOrdersRes, sbDirRes, fsOrdersSnap] = await Promise.all([
+  const [sbOrdersRes, sbSettingsRes, fsOrdersSnap] = await Promise.all([
     Promise.resolve(
       supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(500)
     ).catch(() => ({ data: null })),
     Promise.resolve(
       supabase
         .from('admin_settings')
-        .select('value')
-        .eq('key', 'user_directory')
-        .maybeSingle()
+        .select('key,value')
+        .in('key', ['user_directory', 'order_provider_meta'])
     ).catch(() => ({ data: null })),
     Promise.race([
       getDocs(collection(db, 'orders')),
@@ -1108,24 +1107,46 @@ export async function fetchAllOrdersForAdmin(): Promise<AdminOrderDoc[]> {
     ]).catch(() => null),
   ]);
 
-  const dirMap = ((sbDirRes as { data?: { value?: Record<string, DirectoryUserRecord> } })?.data
-    ?.value || {}) as Record<string, DirectoryUserRecord>;
+  const settingsRows = ((sbSettingsRes as { data?: Array<{ key: string; value: any }> })?.data ||
+    []) as Array<{ key: string; value: any }>;
+  const dirMap = (settingsRows.find((r) => r.key === 'user_directory')?.value ||
+    {}) as Record<string, DirectoryUserRecord>;
+  const providerMetaMap = (settingsRows.find((r) => r.key === 'order_provider_meta')?.value ||
+    {}) as Record<string, Record<string, any>>;
 
   const orderMap = new Map<string, AdminOrderDoc>();
   const sbOrders = ((sbOrdersRes as { data?: any[] })?.data || []) as any[];
   for (const row of sbOrders) {
     const userRec = dirMap[row.user_id];
+    const pMeta = providerMetaMap[row.id] || {};
     orderMap.set(row.id, {
       id: row.id,
       orderId: row.id,
       userId: row.user_id,
       userEmail: userRec?.email,
+      userName: userRec?.displayName,
       serviceId: row.service_id,
       serviceName: row.service_name,
       category: row.category || 'General',
       target: row.target,
       quantity: Number(row.quantity || 0),
       totalAmount: Number(row.total_amount || 0),
+      providerCost: typeof pMeta.providerCost === 'number' ? pMeta.providerCost : undefined,
+      providerRateUSD:
+        typeof pMeta.providerRateUSD === 'number' ? pMeta.providerRateUSD : undefined,
+      exchangeRate: typeof pMeta.exchangeRate === 'number' ? pMeta.exchangeRate : undefined,
+      expectedProfit:
+        typeof pMeta.expectedProfit === 'number' ? pMeta.expectedProfit : undefined,
+      markupPercent: typeof pMeta.markupPercent === 'number' ? pMeta.markupPercent : undefined,
+      providerOrderId: pMeta.providerOrderId ? String(pMeta.providerOrderId) : undefined,
+      providerKey: pMeta.providerKey,
+      providerName: pMeta.providerName,
+      providerStatus: pMeta.providerStatus,
+      providerError: pMeta.providerError || undefined,
+      startCount: pMeta.startCount,
+      remains: pMeta.remains,
+      dispatchedAt: pMeta.dispatchedAt,
+      lastCheckedAt: pMeta.lastCheckedAt,
       status: (row.status || 'Pending') as OrderStatus,
       idempotencyKey: row.idempotency_key || undefined,
       createdAt: row.created_at || null,
@@ -1145,6 +1166,39 @@ export async function fetchAllOrdersForAdmin(): Promise<AdminOrderDoc[]> {
   return Array.from(orderMap.values()).sort(
     (a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt)
   );
+}
+
+export async function dispatchOrderToProviderApi(orderId: string): Promise<{
+  success: boolean;
+  alreadyDispatched?: boolean;
+  orderId: string;
+  providerOrderId?: string;
+  providerKey?: 'notpanel' | 'primesmm' | 'manual';
+  providerName?: string;
+  providerStatus?: string;
+  status?: OrderStatus;
+  error?: string;
+}> {
+  return callPaymentApi('/api/admin/orders/dispatch', {
+    method: 'POST',
+    body: { orderId },
+  });
+}
+
+export async function syncOrderStatusWithProviderApi(orderId: string): Promise<{
+  success: boolean;
+  orderId: string;
+  providerOrderId?: string;
+  providerStatus?: string;
+  startCount?: string;
+  remains?: string;
+  status?: OrderStatus;
+  error?: string;
+}> {
+  return callPaymentApi('/api/admin/orders/sync-status', {
+    method: 'POST',
+    body: { orderId },
+  });
 }
 
 export async function updateAdminOrderStatus(

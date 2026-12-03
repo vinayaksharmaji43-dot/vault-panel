@@ -43,6 +43,170 @@ function round2(n: number): number {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+export interface OrderProviderMeta {
+  providerKey: 'notpanel' | 'primesmm' | 'manual';
+  providerName: string;
+  providerOrderId?: string;
+  providerStatus?: string;
+  providerError?: string;
+  startCount?: string;
+  remains?: string;
+  providerCharge?: string;
+  providerCost?: number;
+  expectedProfit?: number;
+  markupPercent?: number;
+  providerRateUSD?: number;
+  exchangeRate?: number;
+  dispatchedAt?: string;
+  lastCheckedAt?: string;
+}
+
+function resolveOrderProviderConfig(env: OrderEngineEnv, serviceId: string) {
+  const isPrimeSmmService = serviceId.startsWith('primesmm-');
+  const isNotPanelService =
+    serviceId.startsWith('notpanel-') || serviceId.startsWith('np_');
+  const extServiceId = isPrimeSmmService
+    ? serviceId.slice('primesmm-'.length)
+    : serviceId.startsWith('notpanel-')
+    ? serviceId.slice('notpanel-'.length)
+    : serviceId.startsWith('np_')
+    ? serviceId.slice(3)
+    : serviceId;
+
+  const providerKey: 'notpanel' | 'primesmm' | 'manual' = isPrimeSmmService
+    ? 'primesmm'
+    : isNotPanelService
+    ? 'notpanel'
+    : 'manual';
+
+  const providerName =
+    providerKey === 'primesmm'
+      ? 'Server 2 (PrimeSMM)'
+      : providerKey === 'notpanel'
+      ? 'Server 1 (NotPanel)'
+      : 'Manual / Internal';
+
+  const apiUrl = isPrimeSmmService
+    ? env.provider2ApiUrl || 'https://primesmm.org/api/v2'
+    : env.providerApiUrl || 'https://notpanel.com/api/v3';
+
+  const apiKey = isPrimeSmmService
+    ? env.provider2ApiKey || ''
+    : isNotPanelService
+    ? env.providerApiKey || ''
+    : '';
+
+  return {
+    providerKey,
+    providerName,
+    apiUrl,
+    apiKey,
+    extServiceId,
+    isPrimeSmmService,
+    isNotPanelService,
+  };
+}
+
+async function readOrderProviderMetaMap(
+  env: OrderEngineEnv
+): Promise<Record<string, OrderProviderMeta>> {
+  try {
+    const res = await supabaseRest(
+      env,
+      'admin_settings?key=eq.order_provider_meta&select=value'
+    );
+    if (!res.ok) return {};
+    const rows = (await res.json()) as Array<{ value?: Record<string, OrderProviderMeta> }>;
+    return rows?.[0]?.value && typeof rows[0].value === 'object' ? rows[0].value : {};
+  } catch {
+    return {};
+  }
+}
+
+async function upsertOrderProviderMeta(
+  env: OrderEngineEnv,
+  orderId: string,
+  patch: Partial<OrderProviderMeta>
+): Promise<OrderProviderMeta> {
+  const map = await readOrderProviderMetaMap(env);
+  const current = map[orderId] || {
+    providerKey: 'manual',
+    providerName: 'Manual / Internal',
+  };
+  const nextEntry: OrderProviderMeta = { ...current, ...patch };
+  map[orderId] = nextEntry;
+
+  await supabaseRest(env, 'admin_settings?on_conflict=key', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({
+      key: 'order_provider_meta',
+      value: map,
+      updated_at: new Date().toISOString(),
+    }),
+  });
+  return nextEntry;
+}
+
+async function submitOrderToUpstreamProvider(
+  cfg: ReturnType<typeof resolveOrderProviderConfig>,
+  target: string,
+  quantity: number,
+  idempotencyKey?: string
+): Promise<{ ok: boolean; providerOrderId?: string; error?: string }> {
+  if (!cfg.apiKey) {
+    return {
+      ok: false,
+      error: `${cfg.providerName} API key is not configured on the backend server.`,
+    };
+  }
+  if (!cfg.extServiceId || cfg.providerKey === 'manual') {
+    return {
+      ok: false,
+      error: 'Order service is not mapped to an automated upstream API service ID.',
+    };
+  }
+
+  try {
+    const params = new URLSearchParams();
+    params.set('key', cfg.apiKey);
+    params.set('action', 'add');
+    params.set('service', cfg.extServiceId);
+    params.set('link', target);
+    params.set('quantity', String(quantity));
+    if (idempotencyKey && !cfg.isPrimeSmmService) {
+      params.set('request_id', idempotencyKey);
+    }
+
+    const upstreamRes = await fetch(cfg.apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+    const rawText = await upstreamRes.text();
+    let parsed: { order?: number | string; error?: string } = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = { error: rawText.slice(0, 180) || `HTTP ${upstreamRes.status}` };
+    }
+
+    if (upstreamRes.ok && parsed?.order !== undefined && parsed?.order !== null) {
+      return { ok: true, providerOrderId: String(parsed.order) };
+    }
+
+    return {
+      ok: false,
+      error: parsed?.error || `Upstream API returned HTTP ${upstreamRes.status}`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Network failure contacting upstream API provider.',
+    };
+  }
+}
+
 async function supabaseRest(
   env: OrderEngineEnv,
   path: string,
@@ -140,8 +304,6 @@ export async function createOrderWithSupabaseWallet(
 
   // 3. Server-side authoritative pricing calculation
   const isPrimeSmmService = serviceId.startsWith('primesmm-');
-  const isNotPanelService =
-    serviceId.startsWith('notpanel-') || serviceId.startsWith('np_');
   const extServiceId = isPrimeSmmService
     ? serviceId.slice('primesmm-'.length)
     : serviceId.startsWith('notpanel-')
@@ -311,45 +473,16 @@ export async function createOrderWithSupabaseWallet(
   const txId = `TX-${Date.now().toString().slice(-6)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
 
   // 5. Submit to matching upstream API provider (NotPanel or PrimeSMM)
-  let finalStatus: 'Pending' | 'Processing' = 'Pending';
-  let providerOrderId: number | undefined;
-  const targetProviderUrl = isPrimeSmmService
-    ? env.provider2ApiUrl || 'https://primesmm.org/api/v2'
-    : env.providerApiUrl || 'https://notpanel.com/api/v3';
-  const targetProviderKey = isPrimeSmmService
-    ? env.provider2ApiKey
-    : isNotPanelService
-    ? env.providerApiKey
-    : '';
-
-  if (targetProviderKey && extServiceId) {
-    try {
-      const params = new URLSearchParams();
-      params.set('key', targetProviderKey);
-      params.set('action', 'add');
-      params.set('service', extServiceId);
-      params.set('link', target);
-      params.set('quantity', String(quantity));
-      if (!isPrimeSmmService) {
-        params.set('request_id', idempotencyKey);
-      }
-
-      const upstreamRes = await fetch(targetProviderUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString(),
-      });
-      const upstreamData = (await upstreamRes.json().catch(() => ({}))) as {
-        order?: number;
-      };
-      if (upstreamRes.ok && upstreamData?.order) {
-        finalStatus = 'Processing';
-        providerOrderId = upstreamData.order;
-      }
-    } catch {
-      // Keep status Pending for manual/retry fulfillment
-    }
-  }
+  const providerCfg = resolveOrderProviderConfig(env, serviceId);
+  const dispatchRes = await submitOrderToUpstreamProvider(
+    providerCfg,
+    target,
+    quantity,
+    idempotencyKey
+  );
+  const finalStatus: 'Pending' | 'Processing' = dispatchRes.ok ? 'Processing' : 'Pending';
+  const providerOrderId = dispatchRes.providerOrderId;
+  const providerError = dispatchRes.ok ? undefined : dispatchRes.error;
 
   // 6. Persist Order in Supabase orders table
   const orderRes = await supabaseRest(env, 'orders', {
@@ -404,22 +537,37 @@ export async function createOrderWithSupabaseWallet(
   }
 
   // 7. Record immutable Order Payment transaction in Supabase transactions
-  await supabaseRest(env, 'transactions', {
-    method: 'POST',
-    headers: { Prefer: 'return=minimal' },
-    body: JSON.stringify([
-      {
-        id: txId,
-        user_id: input.userId,
-        type: 'order',
-        amount: totalAmount,
-        status: 'Completed',
-        description: `Order ${orderId} – ${service.name} (${quantity.toLocaleString()} qty) • Updated Balance: ₹${updatedBalance.toFixed(2)}`,
-        order_id: orderId,
-        created_at: nowIso,
-      },
-    ]),
-  });
+  await Promise.all([
+    supabaseRest(env, 'transactions', {
+      method: 'POST',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify([
+        {
+          id: txId,
+          user_id: input.userId,
+          type: 'order',
+          amount: totalAmount,
+          status: 'Completed',
+          description: `Order ${orderId} – ${service.name} (${quantity.toLocaleString()} qty) • Updated Balance: ₹${updatedBalance.toFixed(2)}`,
+          order_id: orderId,
+          created_at: nowIso,
+        },
+      ]),
+    }),
+    upsertOrderProviderMeta(env, orderId, {
+      providerKey: providerCfg.providerKey,
+      providerName: providerCfg.providerName,
+      providerOrderId,
+      providerStatus: dispatchRes.ok ? 'In progress' : undefined,
+      providerError,
+      providerCost: roundTo2Decimals(pricing.providerCost),
+      expectedProfit: roundTo2Decimals(pricing.expectedProfit),
+      markupPercent: pricing.markupPercent,
+      providerRateUSD: pricing.providerRateUSD || undefined,
+      exchangeRate: pricing.exchangeRate,
+      dispatchedAt: dispatchRes.ok ? nowIso : undefined,
+    }).catch(() => undefined),
+  ]);
 
   return {
     statusCode: 201,
@@ -434,6 +582,253 @@ export async function createOrderWithSupabaseWallet(
       remainingBalance: updatedBalance,
       status: finalStatus,
       providerOrderId,
+      providerName: providerCfg.providerName,
+      providerError,
+    },
+  };
+}
+
+/**
+ * Admin Action: Approve / Dispatch an existing Pending or Failed order to the upstream API.
+ */
+export async function dispatchExistingOrderToProvider(
+  env: OrderEngineEnv,
+  orderId: string
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const cleanId = String(orderId || '').trim();
+  if (!cleanId) {
+    return { statusCode: 400, body: { error: 'Order ID is required.' } };
+  }
+
+  const orderRes = await supabaseRest(
+    env,
+    `orders?id=eq.${encodeURIComponent(cleanId)}&select=*`
+  );
+  if (!orderRes.ok) {
+    return { statusCode: 500, body: { error: 'Unable to load order from database.' } };
+  }
+  const rows = (await orderRes.json()) as Array<{
+    id: string;
+    service_id: string;
+    target: string;
+    quantity: number;
+    status: string;
+    idempotency_key?: string;
+  }>;
+  const order = rows?.[0];
+  if (!order) {
+    return { statusCode: 404, body: { error: `Order #${cleanId} not found.` } };
+  }
+
+  const metaMap = await readOrderProviderMetaMap(env);
+  const existingMeta = metaMap[cleanId];
+  const cfg = resolveOrderProviderConfig(env, order.service_id || '');
+
+  if (existingMeta?.providerOrderId) {
+    return {
+      statusCode: 200,
+      body: {
+        success: true,
+        alreadyDispatched: true,
+        orderId: cleanId,
+        providerOrderId: existingMeta.providerOrderId,
+        providerKey: cfg.providerKey,
+        providerName: cfg.providerName,
+        status: order.status === 'Pending' ? 'Processing' : order.status,
+      },
+    };
+  }
+
+  const dispatchRes = await submitOrderToUpstreamProvider(
+    cfg,
+    order.target,
+    Number(order.quantity || 0),
+    order.idempotency_key || cleanId
+  );
+  const nowIso = new Date().toISOString();
+
+  if (!dispatchRes.ok || !dispatchRes.providerOrderId) {
+    await upsertOrderProviderMeta(env, cleanId, {
+      providerKey: cfg.providerKey,
+      providerName: cfg.providerName,
+      providerError: dispatchRes.error || 'Upstream dispatch failed.',
+      lastCheckedAt: nowIso,
+    }).catch(() => undefined);
+
+    return {
+      statusCode: 400,
+      body: {
+        success: false,
+        error: dispatchRes.error || 'Upstream provider rejected the order.',
+        providerName: cfg.providerName,
+      },
+    };
+  }
+
+  await Promise.all([
+    supabaseRest(env, `orders?id=eq.${encodeURIComponent(cleanId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status: 'Processing',
+        updated_at: nowIso,
+      }),
+    }),
+    upsertOrderProviderMeta(env, cleanId, {
+      providerKey: cfg.providerKey,
+      providerName: cfg.providerName,
+      providerOrderId: dispatchRes.providerOrderId,
+      providerStatus: 'In progress',
+      providerError: '',
+      dispatchedAt: nowIso,
+      lastCheckedAt: nowIso,
+    }),
+  ]);
+
+  return {
+    statusCode: 200,
+    body: {
+      success: true,
+      orderId: cleanId,
+      providerOrderId: dispatchRes.providerOrderId,
+      providerKey: cfg.providerKey,
+      providerName: cfg.providerName,
+      providerStatus: 'In progress',
+      status: 'Processing',
+    },
+  };
+}
+
+/**
+ * Admin Action: Fetch live fulfillment status (start_count, remains, status) from upstream API.
+ */
+export async function refreshOrderStatusFromProvider(
+  env: OrderEngineEnv,
+  orderId: string
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const cleanId = String(orderId || '').trim();
+  if (!cleanId) {
+    return { statusCode: 400, body: { error: 'Order ID is required.' } };
+  }
+
+  const [orderRes, metaMap] = await Promise.all([
+    supabaseRest(env, `orders?id=eq.${encodeURIComponent(cleanId)}&select=*`),
+    readOrderProviderMetaMap(env),
+  ]);
+  if (!orderRes.ok) {
+    return { statusCode: 500, body: { error: 'Unable to load order from database.' } };
+  }
+  const rows = (await orderRes.json()) as Array<{
+    id: string;
+    service_id: string;
+    status: string;
+  }>;
+  const order = rows?.[0];
+  if (!order) {
+    return { statusCode: 404, body: { error: `Order #${cleanId} not found.` } };
+  }
+
+  const meta = metaMap[cleanId];
+  if (!meta?.providerOrderId) {
+    return {
+      statusCode: 400,
+      body: {
+        error: 'Order has not been dispatched to upstream API yet. Click "Approve & Send to API" first.',
+      },
+    };
+  }
+
+  const cfg = resolveOrderProviderConfig(env, order.service_id || '');
+  if (!cfg.apiKey) {
+    return {
+      statusCode: 503,
+      body: { error: `${cfg.providerName} API key is not configured on backend server.` },
+    };
+  }
+
+  const params = new URLSearchParams();
+  params.set('key', cfg.apiKey);
+  params.set('action', 'status');
+  params.set('order', meta.providerOrderId);
+
+  const upRes = await fetch(cfg.apiUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  });
+  const rawText = await upRes.text();
+  let parsed: {
+    status?: string;
+    start_count?: string;
+    remains?: string;
+    charge?: string;
+    error?: string;
+  } = {};
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      statusCode: 502,
+      body: { error: `Invalid upstream response: ${rawText.slice(0, 150)}` },
+    };
+  }
+
+  if (!upRes.ok || parsed.error) {
+    return {
+      statusCode: 400,
+      body: { error: parsed.error || `Upstream API returned HTTP ${upRes.status}` },
+    };
+  }
+
+  const remoteStatus = String(parsed.status || '').trim();
+  const normalized = remoteStatus.toLowerCase();
+  let mappedStatus = order.status;
+  if (normalized === 'completed' || normalized === 'complete') {
+    mappedStatus = 'Completed';
+  } else if (normalized === 'canceled' || normalized === 'cancelled') {
+    mappedStatus = 'Cancelled';
+  } else if (normalized === 'fail' || normalized === 'failed' || normalized === 'error') {
+    mappedStatus = 'Failed';
+  } else if (
+    normalized === 'pending' ||
+    normalized === 'processing' ||
+    normalized === 'in progress' ||
+    normalized === 'partial'
+  ) {
+    mappedStatus = 'Processing';
+  }
+
+  const nowIso = new Date().toISOString();
+  await Promise.all([
+    supabaseRest(env, `orders?id=eq.${encodeURIComponent(cleanId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status: mappedStatus,
+        updated_at: nowIso,
+      }),
+    }),
+    upsertOrderProviderMeta(env, cleanId, {
+      providerKey: cfg.providerKey,
+      providerName: cfg.providerName,
+      providerStatus: remoteStatus || meta.providerStatus,
+      startCount: parsed.start_count !== undefined ? String(parsed.start_count) : meta.startCount,
+      remains: parsed.remains !== undefined ? String(parsed.remains) : meta.remains,
+      providerCharge: parsed.charge !== undefined ? String(parsed.charge) : meta.providerCharge,
+      providerError: '',
+      lastCheckedAt: nowIso,
+    }),
+  ]);
+
+  return {
+    statusCode: 200,
+    body: {
+      success: true,
+      orderId: cleanId,
+      providerOrderId: meta.providerOrderId,
+      providerStatus: remoteStatus,
+      startCount: parsed.start_count,
+      remains: parsed.remains,
+      providerCharge: parsed.charge,
+      status: mappedStatus,
     },
   };
 }
