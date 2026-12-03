@@ -33,10 +33,17 @@ export const NewOrderPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const preselectedId = searchParams.get('serviceId') || '';
 
+  const initialIsServer2 = preselectedId.startsWith('primesmm-');
   const initialCached = getCachedApprovedServices();
+  const initialPool = initialCached
+    ? initialCached.filter((s) => {
+        const isS2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+        return initialIsServer2 ? isS2 : !isS2;
+      })
+    : [];
   const initialPre =
-    initialCached && initialCached.length > 0
-      ? initialCached.find((s) => s.id === preselectedId) || initialCached[0]
+    initialPool.length > 0
+      ? initialPool.find((s) => s.id === preselectedId) || initialPool[0]
       : null;
 
   const [services, setServices] = useState<ServiceDoc[]>(initialCached || []);
@@ -44,7 +51,9 @@ export const NewOrderPage: React.FC = () => {
   const [loading, setLoading] = useState(!initialCached);
   const [submitting, setSubmitting] = useState(false);
 
-  const [selectedServer, setSelectedServer] = useState<'All' | 'PrimeSMM' | 'NotPanel'>('All');
+  const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>(
+    initialIsServer2 ? 'server2' : 'server1'
+  );
   const [selectedCategory, setSelectedCategory] = useState(initialPre?.category || '');
   const [selectedServiceId, setSelectedServiceId] = useState(initialPre?.id || '');
   const [target, setTarget] = useState('');
@@ -102,7 +111,23 @@ export const NewOrderPage: React.FC = () => {
         }
 
         if (loadedServices.length > 0) {
-          const pre = loadedServices.find((s) => s.id === preselectedId) || loadedServices[0];
+          const explicitPre = preselectedId
+            ? loadedServices.find((s) => s.id === preselectedId)
+            : undefined;
+          const targetServer: 'server1' | 'server2' = explicitPre
+            ? explicitPre.id.startsWith('primesmm-') ||
+              explicitPre.providerId === 'prov_primesmm_v2'
+              ? 'server2'
+              : 'server1'
+            : preselectedId.startsWith('primesmm-')
+            ? 'server2'
+            : 'server1';
+          setSelectedServer(targetServer);
+          const pool = loadedServices.filter((s) => {
+            const isS2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+            return targetServer === 'server2' ? isS2 : !isS2;
+          });
+          const pre = explicitPre || pool[0] || loadedServices[0];
           setSelectedCategory(pre.category);
           setSelectedServiceId(pre.id);
           setQuantity(String(pre.minQuantity));
@@ -123,11 +148,10 @@ export const NewOrderPage: React.FC = () => {
   }, [user, preselectedId]);
 
   const serverScopedServices = useMemo(() => {
-    if (selectedServer === 'All') return services;
     return services.filter((s) => {
-      const isPrimeSmm =
+      const isServer2 =
         s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-      return selectedServer === 'PrimeSMM' ? isPrimeSmm : !isPrimeSmm;
+      return selectedServer === 'server2' ? isServer2 : !isServer2;
     });
   }, [services, selectedServer]);
 
@@ -187,24 +211,25 @@ export const NewOrderPage: React.FC = () => {
 
   const estimatedTotal = orderPricing ? orderPricing.sellingPrice : 0;
 
-  const handleServerChange = (srv: 'All' | 'PrimeSMM' | 'NotPanel') => {
+  const handleServerChange = (srv: 'server1' | 'server2') => {
     setSelectedServer(srv);
     setPlatformOpen(false);
     setServiceOpen(false);
     setPlatformSearch('');
     setServiceSearch('');
-    const pool =
-      srv === 'All'
-        ? services
-        : services.filter((s) => {
-            const isPrime = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-            return srv === 'PrimeSMM' ? isPrime : !isPrime;
-          });
+    const pool = services.filter((s) => {
+      const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+      return srv === 'server2' ? isServer2 : !isServer2;
+    });
     const first = pool.find((s) => s.category === selectedCategory) || pool[0];
     if (first) {
       setSelectedCategory(first.category);
       setSelectedServiceId(first.id);
       setQuantity(String(first.minQuantity));
+    } else {
+      setSelectedCategory('');
+      setSelectedServiceId('');
+      setQuantity('');
     }
   };
 
@@ -376,30 +401,32 @@ export const NewOrderPage: React.FC = () => {
         {/* API Server Switcher */}
         <div className="space-y-2">
           <label className="block text-xs font-semibold text-slate-300">
-            API Server
+            Select Server
           </label>
-          <div className="flex flex-wrap gap-2">
-            {(['All', 'PrimeSMM', 'NotPanel'] as const).map((srv) => {
-              const count =
-                srv === 'All'
-                  ? services.length
-                  : services.filter((s) => {
-                      const isPrime =
-                        s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-                      return srv === 'PrimeSMM' ? isPrime : !isPrime;
-                    }).length;
+          <div className="grid grid-cols-2 gap-2.5">
+            {(['server1', 'server2'] as const).map((srv) => {
+              const count = services.filter((s) => {
+                const isServer2 =
+                  s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+                return srv === 'server2' ? isServer2 : !isServer2;
+              }).length;
               return (
                 <button
                   key={srv}
                   type="button"
                   onClick={() => handleServerChange(srv)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                  className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer flex items-center justify-between ${
                     selectedServer === srv
-                      ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white border-cyan-400/50'
+                      ? srv === 'server2'
+                        ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white border-cyan-400/50 shadow-md shadow-emerald-600/20'
+                        : 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white border-cyan-400/50 shadow-md shadow-indigo-600/20'
                       : 'bg-slate-950/80 text-slate-300 hover:text-white border-slate-800'
                   }`}
                 >
-                  {srv === 'All' ? 'All Servers' : srv} ({count.toLocaleString()})
+                  <span>{srv === 'server1' ? 'Server 1' : 'Server 2'}</span>
+                  <span className="text-[11px] font-mono opacity-85">
+                    {count.toLocaleString()} services
+                  </span>
                 </button>
               );
             })}

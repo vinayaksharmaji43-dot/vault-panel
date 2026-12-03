@@ -30,7 +30,7 @@ export const AllServicesPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedSubCategory, setSelectedSubCategory] = useState('All');
-  const [selectedServer, setSelectedServer] = useState<'All' | 'PrimeSMM' | 'NotPanel'>('All');
+  const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>('server1');
   const [showAllPlatforms, setShowAllPlatforms] = useState(false);
   const [platformSearch, setPlatformSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -63,11 +63,26 @@ export const AllServicesPage: React.FC = () => {
     };
   }, []);
 
+  const server1Count = useMemo(
+    () =>
+      services.filter(
+        (s) => !(s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2')
+      ).length,
+    [services]
+  );
+
+  const server2Count = useMemo(
+    () =>
+      services.filter(
+        (s) => s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2'
+      ).length,
+    [services]
+  );
+
   const serverScopedServices = useMemo(() => {
-    if (selectedServer === 'All') return services;
     return services.filter((s) => {
-      const isPrimeSmm = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-      return selectedServer === 'PrimeSMM' ? isPrimeSmm : !isPrimeSmm;
+      const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+      return selectedServer === 'server2' ? isServer2 : !isServer2;
     });
   }, [services, selectedServer]);
 
@@ -158,7 +173,8 @@ export const AllServicesPage: React.FC = () => {
             <h2 className="text-xl font-bold text-white">All Approved Services</h2>
             {!loading && services.length > 0 && (
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
-                {services.length.toLocaleString()} Services · {platformStats.length} Platforms
+                {selectedServer === 'server1' ? 'Server 1' : 'Server 2'} ·{' '}
+                {serverScopedServices.length.toLocaleString()} Services · {platformStats.length} Platforms
               </span>
             )}
           </div>
@@ -189,25 +205,40 @@ export const AllServicesPage: React.FC = () => {
             )}
           </div>
 
-          <select
-            value={selectedServer}
-            onChange={(e) => {
-              setSelectedServer(e.target.value as 'All' | 'PrimeSMM' | 'NotPanel');
-              setSelectedCategory('All');
-              setSelectedSubCategory('All');
-              setCurrentPage(1);
-            }}
-            className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 focus:border-cyan-500 text-xs sm:text-sm text-slate-100 focus:outline-none cursor-pointer"
-            aria-label="Select API server"
-          >
-            <option value="All">All Servers ({services.length.toLocaleString()})</option>
-            <option value="PrimeSMM">
-              PrimeSMM ({services.filter((s) => s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2').length.toLocaleString()})
-            </option>
-            <option value="NotPanel">
-              NotPanel ({services.filter((s) => !(s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2')).length.toLocaleString()})
-            </option>
-          </select>
+          <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedServer('server1');
+                setSelectedCategory('All');
+                setSelectedSubCategory('All');
+                setCurrentPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                selectedServer === 'server1'
+                  ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Server 1 ({server1Count.toLocaleString()})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedServer('server2');
+                setSelectedCategory('All');
+                setSelectedSubCategory('All');
+                setCurrentPage(1);
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                selectedServer === 'server2'
+                  ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Server 2 ({server2Count.toLocaleString()})
+            </button>
+          </div>
 
           {platformStats.length > 0 && (
             <select
@@ -385,11 +416,10 @@ export const AllServicesPage: React.FC = () => {
               of <strong className="text-white">{filtered.length.toLocaleString()}</strong> services
               {selectedCategory !== 'All' ? ` in ${selectedCategory}` : ''}
             </span>
-            {(selectedCategory !== 'All' || selectedServer !== 'All' || searchQuery) && (
+            {(selectedCategory !== 'All' || searchQuery) && (
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedServer('All');
                   setSelectedCategory('All');
                   setSelectedSubCategory('All');
                   setSearchQuery('');
@@ -420,13 +450,13 @@ export const AllServicesPage: React.FC = () => {
                           service.id.startsWith('primesmm-') ||
                           service.providerId === 'prov_primesmm_v2'
                             ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
-                            : 'bg-slate-800/80 text-slate-300 border-slate-700'
+                            : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/25'
                         }`}
                       >
                         {service.id.startsWith('primesmm-') ||
                         service.providerId === 'prov_primesmm_v2'
-                          ? 'PrimeSMM'
-                          : 'NotPanel'}
+                          ? 'Server 2'
+                          : 'Server 1'}
                       </span>
                       {service.externalServiceId && (
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">

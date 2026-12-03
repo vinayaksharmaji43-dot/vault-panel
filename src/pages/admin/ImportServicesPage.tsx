@@ -63,7 +63,7 @@ export const ImportServicesPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Pending' | 'Approved' | 'Rejected'>('all');
   const [platformFilter, setPlatformFilter] = useState('All');
-  const [providerFilter, setProviderFilter] = useState<'All' | 'NotPanel' | 'PrimeSMM'>('All');
+  const [providerFilter, setProviderFilter] = useState<'Server 1' | 'Server 2'>('Server 1');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -95,7 +95,7 @@ export const ImportServicesPage: React.FC = () => {
         merged.set(s.id, {
           id: s.id,
           providerId: s.providerId || (isPrimeSmm ? 'prov_primesmm_v2' : 'prov_notpanel_v3'),
-          providerName: isPrimeSmm ? 'PrimeSMM' : isNotPanel ? 'NotPanel' : 'Manual',
+          providerName: isPrimeSmm ? 'Server 2' : isNotPanel ? 'Server 1' : 'Manual',
           externalServiceId:
             s.externalServiceId || s.id.replace(/^(notpanel-|primesmm-|np_)/, ''),
           name: s.name,
@@ -226,22 +226,26 @@ export const ImportServicesPage: React.FC = () => {
     }
   };
 
+  const serverScopedServices = useMemo(
+    () => importedServices.filter((item) => item.providerName === providerFilter),
+    [importedServices, providerFilter]
+  );
+
   const platformOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const item of importedServices) {
+    for (const item of serverScopedServices) {
       counts.set(item.category, (counts.get(item.category) || 0) + 1);
     }
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [importedServices]);
+  }, [serverScopedServices]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return importedServices.filter((item) => {
+    return serverScopedServices.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (platformFilter !== 'All' && item.category !== platformFilter) return false;
-      if (providerFilter !== 'All' && item.providerName !== providerFilter) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -250,7 +254,7 @@ export const ImportServicesPage: React.FC = () => {
         (item.externalServiceId || '').toLowerCase().includes(q)
       );
     });
-  }, [importedServices, search, statusFilter, platformFilter, providerFilter]);
+  }, [serverScopedServices, search, statusFilter, platformFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -452,35 +456,36 @@ export const ImportServicesPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Import & Approve Services</h1>
           <p className="text-sm text-slate-400">
-            Manage all {importedServices.length.toLocaleString()} synced services across{' '}
+            {providerFilter}: {serverScopedServices.length.toLocaleString()} synced services across{' '}
             {platformOptions.length} platforms
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
-            onClick={() => handleSyncProviderCatalog('en', 'all')}
+            onClick={() => handleSyncProviderCatalog('en', 'notpanel')}
             disabled={syncing}
             className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-xs font-semibold text-white shadow-lg shadow-purple-600/20 hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
-            title="Sync all provider services via server API"
+            title="Sync Server 1 catalog via server API"
           >
             <Download className={`w-3.5 h-3.5 ${syncing ? 'animate-bounce' : ''}`} />
-            <span>{syncing ? 'Syncing Catalogs...' : 'Sync All Servers'}</span>
+            <span>{syncing ? 'Syncing...' : 'Sync Server 1'}</span>
           </button>
           <button
             onClick={() => handleSyncProviderCatalog('en', 'primesmm')}
             disabled={syncing}
-            className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-900 border border-emerald-500/40 hover:border-emerald-400 text-xs font-semibold text-emerald-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
-            title="Sync PrimeSMM (https://primesmm.org/api/v2)"
+            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 text-xs font-semibold text-white shadow-lg shadow-emerald-600/20 hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
+            title="Sync Server 2 catalog (https://primesmm.org/api/v2)"
           >
-            <span>Sync PrimeSMM</span>
+            <Download className={`w-3.5 h-3.5 ${syncing ? 'animate-bounce' : ''}`} />
+            <span>{syncing ? 'Syncing...' : 'Sync Server 2'}</span>
           </button>
           <button
             onClick={() => handleSyncProviderCatalog('hi', 'notpanel')}
             disabled={syncing}
             className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-purple-500 text-xs font-semibold text-purple-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
-            title="Sync localized Hindi service names via server proxy"
+            title="Sync localized Hindi service names for Server 1"
           >
-            <span>हिंदी (Hindi)</span>
+            <span>हिंदी (Server 1)</span>
           </button>
         </div>
       </div>
@@ -534,18 +539,38 @@ export const ImportServicesPage: React.FC = () => {
             className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
           />
         </div>
-        <select
-          value={providerFilter}
-          onChange={(e: any) => {
-            setProviderFilter(e.target.value);
-            setCurrentPage(1);
-          }}
-          className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-300 focus:outline-none w-full sm:w-44"
-        >
-          <option value="All">All Providers</option>
-          <option value="NotPanel">NotPanel</option>
-          <option value="PrimeSMM">PrimeSMM</option>
-        </select>
+        <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-1 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setProviderFilter('Server 1');
+              setPlatformFilter('All');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              providerFilter === 'Server 1'
+                ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Server 1 ({importedServices.filter((i) => i.providerName === 'Server 1').length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setProviderFilter('Server 2');
+              setPlatformFilter('All');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              providerFilter === 'Server 2'
+                ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Server 2 ({importedServices.filter((i) => i.providerName === 'Server 2').length.toLocaleString()})
+          </button>
+        </div>
         <select
           value={platformFilter}
           onChange={(e) => {
@@ -554,7 +579,7 @@ export const ImportServicesPage: React.FC = () => {
           }}
           className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-300 focus:outline-none w-full sm:w-56"
         >
-          <option value="All">All Platforms ({importedServices.length.toLocaleString()})</option>
+          <option value="All">All Platforms ({serverScopedServices.length.toLocaleString()})</option>
           {platformOptions.map((p) => (
             <option key={p.name} value={p.name}>
               {p.name} ({p.count.toLocaleString()})

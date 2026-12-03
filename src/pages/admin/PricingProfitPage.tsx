@@ -49,6 +49,7 @@ export const PricingProfitPage: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState<NotPanelSyncDiagnostics | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>('server1');
   const [platformFilter, setPlatformFilter] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -198,19 +199,26 @@ export const PricingProfitPage: React.FC = () => {
 
   const estimatedGrossProfit = Math.max(0, totalRevenue - totalProviderCosts);
 
+  const serverScopedServices = useMemo(() => {
+    return services.filter((s) => {
+      const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
+      return selectedServer === 'server2' ? isServer2 : !isServer2;
+    });
+  }, [services, selectedServer]);
+
   const platformOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of services) {
+    for (const s of serverScopedServices) {
       counts.set(s.category, (counts.get(s.category) || 0) + 1);
     }
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [services]);
+  }, [serverScopedServices]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return services.filter((s) => {
+    return serverScopedServices.filter((s) => {
       if (platformFilter !== 'All' && s.category !== platformFilter) return false;
       if (!term) return true;
       return (
@@ -220,7 +228,7 @@ export const PricingProfitPage: React.FC = () => {
         (s.externalServiceId && s.externalServiceId.includes(term))
       );
     });
-  }, [services, platformFilter, search]);
+  }, [serverScopedServices, platformFilter, search]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -435,6 +443,38 @@ export const PricingProfitPage: React.FC = () => {
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500/50"
           />
         </div>
+        <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-1 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedServer('server1');
+              setPlatformFilter('All');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              selectedServer === 'server1'
+                ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Server 1 ({services.filter((s) => !(s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2')).length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedServer('server2');
+              setPlatformFilter('All');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              selectedServer === 'server2'
+                ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Server 2 ({services.filter((s) => s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2').length.toLocaleString()})
+          </button>
+        </div>
         <select
           value={platformFilter}
           onChange={(e) => {
@@ -443,7 +483,7 @@ export const PricingProfitPage: React.FC = () => {
           }}
           className="w-full sm:w-64 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-200 focus:outline-none focus:border-amber-500/50"
         >
-          <option value="All">All Platforms ({services.length.toLocaleString()})</option>
+          <option value="All">All Platforms ({serverScopedServices.length.toLocaleString()})</option>
           {platformOptions.map((p) => (
             <option key={p.name} value={p.name}>
               {p.name} ({p.count.toLocaleString()})

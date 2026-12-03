@@ -302,8 +302,19 @@ export const ApiProvidersPage: React.FC = () => {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="font-bold text-white text-base truncate">{p.name}</h3>
-                  <div className="text-xs font-mono text-slate-400 truncate max-w-[240px]" title={p.api_url}>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                        p.api_url.includes('primesmm.org')
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                      }`}
+                    >
+                      {p.api_url.includes('primesmm.org') ? 'Server 2' : 'Server 1'}
+                    </span>
+                    <h3 className="font-bold text-white text-base truncate">{p.name}</h3>
+                  </div>
+                  <div className="text-xs font-mono text-slate-400 truncate max-w-[240px] mt-1" title={p.api_url}>
                     {p.api_url}
                   </div>
                 </div>
