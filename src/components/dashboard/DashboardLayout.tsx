@@ -1,17 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import {
-  LayoutDashboard,
-  Layers,
-  PlusCircle,
-  ClipboardList,
   Wallet,
-  Receipt,
-  LifeBuoy,
-  Bell,
-  User as UserIcon,
-  Settings,
-  LogOut,
   Shield,
   ExternalLink,
   Plus,
@@ -19,9 +9,6 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
-  ShoppingBag,
-  CreditCard,
-  MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../admin/ToastProvider';
@@ -39,14 +26,14 @@ import type { OrderDoc, TransactionDoc } from '../../types/dashboard';
 interface NavSubItem {
   label: string;
   to: string;
-  icon: React.ComponentType<{ className?: string }>;
+  emoji: string;
   end?: boolean;
 }
 
 interface NavGroup {
   id: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  emoji: string;
   to?: string;
   end?: boolean;
   children?: NavSubItem[];
@@ -57,50 +44,50 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'overview',
     label: 'Overview',
     to: '/dashboard',
-    icon: LayoutDashboard,
+    emoji: '📊',
     end: true,
   },
   {
     id: 'orders',
     label: 'Services & Orders',
-    icon: ShoppingBag,
+    emoji: '🛍️',
     children: [
-      { label: 'All Services', to: '/dashboard/services', icon: Layers },
-      { label: 'New Order', to: '/dashboard/new-order', icon: PlusCircle },
-      { label: 'My Orders', to: '/dashboard/orders', icon: ClipboardList },
+      { label: 'All Services', to: '/dashboard/services', emoji: '✨' },
+      { label: 'Order Now', to: '/dashboard/new-order', emoji: '🚀' },
+      { label: 'My Orders', to: '/dashboard/orders', emoji: '📦' },
     ],
   },
   {
     id: 'billing',
     label: 'Wallet & Billing',
-    icon: CreditCard,
+    emoji: '💎',
     children: [
-      { label: 'Wallet', to: '/dashboard/wallet', icon: Wallet },
-      { label: 'Transactions', to: '/dashboard/transactions', icon: Receipt },
+      { label: 'Wallet', to: '/dashboard/wallet', emoji: '💳' },
+      { label: 'Transactions', to: '/dashboard/transactions', emoji: '🧾' },
     ],
   },
   {
     id: 'support',
     label: 'Support & Updates',
-    icon: MessageSquare,
+    emoji: '💬',
     children: [
-      { label: 'Support Tickets', to: '/dashboard/support', icon: LifeBuoy },
-      { label: 'Notifications', to: '/dashboard/notifications', icon: Bell },
+      { label: 'Support Tickets', to: '/dashboard/support', emoji: '🎫' },
+      { label: 'Notifications', to: '/dashboard/notifications', emoji: '📢' },
     ],
   },
   {
     id: 'account',
     label: 'Account',
-    icon: UserIcon,
+    emoji: '👤',
     children: [
-      { label: 'My Profile', to: '/dashboard/profile', icon: UserIcon },
-      { label: 'Settings', to: '/dashboard/settings', icon: Settings },
+      { label: 'My Profile', to: '/dashboard/profile', emoji: '🪪' },
+      { label: 'Settings', to: '/dashboard/settings', emoji: '⚙️' },
     ],
   },
 ];
 
 const FLAT_NAV_ITEMS: NavSubItem[] = NAV_GROUPS.flatMap((g) =>
-  g.children ? g.children : [{ label: g.label, to: g.to!, icon: g.icon, end: g.end }]
+  g.children ? g.children : [{ label: g.label, to: g.to!, emoji: g.emoji, end: g.end }]
 );
 
 export const DashboardLayout: React.FC = () => {
@@ -282,8 +269,6 @@ export const DashboardLayout: React.FC = () => {
   const renderSidebarNavigation = (compact: boolean, onItemClick?: () => void) => (
     <nav className="flex-1 px-2.5 py-4 space-y-1.5 overflow-y-auto">
       {NAV_GROUPS.map((group) => {
-        const GroupIcon = group.icon;
-
         if (!group.children && group.to) {
           return (
             <NavLink
@@ -307,7 +292,9 @@ export const DashboardLayout: React.FC = () => {
                   {isActive && !compact && (
                     <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-cyan-300" />
                   )}
-                  <GroupIcon className="w-4 h-4 shrink-0" />
+                  <span aria-hidden="true" className="text-base leading-none shrink-0 select-none">
+                    {group.emoji}
+                  </span>
                   {!compact && <span className="flex-1 truncate">{group.label}</span>}
                 </>
               )}
@@ -335,7 +322,9 @@ export const DashboardLayout: React.FC = () => {
               }`}
             >
               <span className="flex items-center gap-3 min-w-0">
-                <GroupIcon className="w-4 h-4 shrink-0" />
+                <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                  {group.emoji}
+                </span>
                 {!compact && <span className="truncate">{group.label}</span>}
               </span>
               {!compact && (
@@ -349,27 +338,26 @@ export const DashboardLayout: React.FC = () => {
 
             {isExpanded && group.children && (
               <div className="pl-3 space-y-1 border-l border-slate-800/80 ml-4 animate-fade-in">
-                {group.children.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.end}
-                      onClick={onItemClick}
-                      className={({ isActive }) =>
-                        `relative flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 ${
-                          isActive
-                            ? 'bg-gradient-to-r from-blue-600/85 to-indigo-600/80 text-white shadow-md shadow-blue-600/20 border border-blue-400/30'
-                            : 'text-slate-400 hover:text-white hover:bg-slate-900/80'
-                        }`
-                      }
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </NavLink>
-                  );
-                })}
+                {group.children.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onClick={onItemClick}
+                    className={({ isActive }) =>
+                      `relative flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 ${
+                        isActive
+                          ? 'bg-gradient-to-r from-blue-600/85 to-indigo-600/80 text-white shadow-md shadow-blue-600/20 border border-blue-400/30'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-900/80'
+                      }`
+                    }
+                  >
+                    <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                      {item.emoji}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </NavLink>
+                ))}
               </div>
             )}
           </div>
@@ -449,7 +437,9 @@ export const DashboardLayout: React.FC = () => {
               } py-2 rounded-xl text-xs font-bold text-blue-200 bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 transition-all`}
             >
               <div className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-blue-400 shrink-0" />
+                <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                  🛡️
+                </span>
                 {!sidebarCollapsed && <span>Admin Panel</span>}
               </div>
               {!sidebarCollapsed && <ExternalLink className="w-3.5 h-3.5" />}
@@ -460,7 +450,12 @@ export const DashboardLayout: React.FC = () => {
               to="/"
               className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900 transition-colors"
             >
-              <span>Public Website</span>
+              <span className="flex items-center gap-2">
+                <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                  🌐
+                </span>
+                <span>Public Website</span>
+              </span>
               <ExternalLink className="w-3.5 h-3.5" />
             </Link>
           )}
@@ -472,7 +467,9 @@ export const DashboardLayout: React.FC = () => {
               sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-3.5'
             } py-2.5 rounded-xl text-sm font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all cursor-pointer active:scale-[0.98]`}
           >
-            <LogOut className="w-4 h-4 shrink-0" />
+            <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+              🚪
+            </span>
             {!sidebarCollapsed && <span>Logout</span>}
           </button>
         </div>

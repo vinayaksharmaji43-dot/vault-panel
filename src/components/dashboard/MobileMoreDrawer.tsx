@@ -2,19 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   X,
-  LayoutDashboard,
-  Layers,
-  Grid,
-  Cpu,
-  ClipboardList,
   Wallet,
-  Receipt,
-  LifeBuoy,
-  Megaphone,
-  User as UserIcon,
-  Settings,
-  LogOut,
-  Shield,
   ChevronRight,
 } from 'lucide-react';
 import { formatCurrency } from '../../lib/formatters';
@@ -35,7 +23,7 @@ interface DrawerNavItem {
   id: string;
   label: string;
   to: string;
-  icon: React.ComponentType<{ className?: string }>;
+  emoji: string;
   match: (pathname: string, search: string) => boolean;
 }
 
@@ -52,14 +40,14 @@ const DRAWER_SECTIONS: DrawerSection[] = [
         id: 'dashboard',
         label: 'Dashboard',
         to: '/dashboard',
-        icon: LayoutDashboard,
+        emoji: '📊',
         match: (p) => p === '/dashboard' || p === '/dashboard/',
       },
       {
         id: 'all-services',
         label: 'All Services',
         to: '/dashboard/services',
-        icon: Layers,
+        emoji: '✨',
         match: (p, s) =>
           p === '/dashboard/services' && !new URLSearchParams(s).get('view'),
       },
@@ -67,16 +55,16 @@ const DRAWER_SECTIONS: DrawerSection[] = [
         id: 'categories',
         label: 'Categories',
         to: '/dashboard/services?view=categories',
-        icon: Grid,
+        emoji: '🗂️',
         match: (p, s) =>
           p === '/dashboard/services' &&
           new URLSearchParams(s).get('view') === 'categories',
       },
       {
-        id: 'api-services',
-        label: 'API Services',
+        id: 'order-now',
+        label: 'Order Now',
         to: '/dashboard/new-order',
-        icon: Cpu,
+        emoji: '🚀',
         match: (p) => p.startsWith('/dashboard/new-order'),
       },
     ],
@@ -88,21 +76,21 @@ const DRAWER_SECTIONS: DrawerSection[] = [
         id: 'my-orders',
         label: 'My Orders',
         to: '/dashboard/orders',
-        icon: ClipboardList,
+        emoji: '📦',
         match: (p) => p.startsWith('/dashboard/orders'),
       },
       {
         id: 'add-funds',
         label: 'Add Funds',
         to: '/dashboard/wallet?addFunds=true',
-        icon: Wallet,
+        emoji: '💳',
         match: (p) => p.startsWith('/dashboard/wallet'),
       },
       {
         id: 'transaction-history',
         label: 'Transaction History',
         to: '/dashboard/transactions',
-        icon: Receipt,
+        emoji: '🧾',
         match: (p) => p.startsWith('/dashboard/transactions'),
       },
     ],
@@ -114,14 +102,14 @@ const DRAWER_SECTIONS: DrawerSection[] = [
         id: 'tickets-support',
         label: 'Tickets / Support',
         to: '/dashboard/support',
-        icon: LifeBuoy,
+        emoji: '🎫',
         match: (p) => p.startsWith('/dashboard/support'),
       },
       {
         id: 'announcements',
         label: 'Announcements',
         to: '/dashboard/notifications',
-        icon: Megaphone,
+        emoji: '📢',
         match: (p) => p.startsWith('/dashboard/notifications'),
       },
     ],
@@ -133,14 +121,14 @@ const DRAWER_SECTIONS: DrawerSection[] = [
         id: 'profile',
         label: 'Profile',
         to: '/dashboard/profile',
-        icon: UserIcon,
+        emoji: '👤',
         match: (p) => p.startsWith('/dashboard/profile'),
       },
       {
         id: 'settings',
         label: 'Settings',
         to: '/dashboard/settings',
-        icon: Settings,
+        emoji: '⚙️',
         match: (p) => p.startsWith('/dashboard/settings'),
       },
     ],
@@ -356,7 +344,6 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
               </div>
               <div className="space-y-1">
                 {section.items.map((item) => {
-                  const Icon = item.icon;
                   const active = item.match(location.pathname, location.search);
                   return (
                     <button
@@ -372,13 +359,14 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
                     >
                       <span className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                          aria-hidden="true"
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-base leading-none select-none transition-colors ${
                             active
-                              ? 'bg-white/15 text-white'
-                              : 'bg-slate-900 border border-slate-800 text-blue-400'
+                              ? 'bg-white/15 shadow-inner'
+                              : 'bg-slate-900/90 border border-slate-800/90'
                           }`}
                         >
-                          <Icon className="w-4 h-4" />
+                          {item.emoji}
                         </span>
                         <span className="truncate">{item.label}</span>
                       </span>
@@ -405,8 +393,11 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
                 className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-semibold text-blue-200 bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 transition-all cursor-pointer"
               >
                 <span className="flex items-center gap-3">
-                  <span className="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-blue-300">
-                    <Shield className="w-4 h-4" />
+                  <span
+                    aria-hidden="true"
+                    className="w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-base leading-none select-none"
+                  >
+                    🛡️
                   </span>
                   <span>Admin Panel</span>
                 </span>
@@ -423,7 +414,9 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
             onClick={handleLogoutClick}
             className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-sm font-bold text-rose-400 hover:text-rose-300 transition-all active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
+            <span aria-hidden="true" className="text-base leading-none select-none">
+              🚪
+            </span>
             <span>Logout</span>
           </button>
         </div>
