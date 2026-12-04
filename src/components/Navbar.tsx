@@ -8,6 +8,7 @@ interface NavbarProps {
   onOpenGetStarted: () => void;
   currentUser: User | null;
   onSignOut: () => void;
+  topBannerVisible?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -15,6 +16,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenGetStarted,
   currentUser,
   onSignOut,
+  topBannerVisible = false,
 }) => {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -56,7 +58,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+      className={`fixed left-0 right-0 z-40 transition-all duration-300 ${
+        topBannerVisible ? 'top-11 sm:top-10' : 'top-0'
+      } ${
         isScrolled
           ? 'bg-slate-950/85 backdrop-blur-md border-b border-slate-800/80 py-3 shadow-lg shadow-black/20'
           : 'bg-transparent py-5'

@@ -19,6 +19,7 @@ import {
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../lib/formatters';
+import { fetchActiveAnnouncements } from '../../lib/announcementApi';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { NotificationDoc } from '../../types/dashboard';
 
@@ -36,23 +37,48 @@ export const NotificationsPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [userSnap, broadcastSnap] = await Promise.all([
-          getDocs(query(collection(db, 'notifications'), where('userId', '==', user.uid))),
-          getDocs(query(collection(db, 'notifications'), where('broadcast', '==', true))),
+        const [fsResult, annResult] = await Promise.all([
+          Promise.all([
+            getDocs(query(collection(db, 'notifications'), where('userId', '==', user.uid))),
+            getDocs(query(collection(db, 'notifications'), where('broadcast', '==', true))),
+          ]).catch(() => null),
+          fetchActiveAnnouncements({ userId: user.uid }).catch(() => ({
+            announcements: [],
+            dismissedMap: {},
+          })),
         ]);
 
         if (!active) return;
 
         const map = new Map<string, NotificationDoc>();
-        [...userSnap.docs, ...broadcastSnap.docs].forEach((d) => {
-          map.set(d.id, { id: d.id, ...(d.data() as Omit<NotificationDoc, 'id'>) });
-        });
+        for (const ann of annResult.announcements) {
+          map.set(`ann-${ann.id}`, {
+            id: `ann-${ann.id}`,
+            userId: null,
+            broadcast: true,
+            type: 'announcement',
+            title: ann.title,
+            message: ann.message,
+            read: false,
+            createdAt: ann.startsAt || ann.createdAt,
+          });
+        }
+        if (fsResult) {
+          const [userSnap, broadcastSnap] = fsResult;
+          [...userSnap.docs, ...broadcastSnap.docs].forEach((d) => {
+            map.set(d.id, { id: d.id, ...(d.data() as Omit<NotificationDoc, 'id'>) });
+          });
+        }
 
         const list = Array.from(map.values());
         list.sort((a, b) => {
-          const ta = a.createdAt ? new Date(formatDate(a.createdAt)).getTime() : 0;
-          const tb = b.createdAt ? new Date(formatDate(b.createdAt)).getTime() : 0;
-          return tb - ta;
+          const toMs = (v: any) =>
+            typeof v === 'string'
+              ? Date.parse(v) || 0
+              : typeof v?.toDate === 'function'
+              ? v.toDate().getTime()
+              : 0;
+          return toMs(b.createdAt) - toMs(a.createdAt);
         });
         setNotifications(list);
       } catch (err) {
@@ -89,7 +115,7 @@ export const NotificationsPage: React.FC = () => {
       case 'payment':
         return <Wallet className="w-4 h-4 text-emerald-400" />;
       case 'announcement':
-        return <Megaphone className="w-4 h-4 text-amber-400" />;
+        return <Megaphone className="w-4 h-4 text-blue-400" />;
       default:
         return <Shield className="w-4 h-4 text-indigo-400" />;
     }

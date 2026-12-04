@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   Layers,
@@ -22,16 +22,32 @@ const PAGE_SIZE = 24;
 
 export const AllServicesPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialCategoryParam = searchParams.get('category') || 'All';
+  const initialCategoriesView = searchParams.get('view') === 'categories';
   const initialCached = getCachedApprovedServices();
   const [services, setServices] = useState<ServiceDoc[]>(initialCached || []);
   const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedCategory, setSelectedCategory] = useState(initialCategoryParam);
   const [selectedSubCategory, setSelectedSubCategory] = useState('All');
   const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>('server1');
-  const [showAllPlatforms, setShowAllPlatforms] = useState(false);
+  const [showAllPlatforms, setShowAllPlatforms] = useState(initialCategoriesView);
+
+  useEffect(() => {
+    const viewParam = searchParams.get('view');
+    const catParam = searchParams.get('category');
+    if (viewParam === 'categories') {
+      setShowAllPlatforms(true);
+    }
+    if (catParam) {
+      setSelectedCategory(catParam);
+      setSelectedSubCategory('All');
+      setCurrentPage(1);
+    }
+  }, [searchParams]);
   const [platformSearch, setPlatformSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
 

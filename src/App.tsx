@@ -79,6 +79,9 @@ const SupportTicketManagementPage = lazyWithRetry(() =>
 const AdminNotificationsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminNotificationsPage').then((m) => ({ default: m.AdminNotificationsPage }))
 );
+const AdminAnnouncementsPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminAnnouncementsPage').then((m) => ({ default: m.AdminAnnouncementsPage }))
+);
 const ReportsAnalyticsPage = lazyWithRetry(() =>
   import('./pages/admin/ReportsAnalyticsPage').then((m) => ({ default: m.ReportsAnalyticsPage }))
 );
@@ -281,6 +284,14 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <SupportTicketManagementPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="announcements"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminAnnouncementsPage />
                     </Suspense>
                   }
                 />

@@ -11,7 +11,10 @@ import { Footer } from '../components/Footer';
 import { AuthModal } from '../components/AuthModal';
 import { ContactModal } from '../components/ContactModal';
 import { LegalModal } from '../components/LegalModal';
+import { AnnouncementTopSlider } from '../components/AnnouncementTopSlider';
+import { AnnouncementPopupModal } from '../components/AnnouncementPopupModal';
 import { useAuth } from '../context/AuthContext';
+import type { SiteAnnouncement } from '../lib/announcementEngine';
 
 export const PublicOverviewPage: React.FC = () => {
   const { user, logout, needsRegistration, checkingRegistration, sessionError } = useAuth();
@@ -23,6 +26,8 @@ export const PublicOverviewPage: React.FC = () => {
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalType, setLegalType] = useState<'privacy' | 'terms'>('privacy');
+  const [sliderVisible, setSliderVisible] = useState(false);
+  const [forcedAnnouncement, setForcedAnnouncement] = useState<SiteAnnouncement | null>(null);
 
   useEffect(() => {
     if (user && !checkingRegistration) {
@@ -103,17 +108,26 @@ export const PublicOverviewPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200 overflow-x-hidden">
+      {/* Website Top Announcement Slider */}
+      <div className="fixed top-0 left-0 right-0 z-50">
+        <AnnouncementTopSlider
+          onVisibilityChange={setSliderVisible}
+          onSelectAnnouncement={(ann) => setForcedAnnouncement(ann)}
+        />
+      </div>
+
       {/* Top Navbar */}
       <Navbar
         onOpenLogin={handleOpenLogin}
         onOpenGetStarted={handleOpenGetStarted}
         currentUser={user}
         onSignOut={logout}
+        topBannerVisible={sliderVisible}
       />
 
       {/* Main Content Sections */}
-      <main className="flex-1">
+      <main className={`flex-1 ${sliderVisible ? 'pt-11 sm:pt-10' : ''}`}>
         {/* Hero Section */}
         <Hero
           onOpenLogin={handleOpenLogin}
@@ -162,6 +176,11 @@ export const PublicOverviewPage: React.FC = () => {
         isOpen={legalModalOpen}
         onClose={() => setLegalModalOpen(false)}
         type={legalType}
+      />
+
+      <AnnouncementPopupModal
+        forcedAnnouncement={forcedAnnouncement}
+        onCloseForced={() => setForcedAnnouncement(null)}
       />
     </div>
   );

@@ -25,6 +25,13 @@ import {
   refreshOrderStatusFromProvider,
   syncAllDispatchedOrdersStatus,
 } from './src/lib/orderEngine.ts';
+import {
+  deleteAnnouncementForAdmin,
+  dismissAnnouncementForUser,
+  getActiveAnnouncementsForVisitor,
+  listAnnouncementsForAdmin,
+  saveAnnouncementForAdmin,
+} from './src/lib/announcementEngine.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -116,6 +123,29 @@ async function verifyNodeFirebaseToken(req) {
   );
   if (!ok) throw new Error('Invalid token signature');
   return { uid: payload.sub, email: payload.email, name: payload.name };
+}
+
+async function verifyNodeAdminCaller(req) {
+  const verified = await verifyNodeFirebaseToken(req);
+  if (verified.email && verified.email.toLowerCase() === 'vinayaksharmaji43@gmail.com') {
+    return verified;
+  }
+  const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(
+    verified.uid
+  )}`;
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const userRes = await fetch(firestoreUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => null);
+  if (userRes && userRes.ok) {
+    const docData = await userRes.json();
+    const role = docData?.fields?.role?.stringValue || 'user';
+    if (['admin', 'super_admin', 'support'].includes(role)) {
+      return verified;
+    }
+  }
+  throw new Error('Administrative privilege required');
 }
 
 function getFamPayEnv() {
@@ -377,6 +407,67 @@ const server = http.createServer(async (req, res) => {
             })
           : await refreshOrderStatusFromProvider(engineEnv, String(parsed.orderId || ''));
       return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/announcements/active' && req.method === 'GET') {
+      let uid = null;
+      try {
+        const verified = await verifyNodeFirebaseToken(req);
+        uid = verified.uid;
+      } catch {
+        uid = null;
+      }
+      const result = await getActiveAnnouncementsForVisitor(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        uid
+      );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/announcements/dismiss' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      const parsed = JSON.parse((await readBody(req)) || '{}');
+      const result = await dismissAnnouncementForUser(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        verified.uid,
+        String(parsed.announcementId || '')
+      );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/admin/announcements') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      const annEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
+      if (req.method === 'GET') {
+        const result = await listAnnouncementsForAdmin(annEnv);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await saveAnnouncementForAdmin(
+          annEnv,
+          parsed,
+          verified.email || verified.uid
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (req.method === 'DELETE') {
+        const queryId = reqUrl.searchParams.get('id');
+        const body = queryId ? null : JSON.parse((await readBody(req)) || '{}');
+        const result = await deleteAnnouncementForAdmin(annEnv, String(queryId || body?.id || ''));
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
     }
 
     if (pathname === '/api/provider/balance') {

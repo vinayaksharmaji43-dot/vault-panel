@@ -1,0 +1,314 @@
+/**
+ * Frontend Client Helpers for Announcement Management System
+ *
+ * - Fetches active announcements dynamically with short TTL caching (avoids redundant DB hits).
+ * - Admin CRUD calls authenticated server-side endpoints (`/api/admin/announcements`) with Firebase ID token.
+ * - Never embeds or exposes Supabase service-role keys.
+ */
+
+import { auth } from './firebase';
+import { supabase } from './supabase';
+import { getApiBase } from './walletApi';
+import {
+  ANNOUNCEMENTS_SETTING_KEY,
+  isAnnouncementVisibleToVisitor,
+  sortAnnouncements,
+  type SaveAnnouncementInput,
+  type SiteAnnouncement,
+} from './announcementEngine';
+
+const CACHE_TTL_MS = 60_000;
+
+interface ActiveAnnouncementsPayload {
+  announcements: SiteAnnouncement[];
+  dismissedMap: Record<string, string>;
+  fetchedAtMs: number;
+  userKey: string;
+}
+
+let memoryCache: ActiveAnnouncementsPayload | null = null;
+let inflightPromise: Promise<{
+  announcements: SiteAnnouncement[];
+  dismissedMap: Record<string, string>;
+}> | null = null;
+
+export function invalidateAnnouncementsCache(): void {
+  memoryCache = null;
+  inflightPromise = null;
+}
+
+export function getLocalDismissedStorageKey(userId?: string | null): string {
+  return `vp_ann_dismissed_${userId || 'guest'}`;
+}
+
+export function getLocalDismissedMap(userId?: string | null): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(getLocalDismissedStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalDismissed(announcementId: string, userId?: string | null): string {
+  const nowIso = new Date().toISOString();
+  try {
+    const key = getLocalDismissedStorageKey(userId);
+    const current = getLocalDismissedMap(userId);
+    const next = { ...current, [announcementId]: nowIso };
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return nowIso;
+}
+
+export function getSessionDismissedSet(userId?: string | null): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(`vp_ann_session_${userId || 'guest'}`);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function addSessionDismissed(announcementId: string, userId?: string | null): void {
+  try {
+    const set = getSessionDismissedSet(userId);
+    set.add(announcementId);
+    sessionStorage.setItem(
+      `vp_ann_session_${userId || 'guest'}`,
+      JSON.stringify(Array.from(set))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function getOptionalAuthToken(): Promise<string | null> {
+  try {
+    if (!auth.currentUser) return null;
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
+async function getRequiredAuthToken(): Promise<string> {
+  if (!auth.currentUser) {
+    throw new Error('Authentication required. Please sign in again.');
+  }
+  return auth.currentUser.getIdToken();
+}
+
+export async function fetchActiveAnnouncements(options?: {
+  force?: boolean;
+  userId?: string | null;
+}): Promise<{
+  announcements: SiteAnnouncement[];
+  dismissedMap: Record<string, string>;
+}> {
+  const userKey = options?.userId || auth.currentUser?.uid || 'guest';
+  const nowMs = Date.now();
+
+  if (
+    !options?.force &&
+    memoryCache &&
+    memoryCache.userKey === userKey &&
+    nowMs - memoryCache.fetchedAtMs < CACHE_TTL_MS
+  ) {
+    return {
+      announcements: memoryCache.announcements,
+      dismissedMap: {
+        ...getLocalDismissedMap(userKey === 'guest' ? null : userKey),
+        ...memoryCache.dismissedMap,
+      },
+    };
+  }
+
+  if (!options?.force && inflightPromise) {
+    return inflightPromise;
+  }
+
+  const promise = (async () => {
+    const token = await getOptionalAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    try {
+      const res = await fetch(`${getApiBase()}/api/announcements/active`, {
+        method: 'GET',
+        headers,
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = (await res.json()) as {
+          announcements?: SiteAnnouncement[];
+          dismissedMap?: Record<string, string>;
+        };
+        const announcements = Array.isArray(data.announcements) ? data.announcements : [];
+        const serverDismissed =
+          data.dismissedMap && typeof data.dismissedMap === 'object' ? data.dismissedMap : {};
+        memoryCache = {
+          announcements,
+          dismissedMap: serverDismissed,
+          fetchedAtMs: Date.now(),
+          userKey,
+        };
+        return {
+          announcements,
+          dismissedMap: {
+            ...getLocalDismissedMap(userKey === 'guest' ? null : userKey),
+            ...serverDismissed,
+          },
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+
+    // Safe read-only fallback via Supabase anon key (public active announcements only)
+    try {
+      const { data } = await supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', ANNOUNCEMENTS_SETTING_KEY)
+        .maybeSingle();
+
+      const rawVal = data?.value as { items?: SiteAnnouncement[] } | SiteAnnouncement[] | undefined;
+      const allItems = Array.isArray(rawVal)
+        ? rawVal
+        : Array.isArray(rawVal?.items)
+        ? rawVal.items
+        : [];
+      const uid = userKey === 'guest' ? null : userKey;
+      const visible = sortAnnouncements(
+        allItems.filter((a) => isAnnouncementVisibleToVisitor(a, uid))
+      );
+      memoryCache = {
+        announcements: visible,
+        dismissedMap: {},
+        fetchedAtMs: Date.now(),
+        userKey,
+      };
+      return {
+        announcements: visible,
+        dismissedMap: getLocalDismissedMap(uid),
+      };
+    } catch {
+      return {
+        announcements: [],
+        dismissedMap: getLocalDismissedMap(userKey === 'guest' ? null : userKey),
+      };
+    }
+  })();
+
+  inflightPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (inflightPromise === promise) {
+      inflightPromise = null;
+    }
+  }
+}
+
+export async function dismissAnnouncement(
+  announcementId: string,
+  userId?: string | null
+): Promise<void> {
+  const uid = userId || auth.currentUser?.uid || null;
+  const nowIso = saveLocalDismissed(announcementId, uid);
+  addSessionDismissed(announcementId, uid);
+
+  if (memoryCache) {
+    memoryCache = {
+      ...memoryCache,
+      dismissedMap: {
+        ...memoryCache.dismissedMap,
+        [announcementId]: nowIso,
+      },
+    };
+  }
+
+  const token = await getOptionalAuthToken();
+  if (!token) return;
+
+  try {
+    await fetch(`${getApiBase()}/api/announcements/dismiss`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ announcementId }),
+    });
+  } catch {
+    // Local dismissal already recorded
+  }
+}
+
+export async function adminFetchAllAnnouncements(): Promise<{
+  announcements: SiteAnnouncement[];
+  counts: { total: number; active: number; scheduled: number; expired: number; disabled: number };
+}> {
+  const token = await getRequiredAuthToken();
+  const res = await fetch(`${getApiBase()}/api/admin/announcements`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || 'Failed to load announcements.');
+  }
+  return {
+    announcements: data.announcements || [],
+    counts: data.counts || { total: 0, active: 0, scheduled: 0, expired: 0, disabled: 0 },
+  };
+}
+
+export async function adminSaveAnnouncement(
+  input: SaveAnnouncementInput
+): Promise<{ announcement: SiteAnnouncement; announcements: SiteAnnouncement[] }> {
+  const token = await getRequiredAuthToken();
+  const res = await fetch(`${getApiBase()}/api/admin/announcements`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(input),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || 'Failed to save announcement.');
+  }
+  invalidateAnnouncementsCache();
+  window.dispatchEvent(new CustomEvent('vault:announcements-updated'));
+  return {
+    announcement: data.announcement,
+    announcements: data.announcements || [],
+  };
+}
+
+export async function adminDeleteAnnouncement(id: string): Promise<SiteAnnouncement[]> {
+  const token = await getRequiredAuthToken();
+  const res = await fetch(
+    `${getApiBase()}/api/admin/announcements?id=${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || 'Failed to delete announcement.');
+  }
+  invalidateAnnouncementsCache();
+  window.dispatchEvent(new CustomEvent('vault:announcements-updated'));
+  return data.announcements || [];
+}
