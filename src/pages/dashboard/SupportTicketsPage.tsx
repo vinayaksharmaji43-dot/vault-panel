@@ -1,13 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  collection,
-  query,
-  where,
-  getDocs,
-  addDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
-import {
   LifeBuoy,
   Send,
   AlertCircle,
@@ -19,8 +11,11 @@ import {
   ExternalLink,
   FileImage,
 } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { uploadFileToSupabase } from '../../lib/supabase';
+import {
+  createSupportTicket,
+  fetchUserSupportTickets,
+} from '../../lib/supportTicketsApi';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
@@ -85,18 +80,7 @@ export const SupportTicketsPage: React.FC = () => {
   };
 
   const fetchTickets = async (uid: string) => {
-    const q = query(collection(db, 'supportTickets'), where('userId', '==', uid));
-    const snap = await getDocs(q);
-    const list = snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<SupportTicketDoc, 'id'>),
-    }));
-    list.sort((a, b) => {
-      const ta = a.createdAt ? new Date(formatDate(a.createdAt)).getTime() : 0;
-      const tb = b.createdAt ? new Date(formatDate(b.createdAt)).getTime() : 0;
-      return tb - ta;
-    });
-    return list;
+    return fetchUserSupportTickets(uid);
   };
 
   useEffect(() => {
@@ -146,26 +130,23 @@ export const SupportTicketsPage: React.FC = () => {
         finalAttachmentUrl = uploadRes.url;
       }
 
-      await addDoc(collection(db, 'supportTickets'), {
+      const createdTicket = await createSupportTicket({
         userId: user.uid,
         userEmail: user.email || '',
         subject: cleanSubject,
         message: cleanMessage,
         attachmentUrl: finalAttachmentUrl,
         attachmentName: attachedFile ? attachedFile.name : null,
-        status: 'Open',
-        adminReply: null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       setSubject('');
       setMessage('');
       setAttachedFile(null);
       setUploadedUrl(null);
       setAttachmentPreview(null);
-      setSuccessMsg('Support ticket submitted successfully with attachment.');
-      const updated = await fetchTickets(user.uid);
-      setTickets(updated);
+      setSuccessMsg('Support ticket submitted successfully.');
+      setTickets((prev) => [createdTicket, ...prev.filter((t) => t.id !== createdTicket.id)]);
+      const updated = await fetchTickets(user.uid).catch(() => null);
+      if (updated) setTickets(updated);
     } catch (err) {
       setError((err as Error)?.message || 'Failed to submit support ticket.');
     } finally {

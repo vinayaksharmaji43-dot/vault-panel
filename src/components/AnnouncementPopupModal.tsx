@@ -27,6 +27,8 @@ interface AnnouncementPopupModalProps {
   /** Optional forced announcement triggered manually (e.g. clicked from top slider) */
   forcedAnnouncement?: SiteAnnouncement | null;
   onCloseForced?: () => void;
+  /** Defer auto-showing announcement popups while a higher-priority login modal (Telegram) is open */
+  deferAutoPopups?: boolean;
 }
 
 export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
@@ -34,6 +36,7 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
   onClosePreview,
   forcedAnnouncement,
   onCloseForced,
+  deferAutoPopups = false,
 }) => {
   const { user } = useAuth();
   const [queue, setQueue] = useState<SiteAnnouncement[]>([]);
@@ -75,8 +78,9 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
   const activeList = useMemo(() => {
     if (previewAnnouncement) return [previewAnnouncement];
     if (forcedAnnouncement) return [forcedAnnouncement];
+    if (deferAutoPopups) return [];
     return queue;
-  }, [previewAnnouncement, forcedAnnouncement, queue]);
+  }, [previewAnnouncement, forcedAnnouncement, deferAutoPopups, queue]);
 
   if (activeList.length === 0) return null;
 

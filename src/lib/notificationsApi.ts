@@ -230,6 +230,20 @@ export async function deleteAdminNotification(notificationId: string): Promise<v
 }
 
 /**
+ * Fetch broadcast announcement notifications from Supabase for top-bar display.
+ */
+export async function fetchBroadcastTopAnnouncements(): Promise<ExtendedNotificationDoc[]> {
+  try {
+    const items = await readSupabaseNotifications();
+    return items.filter(
+      (item) => item.broadcast === true && item.type === 'announcement'
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Fetch user-targeted + broadcast notifications for a logged-in user.
  */
 export async function fetchUserNotifications(

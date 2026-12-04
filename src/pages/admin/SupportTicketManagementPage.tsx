@@ -9,16 +9,13 @@ import {
   Paperclip,
   ExternalLink,
 } from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  doc,
-  updateDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { formatDate } from '../../lib/formatters';
 import { dispatchNotification } from '../../lib/notificationsApi';
+import {
+  fetchAllSupportTicketsForAdmin,
+  replyToSupportTicket,
+  updateSupportTicketStatus,
+} from '../../lib/supportTicketsApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminSupportTicket, TicketStatus } from '../../types/admin';
@@ -42,14 +39,7 @@ export const SupportTicketManagementPage: React.FC = () => {
   const fetchTickets = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'supportTickets'));
-      const list: AdminSupportTicket[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as AdminSupportTicket));
-      list.sort((a, b) => {
-        const tA = (a.createdAt as any)?.seconds || 0;
-        const tB = (b.createdAt as any)?.seconds || 0;
-        return tB - tA;
-      });
+      const list = await fetchAllSupportTicketsForAdmin();
       setTickets(list);
     } catch (err: any) {
       showToast('error', 'Failed to load tickets: ' + err.message);
@@ -77,13 +67,13 @@ export const SupportTicketManagementPage: React.FC = () => {
 
     setSubmittingReply(true);
     try {
+      const assignedName = assignee.trim() || user?.displayName || 'Support Team';
       // 1. Update ticket record
-      await updateDoc(doc(db, 'supportTickets', selectedTicket.id), {
+      await replyToSupportTicket({
+        ticket: selectedTicket,
         adminReply: replyText.trim(),
-        status: 'In Progress',
-        assignedToName: assignee.trim() || user?.displayName || 'Support Team',
+        assignedToName: assignedName,
         internalNotes: internalNotes.trim(),
-        updatedAt: serverTimestamp(),
       });
 
       // 2. Dispatch notification to the customer user
@@ -98,7 +88,7 @@ export const SupportTicketManagementPage: React.FC = () => {
       }).catch(() => undefined);
 
       showToast('success', 'Reply dispatched and user notified.');
-      fetchTickets();
+      void fetchTickets();
       setSelectedTicket((prev) =>
         prev
           ? {
@@ -106,7 +96,7 @@ export const SupportTicketManagementPage: React.FC = () => {
               adminReply: replyText.trim(),
               status: 'In Progress',
               internalNotes: internalNotes.trim(),
-              assignedToName: assignee.trim() || user?.displayName || 'Support Team',
+              assignedToName: assignedName,
             }
           : null
       );
@@ -120,10 +110,7 @@ export const SupportTicketManagementPage: React.FC = () => {
   const handleUpdateStatus = async (newStatus: TicketStatus) => {
     if (!selectedTicket) return;
     try {
-      await updateDoc(doc(db, 'supportTickets', selectedTicket.id), {
-        status: newStatus,
-        updatedAt: serverTimestamp(),
-      });
+      await updateSupportTicketStatus(selectedTicket, newStatus);
 
       setSelectedTicket((prev) => (prev ? { ...prev, status: newStatus } : null));
       setTickets((prev) =>

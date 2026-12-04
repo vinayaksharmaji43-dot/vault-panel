@@ -5,10 +5,10 @@ import {
   ChevronRight,
   Megaphone,
   ArrowUpRight,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { fetchActiveAnnouncements } from '../lib/announcementApi';
+import { fetchBroadcastTopAnnouncements } from '../lib/notificationsApi';
 import type { AnnouncementLabel, SiteAnnouncement } from '../lib/announcementEngine';
 
 interface AnnouncementTopSliderProps {
@@ -57,28 +57,59 @@ export const AnnouncementTopSlider: React.FC<AnnouncementTopSliderProps> = ({
   const [fetchedItems, setFetchedItems] = useState<SiteAnnouncement[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [barClosed, setBarClosed] = useState(false);
 
   useEffect(() => {
     if (previewItems) return;
     let mounted = true;
 
-    const load = async (force = false) => {
-      const { announcements } = await fetchActiveAnnouncements({
-        force,
-        userId: user?.uid || null,
-      });
-      if (mounted) {
-        setFetchedItems(announcements.filter((a) => a.showInSlider));
-      }
+    const load = async (force = true) => {
+      const [{ announcements }, broadcastNotifs] = await Promise.all([
+        fetchActiveAnnouncements({
+          force,
+          userId: user?.uid || null,
+        }).catch(() => ({ announcements: [] as SiteAnnouncement[], dismissedMap: {} })),
+        fetchBroadcastTopAnnouncements().catch(() => []),
+      ]);
+
+      if (!mounted) return;
+
+      const sliderItems = announcements.filter((a) => a.showInSlider);
+      const existingTitles = new Set(sliderItems.map((a) => `${a.title}::${a.message}`));
+
+      const mappedNotifs: SiteAnnouncement[] = broadcastNotifs
+        .filter((n) => !existingTitles.has(`${n.title}::${n.message}`))
+        .map((n) => ({
+          id: `notif-${n.id}`,
+          title: n.title,
+          message: n.message,
+          badge: 'IMPORTANT',
+          showInSlider: true,
+          showInPopup: false,
+          popupFrequency: 'once',
+          priority: 'high',
+          displayOrder: 50,
+          targetType: 'all',
+          targetUserIds: [],
+          startsAt: null,
+          expiresAt: null,
+          enabled: true,
+          createdAt: typeof n.createdAt === 'string' ? n.createdAt : new Date().toISOString(),
+          updatedAt: typeof n.createdAt === 'string' ? n.createdAt : new Date().toISOString(),
+        }));
+
+      setFetchedItems([...sliderItems, ...mappedNotifs]);
     };
 
-    void load(false);
+    void load(true);
     const onUpdated = () => void load(true);
     window.addEventListener('vault:announcements-updated', onUpdated);
+    window.addEventListener('vault:notifications-updated', onUpdated);
+    window.addEventListener('focus', onUpdated);
     return () => {
       mounted = false;
       window.removeEventListener('vault:announcements-updated', onUpdated);
+      window.removeEventListener('vault:notifications-updated', onUpdated);
+      window.removeEventListener('focus', onUpdated);
     };
   }, [previewItems, user?.uid]);
 
@@ -87,7 +118,7 @@ export const AnnouncementTopSlider: React.FC<AnnouncementTopSliderProps> = ({
     return source;
   }, [previewItems, fetchedItems]);
 
-  const isVisible = !barClosed && items.length > 0;
+  const isVisible = items.length > 0;
 
   useEffect(() => {
     onVisibilityChange?.(isVisible);
@@ -96,12 +127,12 @@ export const AnnouncementTopSlider: React.FC<AnnouncementTopSliderProps> = ({
   const safeIndex = items.length > 0 ? activeIndex % items.length : 0;
 
   useEffect(() => {
-    if (paused || items.length <= 1 || barClosed) return;
+    if (paused || items.length <= 1) return;
     const timer = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % items.length);
     }, 4500);
     return () => window.clearInterval(timer);
-  }, [paused, items.length, barClosed]);
+  }, [paused, items.length]);
 
   if (!isVisible) return null;
 
@@ -234,17 +265,6 @@ export const AnnouncementTopSlider: React.FC<AnnouncementTopSliderProps> = ({
               className="p-1.5 rounded-lg text-blue-100/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             >
               <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          )}
-
-          {!previewItems && (
-            <button
-              type="button"
-              onClick={() => setBarClosed(true)}
-              aria-label="Hide announcement bar"
-              className="p-1 rounded-lg text-blue-100/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>

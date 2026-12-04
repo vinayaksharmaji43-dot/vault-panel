@@ -14,8 +14,15 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../admin/ToastProvider';
 import { formatCurrency } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
+import {
+  fetchSitePlatformConfig,
+  hasSeenTelegramPopupThisLogin,
+  markTelegramPopupSeenThisLogin,
+  type SitePlatformConfig,
+} from '../../lib/siteConfigApi';
 import { AnnouncementTopSlider } from '../AnnouncementTopSlider';
 import { AnnouncementPopupModal } from '../AnnouncementPopupModal';
+import { TelegramChannelPopupModal } from '../TelegramChannelPopupModal';
 import { NotificationCenter } from './NotificationCenter';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { MobileBottomNav } from './MobileBottomNav';
@@ -118,6 +125,9 @@ export const DashboardLayout: React.FC = () => {
   const [transactions, setTransactions] = useState<TransactionDoc[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [forcedAnnouncement, setForcedAnnouncement] = useState<SiteAnnouncement | null>(null);
+  const [siteConfig, setSiteConfig] = useState<SitePlatformConfig | null>(null);
+  const [telegramPopupOpen, setTelegramPopupOpen] = useState(false);
+  const [checkingTelegramPopup, setCheckingTelegramPopup] = useState(true);
 
   const prevSnapshotRef = useRef<{
     initialized: boolean;
@@ -213,6 +223,51 @@ export const DashboardLayout: React.FC = () => {
     window.addEventListener('keydown', handleGlobalKey);
     return () => window.removeEventListener('keydown', handleGlobalKey);
   }, []);
+
+  // Show Telegram Channel & Admin popup first on login
+  useEffect(() => {
+    if (!user?.uid) {
+      setCheckingTelegramPopup(false);
+      return;
+    }
+
+    let mounted = true;
+    const loadTelegramPopup = async () => {
+      setCheckingTelegramPopup(true);
+      try {
+        const cfg = await fetchSitePlatformConfig();
+        if (!mounted) return;
+        setSiteConfig(cfg);
+        const hasTelegramDetails = Boolean(
+          cfg.telegramChannelUrl.trim() || cfg.telegramAdminId.trim()
+        );
+        if (
+          cfg.telegramPopupEnabled !== false &&
+          hasTelegramDetails &&
+          !hasSeenTelegramPopupThisLogin(user.uid)
+        ) {
+          setTelegramPopupOpen(true);
+        }
+      } catch {
+        // Non-fatal
+      } finally {
+        if (mounted) setCheckingTelegramPopup(false);
+      }
+    };
+
+    void loadTelegramPopup();
+    const onConfigUpdated = () => void loadTelegramPopup();
+    window.addEventListener('vault:site-config-updated', onConfigUpdated);
+    return () => {
+      mounted = false;
+      window.removeEventListener('vault:site-config-updated', onConfigUpdated);
+    };
+  }, [user?.uid]);
+
+  const handleSkipTelegramPopup = () => {
+    markTelegramPopupSeenThisLogin(user?.uid);
+    setTelegramPopupOpen(false);
+  };
 
   // Auto-expand submenu containing active route
   useEffect(() => {
@@ -622,10 +677,18 @@ export const DashboardLayout: React.FC = () => {
         orders={orders}
       />
 
+      {/* Login-First Telegram Channel & Admin Popup */}
+      <TelegramChannelPopupModal
+        isOpen={telegramPopupOpen}
+        config={siteConfig}
+        onSkip={handleSkipTelegramPopup}
+      />
+
       {/* Announcement Popup Modal */}
       <AnnouncementPopupModal
         forcedAnnouncement={forcedAnnouncement}
         onCloseForced={() => setForcedAnnouncement(null)}
+        deferAutoPopups={checkingTelegramPopup || telegramPopupOpen}
       />
     </div>
   );

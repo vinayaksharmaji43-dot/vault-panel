@@ -1,21 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Settings,
   Shield,
   Save,
+  Send,
+  Loader2,
 } from 'lucide-react';
-import {
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
-  collection,
-  getDocs,
-  updateDoc,
-} from 'firebase/firestore';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import {
+  fetchSitePlatformConfig,
+  saveSitePlatformConfig,
+} from '../../lib/siteConfigApi';
+import { fetchAllUsersForAdmin } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
-import type { SiteSettings, AdminRole } from '../../types/admin';
+import type { AdminRole } from '../../types/admin';
 import type { UserProfile } from '../../types/dashboard';
 
 export const AdminSettingsPage: React.FC = () => {
@@ -25,6 +24,14 @@ export const AdminSettingsPage: React.FC = () => {
   const [minDeposit, setMinDeposit] = useState('50');
   const [maxDeposit, setMaxDeposit] = useState('50000');
   const [orderEnabled, setOrderEnabled] = useState(true);
+
+  // Telegram Channel & Admin ID Config
+  const [telegramChannelUrl, setTelegramChannelUrl] = useState('');
+  const [telegramChannelName, setTelegramChannelName] = useState('Official Telegram Channel');
+  const [telegramAdminId, setTelegramAdminId] = useState('');
+  const [telegramPopupEnabled, setTelegramPopupEnabled] = useState(true);
+
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   // Role Assignment Section
@@ -35,56 +42,59 @@ export const AdminSettingsPage: React.FC = () => {
 
   const { showToast } = useToast();
 
-  const fetchSettingsAndUsers = async () => {
+  const fetchSettingsAndUsers = useCallback(async () => {
+    setLoading(true);
     try {
-      const snap = await getDoc(doc(db, 'settings', 'general'));
-      if (snap.exists()) {
-        const s = snap.data() as SiteSettings;
-        setSiteName(s.siteName || 'VAULT PANEL');
-        setMaintenanceMode(s.maintenanceMode ?? false);
-        setRegistrationEnabled(s.registrationEnabled ?? true);
-        setMinDeposit(String(s.minDepositAmount ?? 50));
-        setMaxDeposit(String(s.maxDepositAmount ?? 50000));
-        setOrderEnabled(s.orderEnabled ?? true);
-      }
+      const [cfg, users] = await Promise.all([
+        fetchSitePlatformConfig(),
+        fetchAllUsersForAdmin().catch(() => [] as UserProfile[]),
+      ]);
 
-      // Fetch users for role assignment
-      const uSnap = await getDocs(collection(db, 'users'));
-      const list: UserProfile[] = [];
-      uSnap.forEach((d) => list.push({ uid: d.id, ...d.data() } as UserProfile));
-      setUsersList(list);
-      if (list.length > 0 && !selectedUserToPromote) {
-        setSelectedUserToPromote(list[0].uid);
+      setSiteName(cfg.siteName || 'VAULT PANEL');
+      setMaintenanceMode(cfg.maintenanceMode ?? false);
+      setRegistrationEnabled(cfg.registrationEnabled ?? true);
+      setMinDeposit(String(cfg.minDepositAmount ?? 50));
+      setMaxDeposit(String(cfg.maxDepositAmount ?? 50000));
+      setOrderEnabled(cfg.orderEnabled ?? true);
+      setTelegramChannelUrl(cfg.telegramChannelUrl || '');
+      setTelegramChannelName(cfg.telegramChannelName || 'Official Telegram Channel');
+      setTelegramAdminId(cfg.telegramAdminId || '');
+      setTelegramPopupEnabled(cfg.telegramPopupEnabled ?? true);
+
+      setUsersList(users);
+      if (users.length > 0) {
+        setSelectedUserToPromote((prev) => prev || users[0].uid);
       }
     } catch (err: any) {
-      showToast('error', 'Error loading settings: ' + err.message);
+      showToast('error', 'Error loading settings: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    fetchSettingsAndUsers();
-  }, []);
+    void fetchSettingsAndUsers();
+  }, [fetchSettingsAndUsers]);
 
   const handleSaveGeneralSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await setDoc(
-        doc(db, 'settings', 'general'),
-        {
-          siteName: siteName.trim(),
-          maintenanceMode,
-          registrationEnabled,
-          minDepositAmount: parseFloat(minDeposit) || 50,
-          maxDepositAmount: parseFloat(maxDeposit) || 50000,
-          orderEnabled,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      showToast('success', 'General system settings saved successfully.');
+      await saveSitePlatformConfig({
+        siteName: siteName.trim(),
+        maintenanceMode,
+        registrationEnabled,
+        minDepositAmount: parseFloat(minDeposit) || 50,
+        maxDepositAmount: parseFloat(maxDeposit) || 50000,
+        orderEnabled,
+        telegramChannelUrl: telegramChannelUrl.trim(),
+        telegramChannelName: telegramChannelName.trim(),
+        telegramAdminId: telegramAdminId.trim(),
+        telegramPopupEnabled,
+      });
+      showToast('success', 'Platform & Telegram settings saved successfully.');
     } catch (err: any) {
-      showToast('error', 'Failed to save settings: ' + err.message);
+      showToast('error', 'Failed to save settings: ' + (err?.message || 'Unknown error'));
     } finally {
       setSaving(false);
     }
@@ -94,15 +104,20 @@ export const AdminSettingsPage: React.FC = () => {
     if (!selectedUserToPromote) return;
     setUpdatingRole(true);
     try {
-      await updateDoc(doc(db, 'users', selectedUserToPromote), {
-        role: selectedRoleToAssign,
-        updatedAt: serverTimestamp(),
-      });
+      await Promise.race([
+        updateDoc(doc(db, 'users', selectedUserToPromote), {
+          role: selectedRoleToAssign,
+          updatedAt: serverTimestamp(),
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Firestore role update timed out.')), 4000)
+        ),
+      ]);
 
       showToast('success', `Assigned "${selectedRoleToAssign}" role to user.`);
-      fetchSettingsAndUsers();
+      void fetchSettingsAndUsers();
     } catch (err: any) {
-      showToast('error', 'Role assignment error: ' + err.message);
+      showToast('error', 'Role assignment error: ' + (err?.message || 'Unknown error'));
     } finally {
       setUpdatingRole(false);
     }
@@ -113,106 +128,182 @@ export const AdminSettingsPage: React.FC = () => {
       <div>
         <h1 className="text-2xl font-bold text-white tracking-tight">System Settings</h1>
         <p className="text-sm text-slate-400">
-          Global platform operational flags, maintenance toggles, and administrative privilege management
+          Global platform operational flags, Telegram channel &amp; admin ID settings, and role management
         </p>
       </div>
 
-      {/* General Settings Form */}
-      <form onSubmit={handleSaveGeneralSettings} className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-6">
-        <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
-          <Settings className="w-4 h-4 text-amber-400" />
-          <span>Core Platform Configuration</span>
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div>
-            <label className="block text-slate-300 font-semibold mb-1">Platform Brand Title</label>
-            <input
-              type="text"
-              value={siteName}
-              onChange={(e) => setSiteName(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold focus:outline-none"
-            />
+      {/* General Settings + Telegram Configuration Form */}
+      <form onSubmit={handleSaveGeneralSettings} className="space-y-6">
+        <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
+              <Settings className="w-4 h-4 text-amber-400" />
+              <span>Core Platform Configuration</span>
+            </h2>
+            {loading && <Loader2 className="w-4 h-4 text-slate-400 animate-spin" />}
           </div>
 
-          <div>
-            <label className="block text-slate-300 font-semibold mb-1">Deposit Limits (INR ₹ Min / Max)</label>
-            <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">Platform Brand Title</label>
               <input
-                type="number"
-                value={minDeposit}
-                onChange={(e) => setMinDeposit(e.target.value)}
-                placeholder="Min"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
-              />
-              <input
-                type="number"
-                value={maxDeposit}
-                onChange={(e) => setMaxDeposit(e.target.value)}
-                placeholder="Max"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
+                type="text"
+                value={siteName}
+                onChange={(e) => setSiteName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold focus:outline-none"
               />
             </div>
+
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">Deposit Limits (INR ₹ Min / Max)</label>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  value={minDeposit}
+                  onChange={(e) => setMinDeposit(e.target.value)}
+                  placeholder="Min"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
+                />
+                <input
+                  type="number"
+                  value={maxDeposit}
+                  onChange={(e) => setMaxDeposit(e.target.value)}
+                  placeholder="Max"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Operational Switches */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
+            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={maintenanceMode}
+                onChange={(e) => setMaintenanceMode(e.target.checked)}
+                className="rounded bg-slate-900 border-slate-800 text-amber-500"
+              />
+              <div>
+                <div className="text-xs font-bold text-white">Maintenance Mode</div>
+                <div className="text-[10px] text-slate-400">Suspend public access for upgrades</div>
+              </div>
+            </label>
+
+            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={registrationEnabled}
+                onChange={(e) => setRegistrationEnabled(e.target.checked)}
+                className="rounded bg-slate-900 border-slate-800 text-amber-500"
+              />
+              <div>
+                <div className="text-xs font-bold text-white">User Registration</div>
+                <div className="text-[10px] text-slate-400">Allow new customer sign-ups</div>
+              </div>
+            </label>
+
+            <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={orderEnabled}
+                onChange={(e) => setOrderEnabled(e.target.checked)}
+                className="rounded bg-slate-900 border-slate-800 text-amber-500"
+              />
+              <div>
+                <div className="text-xs font-bold text-white">Order Placement</div>
+                <div className="text-[10px] text-slate-400">Accept incoming customer orders</div>
+              </div>
+            </label>
           </div>
         </div>
 
-        {/* Operational Switches */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
-          <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={maintenanceMode}
-              onChange={(e) => setMaintenanceMode(e.target.checked)}
-              className="rounded bg-slate-900 border-slate-800 text-amber-500"
-            />
-            <div>
-              <div className="text-xs font-bold text-white">Maintenance Mode</div>
-              <div className="text-[10px] text-slate-400">Suspend public access for upgrades</div>
-            </div>
-          </label>
+        {/* Telegram Channel & Admin ID Card */}
+        <div className="p-6 rounded-2xl bg-slate-900/70 border border-sky-500/30 space-y-5">
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
+              <Send className="w-4 h-4 text-sky-400" />
+              <span>Telegram Channel &amp; Admin Contact</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Jab bhi koi user login karke dashboard par aayega, sabse pehle usko Telegram Channel join karne ka popup (Skip option ke saath) aur Admin Telegram ID dikhegi.
+            </p>
+          </div>
 
-          <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={registrationEnabled}
-              onChange={(e) => setRegistrationEnabled(e.target.checked)}
-              className="rounded bg-slate-900 border-slate-800 text-amber-500"
-            />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div>
-              <div className="text-xs font-bold text-white">User Registration</div>
-              <div className="text-[10px] text-slate-400">Allow new customer sign-ups</div>
+              <label className="block text-slate-300 font-semibold mb-1">
+                Telegram Channel Link or Username
+              </label>
+              <input
+                type="text"
+                value={telegramChannelUrl}
+                onChange={(e) => setTelegramChannelUrl(e.target.value)}
+                placeholder="e.g., https://t.me/yourchannel or @yourchannel"
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-500 text-white focus:outline-none"
+              />
             </div>
-          </label>
 
-          <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={orderEnabled}
-              onChange={(e) => setOrderEnabled(e.target.checked)}
-              className="rounded bg-slate-900 border-slate-800 text-amber-500"
-            />
             <div>
-              <div className="text-xs font-bold text-white">Order Placement</div>
-              <div className="text-[10px] text-slate-400">Accept incoming customer orders</div>
+              <label className="block text-slate-300 font-semibold mb-1">
+                Admin Telegram ID / Username
+              </label>
+              <input
+                type="text"
+                value={telegramAdminId}
+                onChange={(e) => setTelegramAdminId(e.target.value)}
+                placeholder="e.g., @your_admin_id or https://t.me/your_admin_id"
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-500 text-white focus:outline-none"
+              />
             </div>
-          </label>
+
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">
+                Channel Popup Heading (Optional)
+              </label>
+              <input
+                type="text"
+                value={telegramChannelName}
+                onChange={(e) => setTelegramChannelName(e.target.value)}
+                placeholder="Official Telegram Channel"
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-500 text-white focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-end">
+              <label className="w-full flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={telegramPopupEnabled}
+                  onChange={(e) => setTelegramPopupEnabled(e.target.checked)}
+                  className="rounded bg-slate-900 border-slate-800 text-sky-500"
+                />
+                <div>
+                  <div className="text-xs font-bold text-white">Show Telegram Popup on User Login</div>
+                  <div className="text-[10px] text-slate-400">
+                    Displays channel &amp; admin ID popup first with a Skip option
+                  </div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs font-bold hover:brightness-110 disabled:opacity-60 transition-all cursor-pointer"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
+          </button>
         </div>
-
-        <button
-          type="submit"
-          disabled={saving}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs font-bold hover:brightness-110 transition-all cursor-pointer"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>{saving ? 'Saving...' : 'Save Settings'}</span>
-        </button>
       </form>
 
       {/* Staff & Admin Privilege Control */}
       <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
         <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
           <Shield className="w-4 h-4 text-purple-400" />
-          <span>Admin & Support Role Delegation</span>
+          <span>Admin &amp; Support Role Delegation</span>
         </h2>
         <p className="text-xs text-slate-400">
           Assign administrative authority to verified user emails. Super Admins hold full destructive permissions, Admins manage services/wallets, and Support Staff manage customer tickets.
@@ -233,7 +324,7 @@ export const AdminSettingsPage: React.FC = () => {
 
           <select
             value={selectedRoleToAssign}
-            onChange={(e: any) => setSelectedRoleToAssign(e.target.value)}
+            onChange={(e) => setSelectedRoleToAssign(e.target.value as AdminRole)}
             className="w-full sm:w-44 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-semibold focus:outline-none"
           >
             <option value="user">Regular User</option>
@@ -243,9 +334,10 @@ export const AdminSettingsPage: React.FC = () => {
           </select>
 
           <button
-            onClick={handleAssignRole}
+            type="button"
+            onClick={() => void handleAssignRole()}
             disabled={updatingRole}
-            className="w-full sm:w-auto px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold transition-all cursor-pointer"
+            className="w-full sm:w-auto px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-60 text-white font-bold transition-all cursor-pointer"
           >
             {updatingRole ? 'Updating...' : 'Update Role'}
           </button>

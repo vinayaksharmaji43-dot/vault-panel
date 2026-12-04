@@ -19,6 +19,7 @@ import {
   checkUserRegistrationStatus,
   syncUserToDirectory,
 } from '../lib/walletApi';
+import { clearTelegramPopupSession } from '../lib/siteConfigApi';
 
 interface AuthContextValue {
   user: User | null;
@@ -301,8 +302,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [syncAndVerifyUser]);
 
   const logout = useCallback(async () => {
+    const prevUid = auth.currentUser?.uid || null;
     setSessionError(null);
     await signOutUser();
+    clearTelegramPopupSession(prevUid);
     setUser(null);
     setUserProfile(null);
     setNeedsRegistration(false);
