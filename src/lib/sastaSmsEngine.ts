@@ -472,10 +472,13 @@ export async function getOtpPricesForUserService(
     if (!Number.isFinite(cost) || cost <= 0 || count <= 0) continue;
 
     const cMeta = countryMap.get(countryCode);
+    const isWildcard = countryCode === '*' || countryCode === '999999' || countryCode.toLowerCase() === 'any';
     options.push({
       countryCode,
-      countryName: cMeta?.name || `Country ${countryCode}`,
-      flag: cMeta?.flag || '🌍',
+      countryName: isWildcard
+        ? 'Any Country (Auto)'
+        : cMeta?.name || `Country ${countryCode}`,
+      flag: isWildcard ? '🌍' : cMeta?.flag || '🌍',
       sellingPrice: calculateOtpSellingPrice(cost),
       count,
     });

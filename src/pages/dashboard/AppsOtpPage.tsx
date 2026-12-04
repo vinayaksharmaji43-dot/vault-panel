@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Check,
   CheckCircle2,
   Clock,
   Copy,
+  Globe,
   Loader2,
   MessageSquareCode,
   Phone,
@@ -44,7 +45,10 @@ export const AppsOtpPage: React.FC = () => {
   const [countryPrices, setCountryPrices] = useState<OtpCountryPriceOption[]>([]);
   const [loadingPrices, setLoadingPrices] = useState(false);
   const [selectedCountryCode, setSelectedCountryCode] = useState('22');
+  const [countrySearch, setCountrySearch] = useState('');
+  const [countrySort, setCountrySort] = useState<'recommended' | 'cheapest' | 'stock'>('recommended');
   const [buying, setBuying] = useState(false);
+  const checkoutBoxRef = useRef<HTMLDivElement>(null);
 
   // Order action / copy states
   const [pollingId, setPollingId] = useState<string | null>(null);
@@ -101,7 +105,12 @@ export const AppsOtpPage: React.FC = () => {
   const handleSelectService = async (svc: UserOtpServiceItem) => {
     setSelectedService(svc);
     setCountryPrices([]);
+    setCountrySearch('');
+    setCountrySort('recommended');
     setLoadingPrices(true);
+    window.setTimeout(() => {
+      checkoutBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
     try {
       const res = await userFetchOtpPrices(svc.code);
       setCountryPrices(res.options || []);
@@ -118,9 +127,63 @@ export const AppsOtpPage: React.FC = () => {
     }
   };
 
+  const normalizedCountryOptions = useMemo<OtpCountryPriceOption[]>(() => {
+    const base: OtpCountryPriceOption[] =
+      countryPrices.length > 0
+        ? countryPrices.map((c) => ({
+            ...c,
+            countryName:
+              c.countryCode === '*' ||
+              c.countryCode === '999999' ||
+              c.countryName === 'Country *' ||
+              c.countryName.toUpperCase() === 'ANY COUNTRY'
+                ? 'Any Country (Auto)'
+                : c.countryName,
+          }))
+        : (countries.length > 0
+            ? countries
+            : [{ code: '22', name: 'India', flag: '🇮🇳' }]
+          ).map((c) => ({
+            countryCode: c.code,
+            countryName:
+              c.code === '*' || c.code === '999999' || c.name.toUpperCase() === 'ANY COUNTRY'
+                ? 'Any Country (Auto)'
+                : c.name,
+            flag: c.flag || '🌍',
+            sellingPrice: selectedService?.sellingPrice || 0,
+            count: selectedService?.available || 0,
+          }));
+
+    const q = countrySearch.trim().toLowerCase();
+    const filtered = q
+      ? base.filter(
+          (c) =>
+            c.countryName.toLowerCase().includes(q) ||
+            c.countryCode.toLowerCase().includes(q)
+        )
+      : base;
+
+    const sorted = [...filtered];
+    if (countrySort === 'cheapest') {
+      sorted.sort((a, b) => a.sellingPrice - b.sellingPrice);
+    } else if (countrySort === 'stock') {
+      sorted.sort((a, b) => b.count - a.count);
+    } else {
+      sorted.sort((a, b) => {
+        if (a.countryCode === '22') return -1;
+        if (b.countryCode === '22') return 1;
+        return a.sellingPrice - b.sellingPrice;
+      });
+    }
+    return sorted;
+  }, [countryPrices, countries, selectedService, countrySearch, countrySort]);
+
   const selectedCountryOption = useMemo(
-    () => countryPrices.find((c) => c.countryCode === selectedCountryCode) || null,
-    [countryPrices, selectedCountryCode]
+    () =>
+      normalizedCountryOptions.find((c) => c.countryCode === selectedCountryCode) ||
+      countryPrices.find((c) => c.countryCode === selectedCountryCode) ||
+      null,
+    [normalizedCountryOptions, countryPrices, selectedCountryCode]
   );
 
   const activePrice = selectedCountryOption
@@ -412,68 +475,162 @@ export const AppsOtpPage: React.FC = () => {
 
       {/* Selected App Checkout Panel */}
       {selectedService && (
-        <div className="p-5 sm:p-6 rounded-2xl bg-slate-900/90 border border-blue-500/40 shadow-xl space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
-                Selected App
+        <div
+          ref={checkoutBoxRef}
+          className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-slate-900/95 via-[#08122b] to-slate-900/95 border border-blue-500/40 shadow-[0_20px_60px_-20px_rgba(37,99,235,0.4)] space-y-4"
+        >
+          {/* Box Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600/30 to-cyan-500/20 border border-blue-400/35 flex items-center justify-center text-cyan-300 shrink-0">
+                <Globe className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-extrabold text-white">{selectedService.name}</h3>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300 flex items-center gap-2">
+                  <span>Selected App</span>
+                  {selectedService.multiSms && (
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-[9px] text-cyan-200">
+                      Multi-SMS
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-lg font-extrabold text-white">{selectedService.name}</h3>
+              </div>
             </div>
+
             <button
               type="button"
               onClick={() => setSelectedService(null)}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer transition-colors"
             >
               Change App
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Select Country &amp; Live Price
-              </label>
-              {loadingPrices ? (
-                <div className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                  <span>Checking live country availability...</span>
-                </div>
-              ) : countryPrices.length > 0 ? (
-                <select
-                  value={selectedCountryCode}
-                  onChange={(e) => setSelectedCountryCode(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500"
+          {/* Search & Sort Controls for Countries */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={countrySearch}
+                onChange={(e) => setCountrySearch(e.target.value)}
+                placeholder="Search country (e.g., India, USA, UK, Indonesia)..."
+                className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-950/90 border border-slate-800 focus:border-blue-500/60 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(
+                [
+                  { id: 'recommended', label: 'India First' },
+                  { id: 'cheapest', label: 'Lowest Price' },
+                  { id: 'stock', label: 'Most Stock' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCountrySort(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-all cursor-pointer ${
+                    countrySort === opt.id
+                      ? 'bg-blue-600/25 border border-blue-400/50 text-blue-200'
+                      : 'bg-slate-950/80 border border-slate-800 text-slate-400 hover:text-white'
+                  }`}
                 >
-                  {countryPrices.map((c) => (
-                    <option key={c.countryCode} value={c.countryCode}>
-                      {c.flag} {c.countryName} — {formatCurrency(c.sellingPrice, 'INR')} ({c.count.toLocaleString()} available)
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <select
-                  value={selectedCountryCode}
-                  onChange={(e) => setSelectedCountryCode(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500"
-                >
-                  {(countries.length > 0
-                    ? countries
-                    : [{ code: '22', name: 'India', flag: '🇮🇳' }]
-                  ).map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.flag} {c.name} — {formatCurrency(selectedService.sellingPrice, 'INR')}
-                    </option>
-                  ))}
-                </select>
-              )}
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Rich Country & Live Price Cards Box */}
+          <div>
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400 mb-2 px-1">
+              <span>Select Country &amp; Live Price</span>
+              <span>{normalizedCountryOptions.length} countries available</span>
+            </div>
+
+            {loadingPrices ? (
+              <div className="p-8 rounded-2xl bg-slate-950/75 border border-slate-800 text-xs text-slate-300 flex items-center justify-center gap-2.5">
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                <span>Loading live country prices &amp; stock for {selectedService.name}...</span>
+              </div>
+            ) : normalizedCountryOptions.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-slate-950/75 border border-slate-800 text-center text-xs text-slate-400">
+                No countries matched &ldquo;{countrySearch}&rdquo;.
+              </div>
+            ) : (
+              <div className="p-2.5 rounded-2xl bg-slate-950/75 border border-slate-800/90 max-h-[300px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {normalizedCountryOptions.map((c) => {
+                  const isActive = selectedCountryCode === c.countryCode;
+                  return (
+                    <button
+                      key={c.countryCode}
+                      type="button"
+                      onClick={() => setSelectedCountryCode(c.countryCode)}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
+                        isActive
+                          ? 'bg-gradient-to-br from-blue-600/25 to-cyan-500/15 border-blue-400 shadow-md shadow-blue-600/20'
+                          : 'bg-slate-900/75 hover:bg-slate-800/80 border-slate-800 hover:border-blue-500/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-9 h-9 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center text-lg leading-none shrink-0">
+                          {c.flag}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            {c.countryName}
+                          </div>
+                          <div className="text-[10px] font-medium text-emerald-400/90 mt-0.5">
+                            {c.count > 0
+                              ? `${c.count.toLocaleString()} available`
+                              : 'Live stock'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="text-right">
+                          <div className="text-xs sm:text-sm font-extrabold text-cyan-300">
+                            {formatCurrency(c.sellingPrice, 'INR')}
+                          </div>
+                        </div>
+                        {isActive && (
+                          <CheckCircle2 className="w-4 h-4 text-blue-300 shrink-0" />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Checkout Summary & Buy Button */}
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-800/80">
+            <div className="text-xs text-slate-300 flex flex-wrap items-center gap-2">
+              <span className="text-slate-400">Selected:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 font-bold text-white inline-flex items-center gap-1.5">
+                <span>{selectedCountryOption?.flag || '🌍'}</span>
+                <span>{selectedCountryOption?.countryName || `Country ${selectedCountryCode}`}</span>
+              </span>
+              <span className="text-cyan-300 font-extrabold text-sm">
+                {formatCurrency(activePrice, 'INR')}
+              </span>
+              {selectedCountryOption?.count ? (
+                <span className="text-[11px] text-emerald-400">
+                  ({selectedCountryOption.count.toLocaleString()} ready)
+                </span>
+              ) : null}
             </div>
 
             <button
               type="button"
-              disabled={buying || loadingPrices}
+              disabled={buying || loadingPrices || normalizedCountryOptions.length === 0}
               onClick={() => void handleBuyNumber()}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:brightness-110 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition-all cursor-pointer disabled:opacity-60"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:brightness-110 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition-all cursor-pointer disabled:opacity-60"
             >
               {buying ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
