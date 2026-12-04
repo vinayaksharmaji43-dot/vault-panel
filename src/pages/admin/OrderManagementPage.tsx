@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ClipboardList,
   Search,
@@ -15,15 +15,21 @@ import {
   Server,
   Loader2,
   CheckCircle2,
+  Sparkles,
 } from 'lucide-react';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
 import {
   dispatchOrderToProviderApi,
   executeAdminWalletAdjustment,
   fetchAllOrdersForAdmin,
+  syncAllOrderStatusesWithProviderApi,
   syncOrderStatusWithProviderApi,
   updateAdminOrderStatus,
 } from '../../lib/walletApi';
+import {
+  isProviderCompletedStatus,
+  isProviderTerminalStatus,
+} from '../../lib/orderEngine';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminOrderDoc } from '../../types/admin';
@@ -74,40 +80,173 @@ const CopyChipButton: React.FC<{
   );
 };
 
+function getProviderStatusBadgeClass(providerStatus?: string): string {
+  const normalized = String(providerStatus || '').trim().toLowerCase();
+  if (normalized === 'completed' || normalized === 'complete') {
+    return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+  }
+  if (normalized === 'partial') {
+    return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+  }
+  if (
+    normalized === 'canceled' ||
+    normalized === 'cancelled' ||
+    normalized === 'fail' ||
+    normalized === 'failed' ||
+    normalized === 'error'
+  ) {
+    return 'bg-rose-500/20 text-rose-300 border-rose-500/40';
+  }
+  return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+}
+
 export const OrderManagementPage: React.FC = () => {
   const [orders, setOrders] = useState<AdminOrderDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
+  const [readyOnlyFilter, setReadyOnlyFilter] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<AdminOrderDoc | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [completingId, setCompletingId] = useState<string | null>(null);
   const [processingRefund, setProcessingRefund] = useState(false);
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const [syncingStatusId, setSyncingStatusId] = useState<string | null>(null);
+  const [syncingAll, setSyncingAll] = useState(false);
 
+  const syncingAllRef = useRef(false);
   const { user } = useAuth();
   const { showToast } = useToast();
 
-  const fetchOrders = async () => {
-    setLoading(true);
-    try {
-      const list = await fetchAllOrdersForAdmin();
-      setOrders(list);
-    } catch (err: any) {
-      showToast('error', 'Failed to fetch orders: ' + (err?.message || 'Unknown error'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchOrders();
-  }, []);
-
-  const patchLocalOrder = (orderId: string, patch: Partial<AdminOrderDoc>) => {
+  const patchLocalOrder = useCallback((orderId: string, patch: Partial<AdminOrderDoc>) => {
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o)));
     setSelectedOrder((prev) => (prev && prev.id === orderId ? { ...prev, ...patch } : prev));
-  };
+  }, []);
+
+  const runSyncAllApiStatuses = useCallback(
+    async (silent = false, force = false) => {
+      if (syncingAllRef.current) return;
+      syncingAllRef.current = true;
+      setSyncingAll(true);
+      try {
+        const res = await syncAllOrderStatusesWithProviderApi({ force });
+        if (!res.success) {
+          if (!silent) {
+            showToast('error', res.error || 'Failed to sync active API order statuses.');
+          }
+          return;
+        }
+
+        if (Array.isArray(res.updates) && res.updates.length > 0) {
+          const updateMap = new Map(res.updates.map((u) => [u.orderId, u]));
+          setOrders((prev) =>
+            prev.map((o) => {
+              const u = updateMap.get(o.id);
+              if (!u) return o;
+              return {
+                ...o,
+                providerStatus: u.providerStatus,
+                providerCompletedAt: u.providerCompletedAt ?? o.providerCompletedAt,
+                startCount: u.startCount ?? o.startCount,
+                remains: u.remains ?? o.remains,
+                lastCheckedAt: u.lastCheckedAt,
+                providerError: undefined,
+              };
+            })
+          );
+          setSelectedOrder((prev) => {
+            if (!prev) return prev;
+            const u = updateMap.get(prev.id);
+            if (!u) return prev;
+            return {
+              ...prev,
+              providerStatus: u.providerStatus,
+              providerCompletedAt: u.providerCompletedAt ?? prev.providerCompletedAt,
+              startCount: u.startCount ?? prev.startCount,
+              remains: u.remains ?? prev.remains,
+              lastCheckedAt: u.lastCheckedAt,
+              providerError: undefined,
+            };
+          });
+        }
+
+        if (res.completedOnProviderCount > 0) {
+          showToast(
+            'success',
+            `${res.completedOnProviderCount} order(s) completed on API! You can now mark them Completed.`
+          );
+        } else if (!silent) {
+          showToast(
+            'info',
+            res.checkedCount > 0
+              ? `Synced ${res.checkedCount} active API order(s). No new completions yet.`
+              : 'All dispatched API orders are already up to date.'
+          );
+        }
+      } catch (err: any) {
+        if (!silent) {
+          showToast('error', err?.message || 'Unable to sync API order statuses.');
+        }
+      } finally {
+        syncingAllRef.current = false;
+        setSyncingAll(false);
+      }
+    },
+    [showToast]
+  );
+
+  const fetchOrders = useCallback(
+    async (triggerAutoSync = true) => {
+      setLoading(true);
+      try {
+        const list = await fetchAllOrdersForAdmin();
+        setOrders(list);
+        if (triggerAutoSync) {
+          const hasPendingApiOrders = list.some(
+            (o) =>
+              o.providerOrderId &&
+              o.status !== 'Completed' &&
+              o.status !== 'Cancelled' &&
+              o.status !== 'Failed' &&
+              o.status !== 'Refunded' &&
+              !isProviderTerminalStatus(o.providerStatus)
+          );
+          if (hasPendingApiOrders) {
+            void runSyncAllApiStatuses(true, false);
+          }
+        }
+      } catch (err: any) {
+        showToast('error', 'Failed to fetch orders: ' + (err?.message || 'Unknown error'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [runSyncAllApiStatuses, showToast]
+  );
+
+  useEffect(() => {
+    void fetchOrders(true);
+  }, [fetchOrders]);
+
+  // Auto-poll upstream API every 25s while active dispatched orders are in progress
+  useEffect(() => {
+    const hasInProgressApiOrders = orders.some(
+      (o) =>
+        o.providerOrderId &&
+        o.status !== 'Completed' &&
+        o.status !== 'Cancelled' &&
+        o.status !== 'Failed' &&
+        o.status !== 'Refunded' &&
+        !isProviderTerminalStatus(o.providerStatus)
+    );
+    if (!hasInProgressApiOrders) return;
+
+    const timer = window.setInterval(() => {
+      void runSyncAllApiStatuses(true, false);
+    }, 25000);
+
+    return () => window.clearInterval(timer);
+  }, [orders, runSyncAllApiStatuses]);
 
   const handleDispatchToApi = async (order: AdminOrderDoc) => {
     setDispatchingId(order.id);
@@ -148,14 +287,23 @@ export const OrderManagementPage: React.FC = () => {
       patchLocalOrder(order.id, {
         status: res.status || order.status,
         providerStatus: res.providerStatus || order.providerStatus,
+        providerCompletedAt: res.providerCompletedAt || order.providerCompletedAt,
         startCount: res.startCount,
         remains: res.remains,
+        lastCheckedAt: res.lastCheckedAt,
         providerError: undefined,
       });
-      showToast(
-        'success',
-        `Synced status: ${res.providerStatus || res.status} (Remains: ${res.remains ?? '—'})`
-      );
+      if (res.providerCompleted && order.status !== 'Completed') {
+        showToast(
+          'success',
+          `API Order #${order.providerOrderId} is Completed! Click "Mark Order Completed" when ready.`
+        );
+      } else {
+        showToast(
+          'success',
+          `Synced API status: ${res.providerStatus || res.status} (Remains: ${res.remains ?? '—'})`
+        );
+      }
     } catch (err: any) {
       showToast('error', err?.message || 'Failed to sync status from API.');
     } finally {
@@ -165,14 +313,18 @@ export const OrderManagementPage: React.FC = () => {
 
   const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
     setUpdatingStatus(true);
+    if (newStatus === 'Completed') {
+      setCompletingId(orderId);
+    }
     try {
       await updateAdminOrderStatus(orderId, newStatus);
       patchLocalOrder(orderId, { status: newStatus });
-      showToast('success', `Order status updated to "${newStatus}".`);
+      showToast('success', `Order #${orderId} status updated to "${newStatus}".`);
     } catch (err: any) {
       showToast('error', 'Status update failed: ' + (err?.message || 'Unknown error'));
     } finally {
       setUpdatingStatus(false);
+      setCompletingId(null);
     }
   };
 
@@ -211,6 +363,16 @@ export const OrderManagementPage: React.FC = () => {
     }
   };
 
+  const readyToCompleteOrders = orders.filter(
+    (o) =>
+      Boolean(o.providerOrderId) &&
+      isProviderCompletedStatus(o.providerStatus) &&
+      o.status !== 'Completed' &&
+      o.status !== 'Cancelled' &&
+      o.status !== 'Failed' &&
+      o.status !== 'Refunded'
+  );
+
   const filtered = orders.filter((o) => {
     const term = search.toLowerCase();
     const matchesSearch =
@@ -221,7 +383,15 @@ export const OrderManagementPage: React.FC = () => {
       (o.target || '').toLowerCase().includes(term) ||
       (o.providerOrderId || '').toLowerCase().includes(term);
     const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    const isReadyToComplete =
+      Boolean(o.providerOrderId) &&
+      isProviderCompletedStatus(o.providerStatus) &&
+      o.status !== 'Completed' &&
+      o.status !== 'Cancelled' &&
+      o.status !== 'Failed' &&
+      o.status !== 'Refunded';
+    const matchesReady = !readyOnlyFilter || isReadyToComplete;
+    return matchesSearch && matchesStatus && matchesReady;
   });
 
   const getOrderServerInfo = (o: AdminOrderDoc) => {
@@ -256,18 +426,54 @@ export const OrderManagementPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Order Management</h1>
           <p className="text-sm text-slate-400">
-            Inspect full order details, copy targets/IDs, approve &amp; send to Server 1/2 API, or process refunds
+            Inspect full order details, copy targets/IDs, send to Server 1/2 API, and manually mark Completed once API finishes
           </p>
         </div>
-        <button
-          onClick={fetchOrders}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 text-xs font-semibold text-slate-200 transition-all cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh Orders</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => void runSyncAllApiStatuses(false, true)}
+            disabled={syncingAll || loading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-semibold text-cyan-200 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+            <span>{syncingAll ? 'Syncing API...' : 'Sync API Statuses'}</span>
+          </button>
+          <button
+            onClick={() => void fetchOrders(true)}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 text-xs font-semibold text-slate-200 transition-all cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh Orders</span>
+          </button>
+        </div>
       </div>
+
+      {/* Ready-to-Complete API Banner */}
+      {readyToCompleteOrders.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-emerald-500/12 border border-emerald-500/35">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm text-emerald-200">
+            <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              <strong className="text-emerald-300">
+                {readyToCompleteOrders.length} order{readyToCompleteOrders.length > 1 ? 's' : ''}
+              </strong>{' '}
+              completed on upstream API — ready for you to manually mark Completed.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReadyOnlyFilter((v) => !v)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+              readyOnlyFilter
+                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-500/40'
+            }`}
+          >
+            {readyOnlyFilter ? 'Showing Ready Orders (Show All)' : 'Show Ready Orders'}
+          </button>
+        </div>
+      )}
 
       {/* Filters and search */}
       <div className="flex flex-col sm:flex-row items-center gap-3">
@@ -330,9 +536,24 @@ export const OrderManagementPage: React.FC = () => {
               ) : (
                 filtered.map((o) => {
                   const info = getOrderServerInfo(o);
+                  const apiCompleted = isProviderCompletedStatus(o.providerStatus);
+                  const readyToMarkComplete =
+                    Boolean(o.providerOrderId) &&
+                    apiCompleted &&
+                    o.status !== 'Completed' &&
+                    o.status !== 'Cancelled' &&
+                    o.status !== 'Failed' &&
+                    o.status !== 'Refunded';
 
                   return (
-                    <tr key={o.id} className="hover:bg-slate-800/40 transition-colors">
+                    <tr
+                      key={o.id}
+                      className={`transition-colors ${
+                        readyToMarkComplete
+                          ? 'bg-emerald-500/[0.05] hover:bg-emerald-500/[0.09]'
+                          : 'hover:bg-slate-800/40'
+                      }`}
+                    >
                       <td className="px-5 py-3.5 font-mono text-xs font-bold text-white whitespace-nowrap">
                         <div>{o.orderId || o.id}</div>
                         <span
@@ -374,8 +595,23 @@ export const OrderManagementPage: React.FC = () => {
                           {o.status}
                         </span>
                         {o.providerOrderId && (
-                          <div className="text-[10px] font-mono text-emerald-400 mt-1">
-                            API #{o.providerOrderId}
+                          <div className="mt-1.5 space-y-1">
+                            <div className="text-[10px] font-mono text-slate-400">
+                              API #{o.providerOrderId}
+                            </div>
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${getProviderStatusBadgeClass(
+                                  o.providerStatus || 'In progress'
+                                )}`}
+                              >
+                                {apiCompleted && <CheckCircle2 className="w-2.5 h-2.5" />}
+                                <span>
+                                  API: {o.providerStatus || 'In progress'}
+                                  {readyToMarkComplete ? ' • Ready' : ''}
+                                </span>
+                              </span>
+                            </div>
                           </div>
                         )}
                       </td>
@@ -384,6 +620,21 @@ export const OrderManagementPage: React.FC = () => {
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {readyToMarkComplete && (
+                            <button
+                              onClick={() => handleUpdateStatus(o.id, 'Completed')}
+                              disabled={completingId === o.id || updatingStatus}
+                              title="API order is completed — click to mark order Completed for customer"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-sm shadow-emerald-500/20 transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              {completingId === o.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Mark Completed</span>
+                            </button>
+                          )}
                           {info.isApi && !o.providerOrderId && o.status === 'Pending' && (
                             <button
                               onClick={() => handleDispatchToApi(o)}
@@ -615,34 +866,67 @@ export const OrderManagementPage: React.FC = () => {
                   )}
 
                   {selectedOrder.providerOrderId ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="flex flex-wrap gap-3 font-mono text-[11px] text-slate-300">
-                        <span>
-                          API Status:{' '}
-                          <strong className="text-cyan-300">
-                            {selectedOrder.providerStatus || 'In progress'}
-                          </strong>
-                        </span>
-                        {selectedOrder.startCount !== undefined && (
-                          <span>Start: {selectedOrder.startCount}</span>
+                    <div className="space-y-3">
+                      {isProviderCompletedStatus(selectedOrder.providerStatus) &&
+                        selectedOrder.status !== 'Completed' && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40">
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>API Order #{selectedOrder.providerOrderId} is Completed!</span>
+                              </div>
+                              <p className="text-[11px] text-emerald-100/80">
+                                Customer status is still &quot;{selectedOrder.status}&quot;. Click to manually show it Completed.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateStatus(selectedOrder.id, 'Completed')}
+                              disabled={updatingStatus || completingId === selectedOrder.id}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+                            >
+                              {completingId === selectedOrder.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Mark Order Completed</span>
+                            </button>
+                          </div>
                         )}
-                        {selectedOrder.remains !== undefined && (
-                          <span>Remains: {selectedOrder.remains}</span>
-                        )}
+                      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-300">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>API Status:</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getProviderStatusBadgeClass(
+                                selectedOrder.providerStatus || 'In progress'
+                              )}`}
+                            >
+                              {selectedOrder.providerStatus || 'In progress'}
+                            </span>
+                          </span>
+                          {selectedOrder.startCount !== undefined && (
+                            <span>Start: {selectedOrder.startCount}</span>
+                          )}
+                          {selectedOrder.remains !== undefined && (
+                            <span>Remains: {selectedOrder.remains}</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSyncProviderStatus(selectedOrder)}
+                          disabled={syncingStatusId === selectedOrder.id}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${
+                              syncingStatusId === selectedOrder.id ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>Sync Live Status from API</span>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleSyncProviderStatus(selectedOrder)}
-                        disabled={syncingStatusId === selectedOrder.id}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${
-                            syncingStatusId === selectedOrder.id ? 'animate-spin' : ''
-                          }`}
-                        />
-                        <span>Sync Live Status from API</span>
-                      </button>
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-3">

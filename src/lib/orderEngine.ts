@@ -59,6 +59,26 @@ export interface OrderProviderMeta {
   exchangeRate?: number;
   dispatchedAt?: string;
   lastCheckedAt?: string;
+  providerCompletedAt?: string;
+}
+
+export function isProviderCompletedStatus(status?: string): boolean {
+  const normalized = String(status || '').trim().toLowerCase();
+  return normalized === 'completed' || normalized === 'complete';
+}
+
+export function isProviderTerminalStatus(status?: string): boolean {
+  const normalized = String(status || '').trim().toLowerCase();
+  return (
+    normalized === 'completed' ||
+    normalized === 'complete' ||
+    normalized === 'canceled' ||
+    normalized === 'cancelled' ||
+    normalized === 'refunded' ||
+    normalized === 'fail' ||
+    normalized === 'failed' ||
+    normalized === 'error'
+  );
 }
 
 function resolveOrderProviderConfig(env: OrderEngineEnv, serviceId: string) {
@@ -123,6 +143,21 @@ async function readOrderProviderMetaMap(
   }
 }
 
+async function writeOrderProviderMetaMap(
+  env: OrderEngineEnv,
+  map: Record<string, OrderProviderMeta>
+): Promise<void> {
+  await supabaseRest(env, 'admin_settings?on_conflict=key', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({
+      key: 'order_provider_meta',
+      value: map,
+      updated_at: new Date().toISOString(),
+    }),
+  });
+}
+
 async function upsertOrderProviderMeta(
   env: OrderEngineEnv,
   orderId: string,
@@ -136,15 +171,7 @@ async function upsertOrderProviderMeta(
   const nextEntry: OrderProviderMeta = { ...current, ...patch };
   map[orderId] = nextEntry;
 
-  await supabaseRest(env, 'admin_settings?on_conflict=key', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({
-      key: 'order_provider_meta',
-      value: map,
-      updated_at: new Date().toISOString(),
-    }),
-  });
+  await writeOrderProviderMetaMap(env, map);
   return nextEntry;
 }
 
@@ -698,8 +725,84 @@ export async function dispatchExistingOrderToProvider(
   };
 }
 
+async function fetchUpstreamOrderStatus(
+  cfg: ReturnType<typeof resolveOrderProviderConfig>,
+  providerOrderId: string
+): Promise<{
+  ok: boolean;
+  statusCode: number;
+  providerStatus?: string;
+  startCount?: string;
+  remains?: string;
+  providerCharge?: string;
+  error?: string;
+}> {
+  if (!cfg.apiKey) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: `${cfg.providerName} API key is not configured on backend server.`,
+    };
+  }
+
+  const params = new URLSearchParams();
+  params.set('key', cfg.apiKey);
+  params.set('action', 'status');
+  params.set('order', providerOrderId);
+
+  try {
+    const upRes = await fetch(cfg.apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+    const rawText = await upRes.text();
+    let parsed: {
+      status?: string;
+      start_count?: string;
+      remains?: string;
+      charge?: string;
+      error?: string;
+    } = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return {
+        ok: false,
+        statusCode: 502,
+        error: `Invalid upstream response: ${rawText.slice(0, 150)}`,
+      };
+    }
+
+    if (!upRes.ok || parsed.error) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: parsed.error || `Upstream API returned HTTP ${upRes.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      statusCode: 200,
+      providerStatus: String(parsed.status || '').trim(),
+      startCount: parsed.start_count !== undefined ? String(parsed.start_count) : undefined,
+      remains: parsed.remains !== undefined ? String(parsed.remains) : undefined,
+      providerCharge: parsed.charge !== undefined ? String(parsed.charge) : undefined,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      statusCode: 502,
+      error: err?.message || 'Network error querying upstream API status.',
+    };
+  }
+}
+
 /**
  * Admin Action: Fetch live fulfillment status (start_count, remains, status) from upstream API.
+ * Preserves customer-facing `orders.status` (e.g. Processing) so the admin can review and
+ * manually mark the order Completed once the upstream provider finishes.
  */
 export async function refreshOrderStatusFromProvider(
   env: OrderEngineEnv,
@@ -738,85 +841,32 @@ export async function refreshOrderStatusFromProvider(
   }
 
   const cfg = resolveOrderProviderConfig(env, order.service_id || '');
-  if (!cfg.apiKey) {
+  const upstream = await fetchUpstreamOrderStatus(cfg, meta.providerOrderId);
+  if (!upstream.ok) {
     return {
-      statusCode: 503,
-      body: { error: `${cfg.providerName} API key is not configured on backend server.` },
+      statusCode: upstream.statusCode,
+      body: { error: upstream.error || 'Failed to fetch upstream order status.' },
     };
   }
 
-  const params = new URLSearchParams();
-  params.set('key', cfg.apiKey);
-  params.set('action', 'status');
-  params.set('order', meta.providerOrderId);
-
-  const upRes = await fetch(cfg.apiUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  });
-  const rawText = await upRes.text();
-  let parsed: {
-    status?: string;
-    start_count?: string;
-    remains?: string;
-    charge?: string;
-    error?: string;
-  } = {};
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    return {
-      statusCode: 502,
-      body: { error: `Invalid upstream response: ${rawText.slice(0, 150)}` },
-    };
-  }
-
-  if (!upRes.ok || parsed.error) {
-    return {
-      statusCode: 400,
-      body: { error: parsed.error || `Upstream API returned HTTP ${upRes.status}` },
-    };
-  }
-
-  const remoteStatus = String(parsed.status || '').trim();
-  const normalized = remoteStatus.toLowerCase();
-  let mappedStatus = order.status;
-  if (normalized === 'completed' || normalized === 'complete') {
-    mappedStatus = 'Completed';
-  } else if (normalized === 'canceled' || normalized === 'cancelled') {
-    mappedStatus = 'Cancelled';
-  } else if (normalized === 'fail' || normalized === 'failed' || normalized === 'error') {
-    mappedStatus = 'Failed';
-  } else if (
-    normalized === 'pending' ||
-    normalized === 'processing' ||
-    normalized === 'in progress' ||
-    normalized === 'partial'
-  ) {
-    mappedStatus = 'Processing';
-  }
-
+  const remoteStatus = upstream.providerStatus || '';
+  const providerCompleted = isProviderCompletedStatus(remoteStatus);
   const nowIso = new Date().toISOString();
-  await Promise.all([
-    supabaseRest(env, `orders?id=eq.${encodeURIComponent(cleanId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        status: mappedStatus,
-        updated_at: nowIso,
-      }),
-    }),
-    upsertOrderProviderMeta(env, cleanId, {
-      providerKey: cfg.providerKey,
-      providerName: cfg.providerName,
-      providerStatus: remoteStatus || meta.providerStatus,
-      startCount: parsed.start_count !== undefined ? String(parsed.start_count) : meta.startCount,
-      remains: parsed.remains !== undefined ? String(parsed.remains) : meta.remains,
-      providerCharge: parsed.charge !== undefined ? String(parsed.charge) : meta.providerCharge,
-      providerError: '',
-      lastCheckedAt: nowIso,
-    }),
-  ]);
+
+  const updatedMeta = await upsertOrderProviderMeta(env, cleanId, {
+    providerKey: cfg.providerKey,
+    providerName: cfg.providerName,
+    providerStatus: remoteStatus || meta.providerStatus,
+    startCount: upstream.startCount !== undefined ? upstream.startCount : meta.startCount,
+    remains: upstream.remains !== undefined ? upstream.remains : meta.remains,
+    providerCharge:
+      upstream.providerCharge !== undefined ? upstream.providerCharge : meta.providerCharge,
+    providerError: '',
+    lastCheckedAt: nowIso,
+    providerCompletedAt: providerCompleted
+      ? meta.providerCompletedAt || nowIso
+      : meta.providerCompletedAt,
+  });
 
   return {
     statusCode: 200,
@@ -824,11 +874,174 @@ export async function refreshOrderStatusFromProvider(
       success: true,
       orderId: cleanId,
       providerOrderId: meta.providerOrderId,
-      providerStatus: remoteStatus,
-      startCount: parsed.start_count,
-      remains: parsed.remains,
-      providerCharge: parsed.charge,
-      status: mappedStatus,
+      providerStatus: updatedMeta.providerStatus,
+      providerCompleted,
+      providerCompletedAt: updatedMeta.providerCompletedAt,
+      startCount: updatedMeta.startCount,
+      remains: updatedMeta.remains,
+      providerCharge: updatedMeta.providerCharge,
+      lastCheckedAt: nowIso,
+      status: order.status,
+    },
+  };
+}
+
+export interface OrderSyncUpdateItem {
+  orderId: string;
+  providerOrderId: string;
+  providerStatus: string;
+  providerCompleted: boolean;
+  providerCompletedAt?: string;
+  startCount?: string;
+  remains?: string;
+  providerCharge?: string;
+  lastCheckedAt: string;
+}
+
+/**
+ * Bulk / Background Sync: Polls upstream API for all dispatched active orders and updates
+ * `order_provider_meta` in a single atomic write. Keeps customer-facing `orders.status`
+ * untouched so the admin sees "API: Completed" and can manually mark the order Completed.
+ */
+export async function syncAllDispatchedOrdersStatus(
+  env: OrderEngineEnv,
+  options: { force?: boolean; limit?: number } = {}
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const [ordersRes, metaMap] = await Promise.all([
+    supabaseRest(env, 'orders?select=id,service_id,status&order=created_at.desc&limit=300'),
+    readOrderProviderMetaMap(env),
+  ]);
+
+  if (!ordersRes.ok) {
+    return { statusCode: 500, body: { error: 'Unable to load orders for status sync.' } };
+  }
+
+  const orders = (await ordersRes.json()) as Array<{
+    id: string;
+    service_id: string;
+    status: string;
+  }>;
+
+  const nowMs = Date.now();
+  const minIntervalMs = 10_000;
+  const maxBatch = Math.max(1, Math.min(80, Number(options.limit || 40)));
+
+  const candidates = orders
+    .filter((o) => {
+      const st = String(o.status || '').toLowerCase();
+      if (st === 'completed' || st === 'cancelled' || st === 'failed' || st === 'refunded') {
+        return false;
+      }
+      const meta = metaMap[o.id];
+      if (!meta?.providerOrderId) return false;
+      if (!options.force && isProviderTerminalStatus(meta.providerStatus)) {
+        return false;
+      }
+      if (!options.force && meta.lastCheckedAt) {
+        const lastMs = Date.parse(meta.lastCheckedAt);
+        if (Number.isFinite(lastMs) && nowMs - lastMs < minIntervalMs) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .slice(0, maxBatch);
+
+  if (candidates.length === 0) {
+    return {
+      statusCode: 200,
+      body: {
+        success: true,
+        checkedCount: 0,
+        updatedCount: 0,
+        completedOnProviderCount: 0,
+        updates: [],
+      },
+    };
+  }
+
+  const updates: OrderSyncUpdateItem[] = [];
+  let checkedCount = 0;
+  let metaDirty = false;
+  const concurrency = 5;
+
+  for (let i = 0; i < candidates.length; i += concurrency) {
+    const chunk = candidates.slice(i, i + concurrency);
+    const results = await Promise.all(
+      chunk.map(async (order) => {
+        const meta = metaMap[order.id];
+        if (!meta?.providerOrderId) return null;
+        const cfg = resolveOrderProviderConfig(env, order.service_id || '');
+        if (!cfg.apiKey) return null;
+        const upstream = await fetchUpstreamOrderStatus(cfg, meta.providerOrderId);
+        return { order, meta, cfg, upstream };
+      })
+    );
+
+    const nowIso = new Date().toISOString();
+    for (const item of results) {
+      if (!item) continue;
+      checkedCount++;
+      const { order, meta, cfg, upstream } = item;
+      if (!upstream.ok) {
+        metaMap[order.id] = {
+          ...meta,
+          lastCheckedAt: nowIso,
+          providerError: upstream.error || meta.providerError,
+        };
+        metaDirty = true;
+        continue;
+      }
+
+      const remoteStatus = upstream.providerStatus || meta.providerStatus || 'In progress';
+      const providerCompleted = isProviderCompletedStatus(remoteStatus);
+      const completedAt = providerCompleted
+        ? meta.providerCompletedAt || nowIso
+        : meta.providerCompletedAt;
+
+      metaMap[order.id] = {
+        ...meta,
+        providerKey: cfg.providerKey,
+        providerName: cfg.providerName,
+        providerStatus: remoteStatus,
+        startCount: upstream.startCount !== undefined ? upstream.startCount : meta.startCount,
+        remains: upstream.remains !== undefined ? upstream.remains : meta.remains,
+        providerCharge:
+          upstream.providerCharge !== undefined ? upstream.providerCharge : meta.providerCharge,
+        providerError: '',
+        lastCheckedAt: nowIso,
+        providerCompletedAt: completedAt,
+      };
+      metaDirty = true;
+
+      updates.push({
+        orderId: order.id,
+        providerOrderId: meta.providerOrderId!,
+        providerStatus: remoteStatus,
+        providerCompleted,
+        providerCompletedAt: completedAt,
+        startCount: metaMap[order.id].startCount,
+        remains: metaMap[order.id].remains,
+        providerCharge: metaMap[order.id].providerCharge,
+        lastCheckedAt: nowIso,
+      });
+    }
+  }
+
+  if (metaDirty) {
+    await writeOrderProviderMetaMap(env, metaMap);
+  }
+
+  const completedOnProviderCount = updates.filter((u) => u.providerCompleted).length;
+
+  return {
+    statusCode: 200,
+    body: {
+      success: true,
+      checkedCount,
+      updatedCount: updates.length,
+      completedOnProviderCount,
+      updates,
     },
   };
 }

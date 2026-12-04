@@ -78,6 +78,7 @@ export interface AdminOrderDoc {
   remains?: string;
   dispatchedAt?: string;
   lastCheckedAt?: string;
+  providerCompletedAt?: string;
   idempotencyKey?: string;
   createdAt?: Timestamp | string | null;
   updatedAt?: Timestamp | string | null;

@@ -23,6 +23,7 @@ import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
+  syncAllDispatchedOrdersStatus,
 } from '../lib/orderEngine';
 
 export interface AssetFetcher {
@@ -866,6 +867,31 @@ async function handleAdminOrderSyncStatus(request: Request, env: Env): Promise<R
   return jsonResponse(result.body, result.statusCode);
 }
 
+async function handleAdminOrderSyncAll(request: Request, env: Env): Promise<Response> {
+  try {
+    await verifyAdminCaller(request, env);
+  } catch (err: any) {
+    return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
+  }
+  const body = (await request.json().catch(() => ({}))) as { force?: boolean; limit?: number };
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+  if (!env.SUPABASE_URL || !supabaseKey) {
+    return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
+  }
+  const result = await syncAllDispatchedOrdersStatus(
+    {
+      supabaseUrl: env.SUPABASE_URL,
+      supabaseKey,
+      providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+      providerApiKey: env.PROVIDER_API_KEY || '',
+      provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+      provider2ApiKey: env.PROVIDER2_API_KEY || '',
+    },
+    { force: Boolean(body?.force), limit: body?.limit }
+  );
+  return jsonResponse(result.body, result.statusCode);
+}
+
 async function handleGetPricingConfig(_request: Request, env: Env): Promise<Response> {
   const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
   let exchangeRate = DEFAULT_USD_INR_RATE;
@@ -1365,6 +1391,10 @@ export default {
       return handleAdminOrderSyncStatus(request, env);
     }
 
+    if (url.pathname === '/api/admin/orders/sync-all' && request.method === 'POST') {
+      return handleAdminOrderSyncAll(request, env);
+    }
+
     // Catalog Sync & Diagnostics Endpoints
     if (url.pathname === '/api/catalog/sync' && request.method === 'POST') {
       return handleCatalogSync(request, env);
@@ -1419,6 +1449,16 @@ export default {
       });
       if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
         ctx.waitUntil(handleCatalogSync(mockReq, env).catch((err) => console.error('[Cron] Catalog sync error:', err)));
+        ctx.waitUntil(
+          syncAllDispatchedOrdersStatus({
+            supabaseUrl: env.SUPABASE_URL,
+            supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '',
+            providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
+            providerApiKey: env.PROVIDER_API_KEY || '',
+            provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
+            provider2ApiKey: env.PROVIDER2_API_KEY || '',
+          }).catch((err) => console.error('[Cron] Order status sync error:', err))
+        );
       } else if (env.FIREBASE_SERVICE_ACCOUNT_JSON && env.PROVIDER_API_KEY) {
         ctx.waitUntil(handlePricingSync(mockReq, env).catch((err) => console.error('[Cron] Rate sync error:', err)));
       }

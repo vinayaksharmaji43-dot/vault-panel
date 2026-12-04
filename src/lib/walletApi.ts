@@ -1147,6 +1147,7 @@ export async function fetchAllOrdersForAdmin(): Promise<AdminOrderDoc[]> {
       remains: pMeta.remains,
       dispatchedAt: pMeta.dispatchedAt,
       lastCheckedAt: pMeta.lastCheckedAt,
+      providerCompletedAt: pMeta.providerCompletedAt,
       status: (row.status || 'Pending') as OrderStatus,
       idempotencyKey: row.idempotency_key || undefined,
       createdAt: row.created_at || null,
@@ -1190,8 +1191,11 @@ export async function syncOrderStatusWithProviderApi(orderId: string): Promise<{
   orderId: string;
   providerOrderId?: string;
   providerStatus?: string;
+  providerCompleted?: boolean;
+  providerCompletedAt?: string;
   startCount?: string;
   remains?: string;
+  lastCheckedAt?: string;
   status?: OrderStatus;
   error?: string;
 }> {
@@ -1201,16 +1205,46 @@ export async function syncOrderStatusWithProviderApi(orderId: string): Promise<{
   });
 }
 
+export async function syncAllOrderStatusesWithProviderApi(options?: {
+  force?: boolean;
+  limit?: number;
+}): Promise<{
+  success: boolean;
+  checkedCount: number;
+  updatedCount: number;
+  completedOnProviderCount: number;
+  updates: Array<{
+    orderId: string;
+    providerOrderId: string;
+    providerStatus: string;
+    providerCompleted: boolean;
+    providerCompletedAt?: string;
+    startCount?: string;
+    remains?: string;
+    lastCheckedAt: string;
+  }>;
+  error?: string;
+}> {
+  return callPaymentApi('/api/admin/orders/sync-all', {
+    method: 'POST',
+    body: options || {},
+  });
+}
+
 export async function updateAdminOrderStatus(
   orderId: string,
   newStatus: OrderStatus
 ): Promise<void> {
   const nowIso = new Date().toISOString();
   const dbStatus = newStatus === 'Refunded' ? 'Cancelled' : newStatus;
-  await supabase
+  const { error } = await supabase
     .from('orders')
     .update({ status: dbStatus, updated_at: nowIso })
     .eq('id', orderId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
 
   Promise.race([
     updateDoc(doc(db, 'orders', orderId), {

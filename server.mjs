@@ -23,6 +23,7 @@ import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
+  syncAllDispatchedOrdersStatus,
 } from './src/lib/orderEngine.ts';
 
 function loadEnvFile(filePath) {
@@ -348,7 +349,8 @@ const server = http.createServer(async (req, res) => {
 
     if (
       (pathname === '/api/admin/orders/dispatch' ||
-        pathname === '/api/admin/orders/sync-status') &&
+        pathname === '/api/admin/orders/sync-status' ||
+        pathname === '/api/admin/orders/sync-all') &&
       req.method === 'POST'
     ) {
       try {
@@ -368,6 +370,11 @@ const server = http.createServer(async (req, res) => {
       const result =
         pathname === '/api/admin/orders/dispatch'
           ? await dispatchExistingOrderToProvider(engineEnv, String(parsed.orderId || ''))
+          : pathname === '/api/admin/orders/sync-all'
+          ? await syncAllDispatchedOrdersStatus(engineEnv, {
+              force: Boolean(parsed.force),
+              limit: parsed.limit ? Number(parsed.limit) : undefined,
+            })
           : await refreshOrderStatusFromProvider(engineEnv, String(parsed.orderId || ''));
       return sendJson(res, result.statusCode, result.body);
     }
@@ -460,7 +467,7 @@ server.listen(PORT, () => {
   console.log(`[VaultPanel Server] Listening on port ${PORT}`);
 });
 
-// Automatic periodic catalog & rate sync (every 60 minutes)
+// Automatic periodic catalog & rate sync (every 60 minutes) and active order status sync (every 2 minutes)
 if ((PROVIDER_API_KEY || PROVIDER2_API_KEY) && SUPABASE_URL && SUPABASE_KEY) {
   setInterval(() => {
     syncAllProviderCatalogs({
@@ -478,4 +485,24 @@ if ((PROVIDER_API_KEY || PROVIDER2_API_KEY) && SUPABASE_URL && SUPABASE_KEY) {
       )
       .catch((err) => console.error('[AutoSync] Failed:', err.message));
   }, 60 * 60 * 1000);
+
+  setInterval(() => {
+    syncAllDispatchedOrdersStatus({
+      supabaseUrl: SUPABASE_URL,
+      supabaseKey: SUPABASE_KEY,
+      providerApiUrl: PROVIDER_API_URL,
+      providerApiKey: PROVIDER_API_KEY,
+      provider2ApiUrl: PROVIDER2_API_URL,
+      provider2ApiKey: PROVIDER2_API_KEY,
+    })
+      .then((res) => {
+        const body = res.body;
+        if (Number(body?.completedOnProviderCount || 0) > 0) {
+          console.log(
+            `[OrderStatusSync] Checked ${body.checkedCount} orders; ${body.completedOnProviderCount} completed on API (ready for admin approval).`
+          );
+        }
+      })
+      .catch((err) => console.error('[OrderStatusSync] Failed:', err.message));
+  }, 2 * 60 * 1000);
 }
