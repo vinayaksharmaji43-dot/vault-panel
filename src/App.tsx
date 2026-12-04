@@ -23,6 +23,9 @@ const AllServicesPage = lazyWithRetry(() =>
 const NewOrderPage = lazyWithRetry(() =>
   import('./pages/dashboard/NewOrderPage').then((m) => ({ default: m.NewOrderPage }))
 );
+const AppsOtpPage = lazyWithRetry(() =>
+  import('./pages/dashboard/AppsOtpPage').then((m) => ({ default: m.AppsOtpPage }))
+);
 const MyOrdersPage = lazyWithRetry(() =>
   import('./pages/dashboard/MyOrdersPage').then((m) => ({ default: m.MyOrdersPage }))
 );
@@ -60,6 +63,9 @@ const ApiProvidersPage = lazyWithRetry(() =>
 );
 const ImportServicesPage = lazyWithRetry(() =>
   import('./pages/admin/ImportServicesPage').then((m) => ({ default: m.ImportServicesPage }))
+);
+const AdminAppsOtpPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminAppsOtpPage').then((m) => ({ default: m.AdminAppsOtpPage }))
 );
 const OrderManagementPage = lazyWithRetry(() =>
   import('./pages/admin/OrderManagementPage').then((m) => ({ default: m.OrderManagementPage }))
@@ -142,6 +148,14 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <NewOrderPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="apps-otp"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AppsOtpPage />
                     </Suspense>
                   }
                 />
@@ -244,6 +258,14 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <ImportServicesPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="apps-otp"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminAppsOtpPage />
                     </Suspense>
                   }
                 />

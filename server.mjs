@@ -32,6 +32,18 @@ import {
   listAnnouncementsForAdmin,
   saveAnnouncementForAdmin,
 } from './src/lib/announcementEngine.ts';
+import {
+  buyOtpNumber,
+  checkOtpOrderStatus,
+  fetchSastaSmsBalance,
+  getOtpPricesForUserService,
+  listAdminOtpOrders,
+  listApprovedOtpServicesForUser,
+  listOtpServicesForAdmin,
+  performOtpOrderAction,
+  setOtpServicesApproval,
+  syncSastaSmsCatalog,
+} from './src/lib/sastaSmsEngine.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -63,6 +75,9 @@ const PROVIDER_API_URL = process.env.PROVIDER_API_URL || 'https://notpanel.com/a
 const PROVIDER_API_KEY = process.env.PROVIDER_API_KEY || '';
 const PROVIDER2_API_URL = process.env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2';
 const PROVIDER2_API_KEY = process.env.PROVIDER2_API_KEY || '';
+const SASTASMS_API_URL =
+  process.env.SASTASMS_API_URL || 'https://sastasms.pro/stubs/handler_api.php';
+const SASTASMS_API_KEY = process.env.SASTASMS_API_KEY || '';
 const FAMPAY_API_URL = process.env.FAMPAY_API_URL || 'https://famapp.nobelots.cv';
 const FAMPAY_API_KEY = process.env.FAMPAY_API_KEY || '';
 const FIREBASE_PROJECT_ID =
@@ -468,6 +483,104 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, result.statusCode, result.body);
       }
       return sendJson(res, 405, { error: 'Method not allowed' });
+    }
+
+    if (pathname.startsWith('/api/admin/otp/')) {
+      try {
+        await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      const otpEnv = {
+        sastaSmsApiUrl: SASTASMS_API_URL,
+        sastaSmsApiKey: SASTASMS_API_KEY,
+        supabaseUrl: SUPABASE_URL,
+        supabaseKey: SUPABASE_KEY,
+      };
+      if (pathname === '/api/admin/otp/services' && req.method === 'GET') {
+        const result = await listOtpServicesForAdmin(otpEnv);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/otp/sync' && req.method === 'POST') {
+        const result = await syncSastaSmsCatalog(otpEnv);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/otp/approve' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await setOtpServicesApproval(otpEnv, {
+          code: parsed.code,
+          codes: parsed.codes,
+          approved: Boolean(parsed.approved),
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/otp/balance' && req.method === 'GET') {
+        const balance = await fetchSastaSmsBalance(otpEnv);
+        return sendJson(res, 200, { success: true, balance, currency: 'INR' });
+      }
+      if (pathname === '/api/admin/otp/orders' && req.method === 'GET') {
+        const result = await listAdminOtpOrders(otpEnv);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 404, { error: 'Admin OTP route not found' });
+    }
+
+    if (pathname.startsWith('/api/otp/')) {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      const otpEnv = {
+        sastaSmsApiUrl: SASTASMS_API_URL,
+        sastaSmsApiKey: SASTASMS_API_KEY,
+        supabaseUrl: SUPABASE_URL,
+        supabaseKey: SUPABASE_KEY,
+      };
+      if (pathname === '/api/otp/services' && req.method === 'GET') {
+        const result = await listApprovedOtpServicesForUser(otpEnv);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/otp/prices' && req.method === 'GET') {
+        const serviceCode = reqUrl.searchParams.get('service') || '';
+        const result = await getOtpPricesForUserService(otpEnv, serviceCode);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/otp/orders' && req.method === 'GET') {
+        const result = await listUserOtpOrders(otpEnv, verified.uid);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/otp/buy' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await buyOtpNumber(otpEnv, {
+          userId: verified.uid,
+          userEmail: verified.email,
+          serviceCode: String(parsed.serviceCode || ''),
+          countryCode: String(parsed.countryCode || '22'),
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/otp/status' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await checkOtpOrderStatus(
+          otpEnv,
+          verified.uid,
+          String(parsed.orderId || '')
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/otp/action' && req.method === 'POST') {
+        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const result = await performOtpOrderAction(
+          otpEnv,
+          verified.uid,
+          String(parsed.orderId || ''),
+          parsed.action
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 404, { error: 'OTP route not found' });
     }
 
     if (pathname === '/api/provider/balance') {

@@ -61,6 +61,7 @@ const NAV_GROUPS: NavGroup[] = [
     children: [
       { label: 'All Services', to: '/dashboard/services', emoji: '✨' },
       { label: 'Order Now', to: '/dashboard/new-order', emoji: '🚀' },
+      { label: 'APPs OTP', to: '/dashboard/apps-otp', emoji: '📱' },
       { label: 'My Orders', to: '/dashboard/orders', emoji: '📦' },
     ],
   },

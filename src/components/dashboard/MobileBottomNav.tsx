@@ -11,6 +11,7 @@ interface MobileBottomNavProps {
 const MORE_EXCLUSIVE_PREFIXES = [
   '/dashboard/services',
   '/dashboard/new-order',
+  '/dashboard/apps-otp',
   '/dashboard/support',
   '/dashboard/notifications',
   '/dashboard/profile',

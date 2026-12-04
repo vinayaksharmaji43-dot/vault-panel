@@ -23,6 +23,7 @@ import {
   X,
   ExternalLink,
   ChevronRight,
+  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -32,6 +33,7 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Manual Services', to: '/admin/services', icon: Layers },
   { label: 'API Providers', to: '/admin/providers', icon: Globe },
   { label: 'Import & Approve', to: '/admin/import-services', icon: FileCheck },
+  { label: 'APPs OTP', to: '/admin/apps-otp', icon: Smartphone },
   { label: 'Order Management', to: '/admin/orders', icon: ClipboardList },
   { label: 'Wallet Management', to: '/admin/wallets', icon: Wallet },
   { label: 'Payment Management', to: '/admin/payments', icon: CreditCard },

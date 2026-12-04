@@ -33,6 +33,20 @@ import {
   saveAnnouncementForAdmin,
   type SaveAnnouncementInput,
 } from '../lib/announcementEngine';
+import {
+  buyOtpNumber,
+  checkOtpOrderStatus,
+  fetchSastaSmsBalance,
+  getOtpPricesForUserService,
+  listAdminOtpOrders,
+  listApprovedOtpServicesForUser,
+  listOtpServicesForAdmin,
+  listUserOtpOrders,
+  performOtpOrderAction,
+  setOtpServicesApproval,
+  syncSastaSmsCatalog,
+  type SastaSmsEnv,
+} from '../lib/sastaSmsEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -46,6 +60,8 @@ export interface Env {
   PROVIDER_API_KEY?: string;
   PROVIDER2_API_URL?: string;
   PROVIDER2_API_KEY?: string;
+  SASTASMS_API_URL?: string;
+  SASTASMS_API_KEY?: string;
   FAMPAY_API_URL?: string;
   FAMPAY_API_KEY?: string;
   SUPABASE_URL?: string;
@@ -1332,6 +1348,131 @@ function getFamPayEnv(env: Env): FamPayEnv {
   };
 }
 
+function getSastaSmsEnv(env: Env): SastaSmsEnv {
+  return {
+    sastaSmsApiUrl: env.SASTASMS_API_URL || 'https://sastasms.pro/stubs/handler_api.php',
+    sastaSmsApiKey: env.SASTASMS_API_KEY || '',
+    supabaseUrl: env.SUPABASE_URL,
+    supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+  };
+}
+
+async function handleOtpRoutes(
+  request: Request,
+  env: Env,
+  pathname: string,
+  url: URL
+): Promise<Response> {
+  const otpEnv = getSastaSmsEnv(env);
+
+  if (pathname.startsWith('/api/admin/otp/')) {
+    try {
+      await verifyAdminCaller(request, env);
+    } catch (err: any) {
+      return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
+    }
+
+    try {
+      if (pathname === '/api/admin/otp/services' && request.method === 'GET') {
+        const res = await listOtpServicesForAdmin(otpEnv);
+        return jsonResponse(res.body, res.statusCode);
+      }
+      if (pathname === '/api/admin/otp/sync' && request.method === 'POST') {
+        const res = await syncSastaSmsCatalog(otpEnv);
+        return jsonResponse(res.body, res.statusCode);
+      }
+      if (pathname === '/api/admin/otp/approve' && request.method === 'POST') {
+        const body = (await request.json().catch(() => ({}))) as {
+          code?: string;
+          codes?: string[];
+          approved?: boolean;
+        };
+        const res = await setOtpServicesApproval(otpEnv, {
+          code: body.code,
+          codes: body.codes,
+          approved: Boolean(body.approved),
+        });
+        return jsonResponse(res.body, res.statusCode);
+      }
+      if (pathname === '/api/admin/otp/balance' && request.method === 'GET') {
+        const balance = await fetchSastaSmsBalance(otpEnv);
+        return jsonResponse({ success: true, balance, currency: 'INR' });
+      }
+      if (pathname === '/api/admin/otp/orders' && request.method === 'GET') {
+        const res = await listAdminOtpOrders(otpEnv);
+        return jsonResponse(res.body, res.statusCode);
+      }
+      return jsonResponse({ error: 'Admin OTP route not found' }, 404);
+    } catch (err: any) {
+      return jsonResponse({ error: err?.message || 'SastaSMS admin error' }, 500);
+    }
+  }
+
+  const auth = await authenticateWorkerUser(request, env);
+  if (auth.errorResponse || !auth.user) {
+    return auth.errorResponse!;
+  }
+  const verified = auth.user;
+
+  try {
+    if (pathname === '/api/otp/services' && request.method === 'GET') {
+      const res = await listApprovedOtpServicesForUser(otpEnv);
+      return jsonResponse(res.body, res.statusCode);
+    }
+    if (pathname === '/api/otp/prices' && request.method === 'GET') {
+      const serviceCode = url.searchParams.get('service') || '';
+      const res = await getOtpPricesForUserService(otpEnv, serviceCode);
+      return jsonResponse(res.body, res.statusCode);
+    }
+    if (pathname === '/api/otp/orders' && request.method === 'GET') {
+      const res = await listUserOtpOrders(otpEnv, verified.uid);
+      return jsonResponse(res.body, res.statusCode);
+    }
+    if (pathname === '/api/otp/buy' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        serviceCode?: string;
+        countryCode?: string;
+      };
+      const res = await buyOtpNumber(otpEnv, {
+        userId: verified.uid,
+        userEmail: verified.email,
+        serviceCode: String(body.serviceCode || ''),
+        countryCode: String(body.countryCode || '22'),
+      });
+      return jsonResponse(res.body, res.statusCode);
+    }
+    if (pathname === '/api/otp/status' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { orderId?: string };
+      const res = await checkOtpOrderStatus(
+        otpEnv,
+        verified.uid,
+        String(body.orderId || '')
+      );
+      return jsonResponse(res.body, res.statusCode);
+    }
+    if (pathname === '/api/otp/action' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        orderId?: string;
+        action?: 'cancel' | 'finish' | 'retry';
+      };
+      const act = body.action;
+      if (!act || !['cancel', 'finish', 'retry'].includes(act)) {
+        return jsonResponse({ error: 'Invalid OTP action' }, 400);
+      }
+      const res = await performOtpOrderAction(
+        otpEnv,
+        verified.uid,
+        String(body.orderId || ''),
+        act
+      );
+      return jsonResponse(res.body, res.statusCode);
+    }
+    return jsonResponse({ error: 'OTP route not found' }, 404);
+  } catch (err: any) {
+    return jsonResponse({ error: err?.message || 'APPs OTP request failed' }, 500);
+  }
+}
+
 async function authenticateWorkerUser(
   request: Request,
   env: Env
@@ -1461,6 +1602,10 @@ export default {
 
     if (url.pathname.startsWith('/api/payments/')) {
       return handlePaymentsRoute(request, env, url.pathname, url);
+    }
+
+    if (url.pathname.startsWith('/api/otp/') || url.pathname.startsWith('/api/admin/otp/')) {
+      return handleOtpRoutes(request, env, url.pathname, url);
     }
 
     if (url.pathname === '/api/health') {
