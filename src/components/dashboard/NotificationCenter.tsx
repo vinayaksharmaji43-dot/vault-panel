@@ -10,9 +10,13 @@ import {
   ArrowUpRight,
   Clock,
 } from 'lucide-react';
-import { collection, doc, getDocs, query, updateDoc, where } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
 import { fetchActiveAnnouncements } from '../../lib/announcementApi';
+import {
+  fetchUserNotifications,
+  markUserOwnedNotificationRead,
+  readLocalNotificationReadSet,
+  saveLocalNotificationReadSet,
+} from '../../lib/notificationsApi';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import type { NotificationDoc, OrderDoc, TransactionDoc } from '../../types/dashboard';
 import type { SiteAnnouncement } from '../../lib/announcementEngine';
@@ -52,30 +56,6 @@ function getTimeMs(val: unknown): number {
   return 0;
 }
 
-function getReadStorageKey(uid?: string): string {
-  return `vp_notif_read_${uid || 'guest'}`;
-}
-
-function readLocalReadSet(uid?: string): Set<string> {
-  try {
-    const raw = localStorage.getItem(getReadStorageKey(uid));
-    if (!raw) return new Set();
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? new Set(arr.map(String)) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function saveLocalReadSet(set: Set<string>, uid?: string): void {
-  try {
-    const recent = Array.from(set).slice(-150);
-    localStorage.setItem(getReadStorageKey(uid), JSON.stringify(recent));
-  } catch {
-    // ignore
-  }
-}
-
 export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   userId,
   orders,
@@ -85,47 +65,40 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const [tab, setTab] = useState<'all' | 'announcement' | 'activity'>('all');
   const [firestoreNotifs, setFirestoreNotifs] = useState<NotificationDoc[]>([]);
   const [announcements, setAnnouncements] = useState<SiteAnnouncement[]>([]);
-  const [localReadIds, setLocalReadIds] = useState<Set<string>>(() => readLocalReadSet(userId));
+  const [localReadIds, setLocalReadIds] = useState<Set<string>>(() =>
+    readLocalNotificationReadSet(userId)
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setLocalReadIds(readLocalReadSet(userId));
+    setLocalReadIds(readLocalNotificationReadSet(userId));
   }, [userId]);
 
   const loadNotificationsAndAnnouncements = useCallback(async () => {
     if (!userId) return;
 
-    const [annRes, fsRes] = await Promise.all([
+    const [annRes, userNotifs] = await Promise.all([
       fetchActiveAnnouncements({ userId }).catch(() => ({
         announcements: [] as SiteAnnouncement[],
         dismissedMap: {},
       })),
-      Promise.all([
-        getDocs(query(collection(db, 'notifications'), where('userId', '==', userId))),
-        getDocs(query(collection(db, 'notifications'), where('broadcast', '==', true))),
-      ]).catch(() => null),
+      fetchUserNotifications(userId).catch(() => [] as NotificationDoc[]),
     ]);
 
     setAnnouncements(annRes.announcements || []);
-
-    if (fsRes) {
-      const [userSnap, broadcastSnap] = fsRes;
-      const map = new Map<string, NotificationDoc>();
-      [...userSnap.docs, ...broadcastSnap.docs].forEach((d) => {
-        map.set(d.id, { id: d.id, ...(d.data() as Omit<NotificationDoc, 'id'>) });
-      });
-      setFirestoreNotifs(Array.from(map.values()));
-    }
+    setFirestoreNotifs(userNotifs);
   }, [userId]);
 
   useEffect(() => {
     void loadNotificationsAndAnnouncements();
     const onUpdated = () => void loadNotificationsAndAnnouncements();
     window.addEventListener('vault:announcements-updated', onUpdated);
+    window.addEventListener('vault:notifications-updated', onUpdated);
     window.addEventListener('vault:wallet-updated', onUpdated);
     return () => {
       window.removeEventListener('vault:announcements-updated', onUpdated);
+      window.removeEventListener('vault:notifications-updated', onUpdated);
       window.removeEventListener('vault:wallet-updated', onUpdated);
     };
   }, [loadNotificationsAndAnnouncements]);
@@ -247,18 +220,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
   const markItemRead = async (item: FeedItem) => {
     if (item.read) return;
-    if (item.isUserOwnedFirestore && item.firestoreDocId) {
+    if (item.isUserOwnedFirestore && item.firestoreDocId && userId) {
       setFirestoreNotifs((prev) =>
         prev.map((n) => (n.id === item.firestoreDocId ? { ...n, read: true } : n))
       );
-      updateDoc(doc(db, 'notifications', item.firestoreDocId), { read: true }).catch(
-        () => undefined
-      );
+      markUserOwnedNotificationRead(item.firestoreDocId, userId).catch(() => undefined);
     } else {
       setLocalReadIds((prev) => {
         const next = new Set(prev);
         next.add(item.id);
-        saveLocalReadSet(next, userId);
+        saveLocalNotificationReadSet(next, userId);
         return next;
       });
     }
@@ -279,15 +250,15 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     }
 
     setLocalReadIds(nextLocal);
-    saveLocalReadSet(nextLocal, userId);
+    saveLocalNotificationReadSet(nextLocal, userId);
 
-    if (ownedToMark.length > 0) {
+    if (ownedToMark.length > 0 && userId) {
       setFirestoreNotifs((prev) =>
         prev.map((n) => (ownedToMark.includes(n.id) ? { ...n, read: true } : n))
       );
       Promise.all(
         ownedToMark.map((id) =>
-          updateDoc(doc(db, 'notifications', id), { read: true }).catch(() => undefined)
+          markUserOwnedNotificationRead(id, userId).catch(() => undefined)
         )
       ).catch(() => undefined);
     }

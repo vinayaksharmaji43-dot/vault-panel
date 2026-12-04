@@ -1,13 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  collection,
-  query,
-  where,
-  getDocs,
-  doc,
-  updateDoc,
-} from 'firebase/firestore';
-import {
   Bell,
   Check,
   AlertCircle,
@@ -16,10 +8,15 @@ import {
   Wallet,
   Shield,
 } from 'lucide-react';
-import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../lib/formatters';
 import { fetchActiveAnnouncements } from '../../lib/announcementApi';
+import {
+  fetchUserNotifications,
+  markUserOwnedNotificationRead,
+  readLocalNotificationReadSet,
+  saveLocalNotificationReadSet,
+} from '../../lib/notificationsApi';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { NotificationDoc } from '../../types/dashboard';
 
@@ -37,11 +34,8 @@ export const NotificationsPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [fsResult, annResult] = await Promise.all([
-          Promise.all([
-            getDocs(query(collection(db, 'notifications'), where('userId', '==', user.uid))),
-            getDocs(query(collection(db, 'notifications'), where('broadcast', '==', true))),
-          ]).catch(() => null),
+        const [userNotifs, annResult] = await Promise.all([
+          fetchUserNotifications(user.uid).catch(() => [] as NotificationDoc[]),
           fetchActiveAnnouncements({ userId: user.uid }).catch(() => ({
             announcements: [],
             dismissedMap: {},
@@ -50,34 +44,45 @@ export const NotificationsPage: React.FC = () => {
 
         if (!active) return;
 
+        const localReadIds = readLocalNotificationReadSet(user.uid);
         const map = new Map<string, NotificationDoc>();
+
         for (const ann of annResult.announcements) {
-          map.set(`ann-${ann.id}`, {
-            id: `ann-${ann.id}`,
+          const id = `ann-${ann.id}`;
+          map.set(id, {
+            id,
             userId: null,
             broadcast: true,
             type: 'announcement',
             title: ann.title,
             message: ann.message,
-            read: false,
+            read: localReadIds.has(id),
             createdAt: ann.startsAt || ann.createdAt,
           });
         }
-        if (fsResult) {
-          const [userSnap, broadcastSnap] = fsResult;
-          [...userSnap.docs, ...broadcastSnap.docs].forEach((d) => {
-            map.set(d.id, { id: d.id, ...(d.data() as Omit<NotificationDoc, 'id'>) });
+
+        for (const n of userNotifs) {
+          const isOwned = n.userId === user.uid;
+          map.set(n.id, {
+            ...n,
+            read: isOwned
+              ? Boolean(n.read)
+              : Boolean(n.read) || localReadIds.has(`fs-${n.id}`),
           });
         }
 
         const list = Array.from(map.values());
         list.sort((a, b) => {
-          const toMs = (v: any) =>
-            typeof v === 'string'
-              ? Date.parse(v) || 0
-              : typeof v?.toDate === 'function'
-              ? v.toDate().getTime()
-              : 0;
+          const toMs = (v: unknown) => {
+            if (typeof v === 'string') return Date.parse(v) || 0;
+            if (typeof (v as { toDate?: () => Date })?.toDate === 'function') {
+              return (v as { toDate: () => Date }).toDate().getTime();
+            }
+            if (typeof (v as { seconds?: number })?.seconds === 'number') {
+              return (v as { seconds: number }).seconds * 1000;
+            }
+            return 0;
+          };
           return toMs(b.createdAt) - toMs(a.createdAt);
         });
         setNotifications(list);
@@ -90,21 +95,30 @@ export const NotificationsPage: React.FC = () => {
       }
     }
 
-    fetchNotifications();
+    void fetchNotifications();
+    const onUpdated = () => void fetchNotifications();
+    window.addEventListener('vault:notifications-updated', onUpdated);
+    window.addEventListener('vault:announcements-updated', onUpdated);
     return () => {
       active = false;
+      window.removeEventListener('vault:notifications-updated', onUpdated);
+      window.removeEventListener('vault:announcements-updated', onUpdated);
     };
   }, [user]);
 
   const handleMarkAsRead = async (notif: NotificationDoc) => {
-    if (!user || notif.userId !== user.uid || notif.read) return;
-    try {
-      await updateDoc(doc(db, 'notifications', notif.id), { read: true });
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
-      );
-    } catch {
-      // Ignore permission errors on broadcast notifications
+    if (!user || notif.read) return;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+    );
+
+    if (notif.userId === user.uid) {
+      await markUserOwnedNotificationRead(notif.id, user.uid);
+    } else {
+      const localKey = notif.id.startsWith('ann-') ? notif.id : `fs-${notif.id}`;
+      const nextSet = readLocalNotificationReadSet(user.uid);
+      nextSet.add(localKey);
+      saveLocalNotificationReadSet(nextSet, user.uid);
     }
   };
 
@@ -169,17 +183,17 @@ export const NotificationsPage: React.FC = () => {
                       <span className="w-2 h-2 rounded-full bg-cyan-400" />
                     )}
                   </div>
-                  <p className="text-xs sm:text-sm text-slate-300 mt-1">{notif.message}</p>
+                  <p className="text-xs sm:text-sm text-slate-300 mt-1 whitespace-pre-line">{notif.message}</p>
                   <span className="text-[11px] text-slate-400 block mt-2">
                     {formatDate(notif.createdAt)}
                   </span>
                 </div>
               </div>
 
-              {notif.userId === user?.uid && !notif.read && (
+              {!notif.read && (
                 <button
                   type="button"
-                  onClick={() => handleMarkAsRead(notif)}
+                  onClick={() => void handleMarkAsRead(notif)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex-shrink-0 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5 text-emerald-400" />

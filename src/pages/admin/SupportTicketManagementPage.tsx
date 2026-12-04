@@ -15,10 +15,10 @@ import {
   doc,
   updateDoc,
   serverTimestamp,
-  addDoc,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { formatDate } from '../../lib/formatters';
+import { dispatchNotification } from '../../lib/notificationsApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminSupportTicket, TicketStatus } from '../../types/admin';
@@ -87,15 +87,15 @@ export const SupportTicketManagementPage: React.FC = () => {
       });
 
       // 2. Dispatch notification to the customer user
-      await addDoc(collection(db, 'notifications'), {
+      await dispatchNotification({
+        targetType: 'selected',
         userId: selectedTicket.userId,
-        broadcast: false,
+        recipientEmail: selectedTicket.userEmail,
         type: 'admin',
         title: `Reply Received: ${selectedTicket.subject}`,
         message: replyText.trim().slice(0, 150) + (replyText.length > 150 ? '...' : ''),
-        read: false,
-        createdAt: serverTimestamp(),
-      });
+        sentBy: user?.email || 'admin',
+      }).catch(() => undefined);
 
       showToast('success', 'Reply dispatched and user notified.');
       fetchTickets();

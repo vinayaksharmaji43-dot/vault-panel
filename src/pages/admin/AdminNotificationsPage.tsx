@@ -1,24 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Send,
-} from 'lucide-react';
-import {
-  collection,
-  getDocs,
-  addDoc,
-  serverTimestamp,
-  query,
-  orderBy,
-  limit,
-} from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Loader2, Send, Trash2 } from 'lucide-react';
 import { formatDate } from '../../lib/formatters';
+import {
+  deleteAdminNotification,
+  dispatchNotification,
+  fetchAdminNotificationsHistory,
+  type ExtendedNotificationDoc,
+} from '../../lib/notificationsApi';
+import { fetchAllUsersForAdmin } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
-import type { NotificationDoc, UserProfile } from '../../types/dashboard';
+import type { UserProfile } from '../../types/dashboard';
 
 export const AdminNotificationsPage: React.FC = () => {
-  const [history, setHistory] = useState<NotificationDoc[]>([]);
+  const [history, setHistory] = useState<ExtendedNotificationDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState<UserProfile[]>([]);
 
@@ -29,38 +24,33 @@ export const AdminNotificationsPage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const { user } = useAuth();
   const { showToast } = useToast();
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. Fetch recent notifications
-      const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(30));
-      const notifsSnap = await getDocs(q);
-      const list: NotificationDoc[] = [];
-      notifsSnap.forEach((d) => list.push({ id: d.id, ...d.data() } as NotificationDoc));
-      setHistory(list);
-
-      // 2. Fetch users for dropdown
-      const uSnap = await getDocs(collection(db, 'users'));
-      const uList: UserProfile[] = [];
-      uSnap.forEach((d) => uList.push({ uid: d.id, ...d.data() } as UserProfile));
-      setUsers(uList);
-      if (uList.length > 0 && !selectedUserId) {
-        setSelectedUserId(uList[0].uid);
+      const [notifsList, userList] = await Promise.all([
+        fetchAdminNotificationsHistory(50),
+        fetchAllUsersForAdmin().catch(() => [] as UserProfile[]),
+      ]);
+      setHistory(notifsList);
+      setUsers(userList);
+      if (userList.length > 0) {
+        setSelectedUserId((prev) => prev || userList[0].uid);
       }
     } catch (err: any) {
-      showToast('error', 'Error loading notifications: ' + err.message);
+      showToast('error', 'Error loading notifications: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    void fetchData();
+  }, [fetchData]);
 
   const handleSendNotification = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,44 +59,67 @@ export const AdminNotificationsPage: React.FC = () => {
       return;
     }
 
+    if (targetType === 'selected' && !selectedUserId) {
+      showToast('warning', 'Please select a target customer.');
+      return;
+    }
+
     setSending(true);
     try {
-      if (targetType === 'all') {
-        // Broadcast notification document
-        await addDoc(collection(db, 'notifications'), {
-          userId: null,
-          broadcast: true,
-          type: notifType,
-          title: title.trim(),
-          message: message.trim(),
-          read: false,
-          sentBy: user?.email || 'admin',
-          createdAt: serverTimestamp(),
-        });
-        showToast('success', 'Broadcast announcement sent to all users.');
-      } else {
-        // Targeted user notification
-        await addDoc(collection(db, 'notifications'), {
-          userId: selectedUserId,
-          broadcast: false,
-          type: notifType,
-          title: title.trim(),
-          message: message.trim(),
-          read: false,
-          sentBy: user?.email || 'admin',
-          createdAt: serverTimestamp(),
-        });
-        showToast('success', 'Targeted notification dispatched to selected user.');
-      }
+      const targetUser =
+        targetType === 'selected' ? users.find((u) => u.uid === selectedUserId) : undefined;
+
+      const created = await dispatchNotification({
+        targetType,
+        userId: targetType === 'selected' ? selectedUserId : null,
+        recipientEmail: targetUser?.email,
+        recipientName: targetUser?.displayName,
+        type: notifType,
+        title: title.trim(),
+        message: message.trim(),
+        sentBy: user?.email || 'admin',
+      });
+
+      showToast(
+        'success',
+        targetType === 'all'
+          ? 'Broadcast announcement sent to all users.'
+          : 'Targeted notification dispatched to selected user.'
+      );
 
       setTitle('');
       setMessage('');
-      fetchData();
+      setHistory((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      void fetchData();
     } catch (err: any) {
-      showToast('error', 'Failed to dispatch notification: ' + err.message);
+      showToast('error', 'Failed to dispatch notification: ' + (err?.message || 'Unknown error'));
     } finally {
       setSending(false);
     }
+  };
+
+  const handleDeleteNotification = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await deleteAdminNotification(id);
+      setHistory((prev) => prev.filter((item) => item.id !== id));
+      showToast('success', 'Notification removed from history.');
+    } catch (err: any) {
+      showToast('error', 'Failed to delete notification: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const getRecipientLabel = (n: ExtendedNotificationDoc): string => {
+    if (n.recipientEmail) return n.recipientEmail;
+    if (n.recipientName) return n.recipientName;
+    if (n.userId) {
+      const matched = users.find((u) => u.uid === n.userId);
+      if (matched?.email) return matched.email;
+      return `${n.userId.slice(0, 10)}...`;
+    }
+    return '—';
   };
 
   return (
@@ -157,7 +170,9 @@ export const AdminNotificationsPage: React.FC = () => {
               <label className="block text-slate-300 font-semibold mb-1">Notification Category</label>
               <select
                 value={notifType}
-                onChange={(e: any) => setNotifType(e.target.value)}
+                onChange={(e) =>
+                  setNotifType(e.target.value as 'announcement' | 'order' | 'payment' | 'admin')
+                }
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none"
               >
                 <option value="announcement">Important Platform Announcement</option>
@@ -171,17 +186,23 @@ export const AdminNotificationsPage: React.FC = () => {
           {targetType === 'selected' && (
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Select User Recipient</label>
-              <select
-                value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none"
-              >
-                {users.map((u) => (
-                  <option key={u.uid} value={u.uid}>
-                    {u.displayName || 'No Name'} ({u.email || u.uid})
-                  </option>
-                ))}
-              </select>
+              {users.length === 0 ? (
+                <div className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-400">
+                  No registered customers found yet.
+                </div>
+              ) : (
+                <select
+                  value={selectedUserId}
+                  onChange={(e) => setSelectedUserId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none"
+                >
+                  {users.map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.displayName || 'No Name'} ({u.email || u.uid})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           )}
 
@@ -212,9 +233,13 @@ export const AdminNotificationsPage: React.FC = () => {
           <button
             type="submit"
             disabled={sending}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white font-bold hover:brightness-110 transition-all cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white font-bold hover:brightness-110 disabled:opacity-60 transition-all cursor-pointer"
           >
-            <Send className="w-3.5 h-3.5" />
+            {sending ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Send className="w-3.5 h-3.5" />
+            )}
             <span>{sending ? 'Dispatching...' : 'Dispatch Notification'}</span>
           </button>
         </form>
@@ -234,18 +259,19 @@ export const AdminNotificationsPage: React.FC = () => {
                 <th className="px-5 py-3">Subject</th>
                 <th className="px-5 py-3">Message</th>
                 <th className="px-5 py-3">Date</th>
+                <th className="px-5 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 text-xs">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-slate-500">
+                  <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
                     Loading history...
                   </td>
                 </tr>
               ) : history.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-slate-500">
+                  <td colSpan={6} className="px-5 py-8 text-center text-slate-500">
                     No notifications dispatched yet.
                   </td>
                 </tr>
@@ -261,12 +287,27 @@ export const AdminNotificationsPage: React.FC = () => {
                       {n.broadcast ? (
                         <span className="text-emerald-400 font-bold">All Users (Broadcast)</span>
                       ) : (
-                        <span className="font-mono text-slate-400">{n.userId?.slice(0, 10)}...</span>
+                        <span className="font-mono text-slate-300">{getRecipientLabel(n)}</span>
                       )}
                     </td>
                     <td className="px-5 py-3 font-semibold text-white max-w-[200px] truncate">{n.title}</td>
                     <td className="px-5 py-3 text-slate-400 max-w-[300px] truncate">{n.message}</td>
-                    <td className="px-5 py-3 text-slate-400">{formatDate(n.createdAt)}</td>
+                    <td className="px-5 py-3 text-slate-400 whitespace-nowrap">{formatDate(n.createdAt)}</td>
+                    <td className="px-5 py-3 text-right">
+                      <button
+                        type="button"
+                        disabled={deletingId === n.id}
+                        onClick={() => void handleDeleteNotification(n.id)}
+                        title="Delete notification"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {deletingId === n.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
