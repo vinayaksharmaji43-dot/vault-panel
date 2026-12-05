@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -13,7 +14,9 @@ import {
   Search,
   ShoppingBag,
   Smartphone,
+  Timer,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -30,6 +33,13 @@ import {
 } from '../../lib/appsOtpApi';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+
+function formatCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export const AppsOtpPage: React.FC = () => {
   const { showToast } = useToast();
@@ -50,10 +60,13 @@ export const AppsOtpPage: React.FC = () => {
   const [buying, setBuying] = useState(false);
   const checkoutBoxRef = useRef<HTMLDivElement>(null);
 
-  // Order action / copy states
+  // Order action / copy / cancel modal & live timer states
   const [pollingId, setPollingId] = useState<string | null>(null);
   const [actioningId, setActioningId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [cancelModalOrderId, setCancelModalOrderId] = useState<string | null>(null);
+  const [serverCancelUnlockMap, setServerCancelUnlockMap] = useState<Record<string, number>>({});
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -76,12 +89,12 @@ export const AppsOtpPage: React.FC = () => {
     void loadInitial();
   }, [loadInitial]);
 
-  // Auto-poll every 5 seconds for any waiting OTP activations
+  // Immediate sync + 5s auto-poll for waiting OTP activations
   useEffect(() => {
     const waitingOrders = orders.filter((o) => o.status === 'waiting');
     if (waitingOrders.length === 0) return;
 
-    const timer = window.setInterval(() => {
+    const pollOnce = () => {
       for (const ord of waitingOrders.slice(0, 3)) {
         userCheckOtpStatus(ord.id)
           .then((res) => {
@@ -97,10 +110,26 @@ export const AppsOtpPage: React.FC = () => {
           })
           .catch(() => undefined);
       }
-    }, 5000);
+    };
 
+    pollOnce();
+    const timer = window.setInterval(pollOnce, 5000);
     return () => window.clearInterval(timer);
   }, [orders, showToast]);
+
+  // 1-second live timer ticker for active expiry & cancel-lock countdowns
+  useEffect(() => {
+    const hasWaitingOrModal =
+      orders.some((o) => o.status === 'waiting' || o.status === 'received') ||
+      Boolean(cancelModalOrderId);
+    if (!hasWaitingOrModal) return;
+
+    setNowMs(Date.now());
+    const ticker = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(ticker);
+  }, [orders, cancelModalOrderId]);
 
   const handleSelectService = async (svc: UserOtpServiceItem) => {
     setSelectedService(svc);
@@ -241,19 +270,48 @@ export const AppsOtpPage: React.FC = () => {
       const res = await userPerformOtpAction(orderId, action);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       if (action === 'cancel') {
+        setCancelModalOrderId(null);
         window.dispatchEvent(new CustomEvent('vault:wallet-updated'));
-        showToast('success', 'Number cancelled and amount refunded to your wallet.');
+        showToast('success', 'Number cancelled on SastaSMS & amount refunded to your wallet.');
       } else if (action === 'finish') {
         showToast('success', 'OTP activation completed.');
       } else {
         showToast('info', 'Waiting for next SMS on the same number...');
       }
     } catch (err: any) {
+      const waitSec = Number(err?.waitSeconds || 0);
+      if (action === 'cancel' && waitSec > 0) {
+        setServerCancelUnlockMap((prev) => ({
+          ...prev,
+          [orderId]: Date.now() + waitSec * 1000,
+        }));
+      }
       showToast('error', err?.message || 'Action failed.');
     } finally {
       setActioningId(null);
     }
   };
+
+  const getCancelLockRemainingSec = (ord: UserOtpOrderItem): number => {
+    const createdMs = Date.parse(ord.createdAt);
+    const baseUnlockMs = Number.isFinite(createdMs)
+      ? createdMs + (ord.cancelLockSeconds || 0) * 1000
+      : 0;
+    const serverUnlockMs = serverCancelUnlockMap[ord.id] || 0;
+    const unlockAtMs = Math.max(baseUnlockMs, serverUnlockMs);
+    return Math.max(0, Math.ceil((unlockAtMs - nowMs) / 1000));
+  };
+
+  const getExpiryRemainingSec = (ord: UserOtpOrderItem): number => {
+    const expMs = Date.parse(ord.expiresAt);
+    if (!Number.isFinite(expMs)) return 0;
+    return Math.max(0, Math.floor((expMs - nowMs) / 1000));
+  };
+
+  const cancelModalOrder = useMemo(
+    () => orders.find((o) => o.id === cancelModalOrderId) || null,
+    [orders, cancelModalOrderId]
+  );
 
   const handleCopy = async (text: string, key: string) => {
     try {
@@ -328,7 +386,10 @@ export const AppsOtpPage: React.FC = () => {
           </h3>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {activeOrders.map((ord) => (
+            {activeOrders.map((ord) => {
+              const expiryRemSec = getExpiryRemainingSec(ord);
+              const lockRemSec = getCancelLockRemainingSec(ord);
+              return (
               <div
                 key={ord.id}
                 className="p-5 rounded-2xl bg-gradient-to-br from-slate-900/95 via-blue-950/35 to-slate-900/95 border border-cyan-500/35 shadow-lg space-y-4"
@@ -360,15 +421,21 @@ export const AppsOtpPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                      ord.status === 'received'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    }`}
-                  >
-                    {ord.status === 'received' ? 'OTP Received' : 'Waiting SMS...'}
-                  </span>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                        ord.status === 'received'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      }`}
+                    >
+                      {ord.status === 'received' ? 'OTP Received' : 'Waiting SMS...'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-950/80 border border-slate-800 font-mono text-[11px] font-bold text-cyan-300">
+                      <Timer className="w-3 h-3 text-cyan-400" />
+                      <span>{formatCountdown(expiryRemSec)}</span>
+                    </span>
+                  </div>
                 </div>
 
                 {/* OTP Code Display */}
@@ -391,7 +458,12 @@ export const AppsOtpPage: React.FC = () => {
                     ) : (
                       <div className="flex items-center gap-2 text-xs text-slate-300 mt-1">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                        <span>Auto-checking every 5s (expires {formatDate(ord.expiresAt)})</span>
+                        <span>
+                          Auto-checking every 5s • Time left:{' '}
+                          <strong className="font-mono text-cyan-300">
+                            {formatCountdown(expiryRemSec)}
+                          </strong>
+                        </span>
                       </div>
                     )}
                   </div>
@@ -411,6 +483,19 @@ export const AppsOtpPage: React.FC = () => {
                     </button>
                   )}
                 </div>
+
+                {/* SastaSMS-style Cancel Lock Progress Timer (shown while locked) */}
+                {ord.status === 'waiting' && lockRemSec > 0 && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-amber-200">
+                      <Timer className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>Cancel &amp; Refund unlocks in</span>
+                    </div>
+                    <span className="font-mono font-extrabold text-amber-300 text-sm tracking-wider">
+                      {formatCountdown(lockRemSec)}
+                    </span>
+                  </div>
+                )}
 
                 {/* Action Buttons */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -435,11 +520,24 @@ export const AppsOtpPage: React.FC = () => {
                       <button
                         type="button"
                         disabled={actioningId === ord.id}
-                        onClick={() => void handleOrderAction(ord.id, 'cancel')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-bold cursor-pointer disabled:opacity-50"
+                        onClick={() => setCancelModalOrderId(ord.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold cursor-pointer disabled:opacity-50 transition-all ${
+                          lockRemSec > 0
+                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300'
+                            : 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-300'
+                        }`}
                       >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Cancel &amp; Refund</span>
+                        {lockRemSec > 0 ? (
+                          <>
+                            <Timer className="w-3.5 h-3.5" />
+                            <span>Cancel ({formatCountdown(lockRemSec)})</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Cancel &amp; Refund</span>
+                          </>
+                        )}
                       </button>
                     )}
 
@@ -468,7 +566,8 @@ export const AppsOtpPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -773,6 +872,143 @@ export const AppsOtpPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* SastaSMS-style Cancel & Refund Popup Modal */}
+      {cancelModalOrder && (() => {
+        const modalLockSec = getCancelLockRemainingSec(cancelModalOrder);
+        const isCancelling = actioningId === cancelModalOrder.id;
+        return (
+          <div
+            className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in"
+            onClick={() => !isCancelling && setCancelModalOrderId(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vp-otp-cancel-title"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-md rounded-3xl overflow-hidden bg-gradient-to-br from-slate-950 via-[#0e152b] to-slate-950 border border-rose-500/35 shadow-[0_24px_70px_-15px_rgba(244,63,94,0.35)] animate-modal-in"
+            >
+              <div
+                className={`h-1.5 w-full ${
+                  modalLockSec > 0
+                    ? 'bg-gradient-to-r from-amber-500 via-orange-500 to-amber-400'
+                    : 'bg-gradient-to-r from-rose-500 via-pink-500 to-orange-500'
+                }`}
+              />
+
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setCancelModalOrderId(null)}
+                aria-label="Close cancel modal"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="p-6 space-y-5">
+                <div className="flex items-center gap-3 pr-8">
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center border shrink-0 ${
+                      modalLockSec > 0
+                        ? 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+                        : 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                    }`}
+                  >
+                    {modalLockSec > 0 ? (
+                      <Timer className="w-5 h-5" />
+                    ) : (
+                      <AlertTriangle className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {cancelModalOrder.countryFlag} {cancelModalOrder.serviceName} • {cancelModalOrder.countryName}
+                    </div>
+                    <h3 id="vp-otp-cancel-title" className="text-lg font-extrabold text-white">
+                      {modalLockSec > 0 ? 'Cancel Lock Active' : 'Cancel Number & Refund'}
+                    </h3>
+                  </div>
+                </div>
+
+                {/* Number & Refund Summary Box */}
+                <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Virtual Number</span>
+                    <span className="font-mono font-bold text-white">
+                      +{cancelModalOrder.phoneNumber.replace(/^\+/, '')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Refund Amount</span>
+                    <span className="font-bold text-emerald-400 text-sm">
+                      +{formatCurrency(cancelModalOrder.sellingPrice, 'INR')}
+                    </span>
+                  </div>
+                </div>
+
+                {modalLockSec > 0 ? (
+                  <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-center space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      Unlocking Cancel In
+                    </div>
+                    <div className="text-3xl font-mono font-extrabold text-amber-300 tracking-wider">
+                      {formatCountdown(modalLockSec)}
+                    </div>
+                    <p className="text-xs text-amber-100/80 leading-relaxed">
+                      Provider requires waiting before cancelling a fresh number. Once this timer reaches{' '}
+                      <span className="font-mono font-bold">00:00</span>, you can cancel immediately and receive{' '}
+                      <strong className="text-white">
+                        {formatCurrency(cancelModalOrder.sellingPrice, 'INR')}
+                      </strong>{' '}
+                      back in your wallet.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                    Are you sure you want to cancel this number? It will be cancelled on SastaSMS immediately and{' '}
+                    <strong className="text-emerald-400">
+                      {formatCurrency(cancelModalOrder.sellingPrice, 'INR')}
+                    </strong>{' '}
+                    will be refunded to your Vault Panel wallet.
+                  </p>
+                )}
+
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isCancelling}
+                    onClick={() => setCancelModalOrderId(null)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-200 cursor-pointer"
+                  >
+                    Keep Number
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCancelling || modalLockSec > 0}
+                    onClick={() => void handleOrderAction(cancelModalOrder.id, 'cancel')}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-white shadow-lg shadow-rose-600/25 cursor-pointer"
+                  >
+                    {isCancelling ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <XCircle className="w-4 h-4" />
+                    )}
+                    <span>
+                      {isCancelling
+                        ? 'Cancelling...'
+                        : modalLockSec > 0
+                        ? `Wait ${formatCountdown(modalLockSec)}`
+                        : `Yes, Cancel & Refund (${formatCurrency(cancelModalOrder.sellingPrice, 'INR')})`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

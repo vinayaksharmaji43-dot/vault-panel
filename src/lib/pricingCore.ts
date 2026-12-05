@@ -11,8 +11,8 @@ export const MARKUP_PERCENT = 25; // 25% profit markup (Server 1)
 export const MARKUP_MULTIPLIER = 1.25; // Selling Price = Provider Cost * 1.25
 export const SERVER2_MARKUP_PERCENT = 30; // 30% commission markup (Server 2)
 export const SERVER2_MARKUP_MULTIPLIER = 1.30; // Selling Price = Provider Cost * 1.30
-export const SASTASMS_MARKUP_PERCENT = 80; // 80% commission markup (APPs OTP / SastaSMS)
-export const SASTASMS_MARKUP_MULTIPLIER = 1.80; // Selling Price = Provider Cost * 1.80
+export const SASTASMS_MARKUP_PERCENT = 45; // 45% commission markup (APPs OTP / SastaSMS)
+export const SASTASMS_MARKUP_MULTIPLIER = 1.45; // Selling Price = Provider Cost * 1.45
 export const DEFAULT_SYNC_INTERVAL_MINUTES = 60;
 
 export interface PricingConfig {

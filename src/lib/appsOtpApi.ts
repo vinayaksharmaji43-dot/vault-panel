@@ -96,9 +96,15 @@ async function callOtpApi<T>(
     throw new Error('APPs OTP backend is temporarily unavailable.');
   }
 
-  const data = (await res.json()) as T & { error?: string };
+  const data = (await res.json()) as T & { error?: string; waitSeconds?: number };
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const err = new Error(data?.error || `Request failed (${res.status})`) as Error & {
+      waitSeconds?: number;
+    };
+    if (typeof data?.waitSeconds === 'number') {
+      err.waitSeconds = data.waitSeconds;
+    }
+    throw err;
   }
   return data;
 }

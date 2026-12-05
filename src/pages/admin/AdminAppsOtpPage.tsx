@@ -71,7 +71,7 @@ export const AdminAppsOtpPage: React.FC = () => {
       setLastSyncedAt(res.lastSyncedAt);
       showToast(
         'success',
-        `Synced ${res.totalServices.toLocaleString()} SastaSMS services (+80% commission applied).`
+        `Synced ${res.totalServices.toLocaleString()} SastaSMS services (+45% commission applied).`
       );
     } catch (err: any) {
       showToast('error', err?.message || 'Sync failed.');
@@ -153,7 +153,7 @@ export const AdminAppsOtpPage: React.FC = () => {
             <span>APPs OTP (SastaSMS)</span>
           </h1>
           <p className="text-sm text-slate-400 mt-1">
-            All SastaSMS virtual number services with +80% profit commission — only approved apps appear to users
+            All SastaSMS virtual number services with +45% profit commission — only approved apps appear to users
           </p>
         </div>
 
@@ -200,9 +200,9 @@ export const AdminAppsOtpPage: React.FC = () => {
             <TrendingUp className="w-3.5 h-3.5" />
             <span>Commission Markup</span>
           </div>
-          <div className="text-2xl font-extrabold text-amber-400 mt-1">+80%</div>
+          <div className="text-2xl font-extrabold text-amber-400 mt-1">+45%</div>
           <div className="text-[11px] text-slate-400 mt-1">
-            Selling = Cost × 1.80
+            Selling = Cost × 1.45
           </div>
         </div>
 
@@ -320,7 +320,7 @@ export const AdminAppsOtpPage: React.FC = () => {
                   <tr className="border-b border-slate-800 bg-slate-950/50 text-xs font-semibold uppercase tracking-wider text-slate-400">
                     <th className="px-5 py-3.5">App / Service</th>
                     <th className="px-5 py-3.5">SastaSMS Cost</th>
-                    <th className="px-5 py-3.5">Selling Price (+80%)</th>
+                    <th className="px-5 py-3.5">Selling Price (+45%)</th>
                     <th className="px-5 py-3.5">Your Profit</th>
                     <th className="px-5 py-3.5">Stock</th>
                     <th className="px-5 py-3.5 text-right">User Visibility</th>
@@ -454,7 +454,7 @@ export const AdminAppsOtpPage: React.FC = () => {
                           {formatCurrency(o.sellingPrice, 'INR')}
                         </div>
                         <div className="text-[11px] text-emerald-400">
-                          +{formatCurrency(o.profit, 'INR')} (80%)
+                          +{formatCurrency(o.profit, 'INR')} ({o.markupPercent || 45}%)
                         </div>
                       </td>
                       <td className="px-5 py-3">

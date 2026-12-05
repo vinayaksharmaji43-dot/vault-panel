@@ -289,7 +289,7 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
   };
 
   // Query Supabase PostgreSQL first (authoritative, persistent, fast)
-  const [sbWalletRes, sbTxRes, sbOrdersRes, sbLedgerRes] = await Promise.all([
+  const [sbWalletRes, sbTxRes, sbOrdersRes, sbLedgerRes, sbOtpOrdersRes] = await Promise.all([
     Promise.resolve(
       supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
     ).catch(() => ({ data: null })),
@@ -314,6 +314,13 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
         .from('admin_settings')
         .select('value')
         .eq('key', 'payment_gateway_ledger')
+        .maybeSingle()
+    ).catch(() => ({ data: null })),
+    Promise.resolve(
+      supabase
+        .from('admin_settings')
+        .select('value')
+        .eq('key', 'sastasms_otp_orders')
         .maybeSingle()
     ).catch(() => ({ data: null })),
   ]);
@@ -372,19 +379,39 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
   const userPayments = allLedger.filter((p) => p.userId === userId);
   const paymentByOrderId = new Map(userPayments.map((p) => [p.gatewayOrderId || p.id, p]));
 
+  // Index OTP order statuses so unfinished/cancelled OTP orders never falsely show as Completed
+  const otpItems = ((sbOtpOrdersRes as { data?: { value?: { items?: Array<{ id: string; userId: string; status: string }> } } })?.data?.value?.items || [])
+    .filter((o) => o.userId === userId);
+  const otpStatusById = new Map(otpItems.map((o) => [o.id, o.status]));
+
   // Merge transactions from Supabase transactions + gateway ledger + Firestore
   const txMap = new Map<string, TransactionDoc>();
   const sbTxList = (sbTxRes as { data?: any[] })?.data || [];
   for (const row of sbTxList) {
-    const gwMeta = paymentByOrderId.get(row.order_id || row.id);
-    txMap.set(row.order_id || row.id, {
+    const txType = normalizeTxType(row.type, row.description);
+    const mapKey = txType === 'Deposit' ? (row.order_id || row.id) : row.id;
+    const gwMeta = txType === 'Deposit' ? paymentByOrderId.get(row.order_id || row.id) : undefined;
+
+    let txStatus: TransactionDoc['status'] =
+      row.status === 'Completed' || row.status === 'Failed' ? row.status : 'Pending';
+    if (txType === 'Order' && row.order_id && otpStatusById.has(row.order_id)) {
+      const otpStatus = otpStatusById.get(row.order_id);
+      if (otpStatus === 'received' || otpStatus === 'completed') {
+        txStatus = 'Completed';
+      } else if (otpStatus === 'cancelled' || otpStatus === 'expired') {
+        txStatus = 'Failed';
+      } else {
+        txStatus = 'Pending';
+      }
+    }
+
+    txMap.set(mapKey, {
       id: row.id,
       transactionId: row.order_id || row.id,
       userId: row.user_id,
-      type: normalizeTxType(row.type, row.description),
+      type: txType,
       amount: Number(row.amount || 0),
-      status:
-        row.status === 'Completed' || row.status === 'Failed' ? row.status : 'Pending',
+      status: txStatus,
       description: row.description || undefined,
       orderId: row.order_id || undefined,
       utr: gwMeta?.gatewayPaymentId,
@@ -464,7 +491,23 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
 
   for (const ord of orders) {
     const key = ord.orderId || ord.id;
-    const hasTx = Array.from(txMap.values()).some((t) => t.orderId === key || t.transactionId === key);
+    const orderTxStatus: TransactionDoc['status'] =
+      ord.status === 'Failed' || ord.status === 'Cancelled' || ord.status === 'Refunded'
+        ? 'Failed'
+        : ord.status === 'Pending' || ord.status === 'Processing'
+        ? 'Pending'
+        : 'Completed';
+
+    let hasTx = false;
+    for (const t of txMap.values()) {
+      if ((t.orderId === key || t.transactionId === key) && t.type === 'Order') {
+        hasTx = true;
+        if (orderTxStatus !== 'Completed') {
+          t.status = orderTxStatus;
+        }
+      }
+    }
+
     if (!hasTx) {
       txMap.set(`ORD-${key}`, {
         id: `ORD-${key}`,
@@ -472,12 +515,7 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
         userId: ord.userId,
         type: 'Order',
         amount: Number(ord.totalAmount || 0),
-        status:
-          ord.status === 'Failed' || ord.status === 'Cancelled'
-            ? 'Failed'
-            : ord.status === 'Pending'
-            ? 'Pending'
-            : 'Completed',
+        status: orderTxStatus,
         description: `${ord.serviceName} × ${Number(ord.quantity || 0).toLocaleString()}`,
         orderId: key,
         createdAt: ord.createdAt || null,

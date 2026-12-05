@@ -28,7 +28,10 @@ export const TransactionHistoryPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadHistory();
+    void loadHistory();
+    const onUpdated = () => void loadHistory();
+    window.addEventListener('vault:wallet-updated', onUpdated);
+    return () => window.removeEventListener('vault:wallet-updated', onUpdated);
   }, [user]);
 
   const filtered = transactions.filter((tx) =>
@@ -119,7 +122,10 @@ export const TransactionHistoryPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-5 py-4 font-medium text-white">{tx.type}</td>
-                    <td className="px-5 py-4 text-xs text-slate-400 max-w-xs truncate">
+                    <td
+                      className="px-5 py-4 text-xs text-slate-400 max-w-sm truncate"
+                      title={tx.description || undefined}
+                    >
                       {tx.description || '—'}
                     </td>
                     <td
@@ -145,7 +151,9 @@ export const TransactionHistoryPage: React.FC = () => {
                             : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                         }`}
                       >
-                        {tx.status}
+                        {tx.type === 'Order' && tx.status !== 'Completed'
+                          ? 'Incomplete'
+                          : tx.status}
                       </span>
                     </td>
                   </tr>
