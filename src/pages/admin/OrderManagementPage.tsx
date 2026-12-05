@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClipboardList,
   Search,
@@ -16,6 +16,8 @@ import {
   Loader2,
   CheckCircle2,
   Sparkles,
+  BellRing,
+  CheckCheck,
 } from 'lucide-react';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
 import {
@@ -30,6 +32,12 @@ import {
   isProviderCompletedStatus,
   isProviderTerminalStatus,
 } from '../../lib/orderEngine';
+import {
+  ADMIN_ORDERS_ALERT_EVENT,
+  getUnseenOrderIds,
+  markOrderIdsAsSeen,
+  playNewOrderChime,
+} from '../../lib/adminOrderAlerts';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminOrderDoc } from '../../types/admin';
@@ -113,10 +121,24 @@ export const OrderManagementPage: React.FC = () => {
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const [syncingStatusId, setSyncingStatusId] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [unseenOrderIds, setUnseenOrderIds] = useState<string[]>([]);
 
   const syncingAllRef = useRef(false);
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const pollOrdersInFlightRef = useRef(false);
+  const ordersRef = useRef<AdminOrderDoc[]>(orders);
+  ordersRef.current = orders;
   const { user } = useAuth();
   const { showToast } = useToast();
+
+  const recomputeUnseen = useCallback((list: AdminOrderDoc[]) => {
+    setUnseenOrderIds(getUnseenOrderIds(list));
+  }, []);
+
+  const handleMarkOrderSeen = useCallback((orderIds: string[]) => {
+    markOrderIdsAsSeen(orderIds);
+    setUnseenOrderIds(getUnseenOrderIds(ordersRef.current));
+  }, []);
 
   const patchLocalOrder = useCallback((orderId: string, patch: Partial<AdminOrderDoc>) => {
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o)));
@@ -200,7 +222,15 @@ export const OrderManagementPage: React.FC = () => {
       setLoading(true);
       try {
         const list = await fetchAllOrdersForAdmin();
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+        } else {
+          for (const o of list) {
+            knownOrderIdsRef.current.add(o.id);
+          }
+        }
         setOrders(list);
+        recomputeUnseen(list);
         if (triggerAutoSync) {
           const hasPendingApiOrders = list.some(
             (o) =>
@@ -221,24 +251,83 @@ export const OrderManagementPage: React.FC = () => {
         setLoading(false);
       }
     },
-    [runSyncAllApiStatuses, showToast]
+    [recomputeUnseen, runSyncAllApiStatuses, showToast]
   );
 
   useEffect(() => {
     void fetchOrders(true);
   }, [fetchOrders]);
 
+  // Listen for seen-state changes triggered elsewhere in Admin Panel
+  useEffect(() => {
+    const syncListener = () => {
+      setUnseenOrderIds(getUnseenOrderIds(ordersRef.current));
+    };
+    window.addEventListener(ADMIN_ORDERS_ALERT_EVENT, syncListener);
+    return () => window.removeEventListener(ADMIN_ORDERS_ALERT_EVENT, syncListener);
+  }, []);
+
+  // Poll every 10s for brand-new incoming customer orders and raise live notification
+  useEffect(() => {
+    let cancelled = false;
+    const checkIncomingOrders = async () => {
+      if (pollOrdersInFlightRef.current || cancelled) return;
+      pollOrdersInFlightRef.current = true;
+      try {
+        const list = await fetchAllOrdersForAdmin();
+        if (cancelled) return;
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(list.map((o) => o.id));
+        } else {
+          const brandNew = list.filter((o) => !knownOrderIdsRef.current!.has(o.id));
+          if (brandNew.length > 0) {
+            for (const o of brandNew) {
+              knownOrderIdsRef.current!.add(o.id);
+            }
+            const newest = brandNew[0];
+            playNewOrderChime();
+            showToast(
+              'success',
+              brandNew.length === 1
+                ? `🔔 Naya Order Aaya! ${newest.orderId || newest.id} • ${newest.serviceName} (${formatCurrency(newest.totalAmount)})`
+                : `🔔 ${brandNew.length} Naye Orders Aaye! Latest: ${newest.serviceName}`
+            );
+          }
+        }
+        setOrders(list);
+        recomputeUnseen(list);
+      } catch {
+        // ignore silent background poll errors
+      } finally {
+        pollOrdersInFlightRef.current = false;
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void checkIncomingOrders();
+    }, 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [recomputeUnseen, showToast]);
+
+  const hasInProgressApiOrders = useMemo(
+    () =>
+      orders.some(
+        (o) =>
+          o.providerOrderId &&
+          o.status !== 'Completed' &&
+          o.status !== 'Cancelled' &&
+          o.status !== 'Failed' &&
+          o.status !== 'Refunded' &&
+          !isProviderTerminalStatus(o.providerStatus)
+      ),
+    [orders]
+  );
+
   // Auto-poll upstream API every 25s while active dispatched orders are in progress
   useEffect(() => {
-    const hasInProgressApiOrders = orders.some(
-      (o) =>
-        o.providerOrderId &&
-        o.status !== 'Completed' &&
-        o.status !== 'Cancelled' &&
-        o.status !== 'Failed' &&
-        o.status !== 'Refunded' &&
-        !isProviderTerminalStatus(o.providerStatus)
-    );
     if (!hasInProgressApiOrders) return;
 
     const timer = window.setInterval(() => {
@@ -246,7 +335,7 @@ export const OrderManagementPage: React.FC = () => {
     }, 25000);
 
     return () => window.clearInterval(timer);
-  }, [orders, runSyncAllApiStatuses]);
+  }, [hasInProgressApiOrders, runSyncAllApiStatuses]);
 
   const handleDispatchToApi = async (order: AdminOrderDoc) => {
     setDispatchingId(order.id);
@@ -363,6 +452,12 @@ export const OrderManagementPage: React.FC = () => {
     }
   };
 
+  const unseenOrderIdsSet = useMemo(() => new Set(unseenOrderIds), [unseenOrderIds]);
+  const unseenOrders = useMemo(
+    () => orders.filter((o) => unseenOrderIdsSet.has(o.id)),
+    [orders, unseenOrderIdsSet]
+  );
+
   const readyToCompleteOrders = orders.filter(
     (o) =>
       Boolean(o.providerOrderId) &&
@@ -448,6 +543,73 @@ export const OrderManagementPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Live Incoming New-Order Notification Alert Banner */}
+      {unseenOrders.length > 0 && (
+        <div className="rounded-2xl p-[1.5px] bg-gradient-to-r from-emerald-400/70 via-cyan-400/70 to-indigo-500/70 shadow-lg shadow-emerald-500/15">
+          <div className="rounded-[14.5px] bg-gradient-to-r from-slate-900 via-[#0c1a2e] to-slate-900 px-4 py-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center text-slate-950 shadow-md shrink-0">
+                  <BellRing className="w-4 h-4 animate-bounce" />
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-extrabold text-emerald-300 flex items-center gap-2">
+                    <span>
+                      {unseenOrders.length} Naya Order Aaya Hai!
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-[10px] text-emerald-200 uppercase tracking-wider">
+                      New Alert
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    New customer order(s) waiting for your review or API dispatch.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleMarkOrderSeen(unseenOrderIds)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+              >
+                <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Mark Alerts Read</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {unseenOrders.slice(0, 3).map((ord) => (
+                <div
+                  key={ord.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/75 border border-emerald-500/25"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-white">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                      <span className="truncate">{ord.orderId || ord.id}</span>
+                      <span className="text-amber-300">{formatCurrency(ord.totalAmount, 'INR')}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 truncate">{ord.serviceName}</div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {ord.userEmail || ord.userId.slice(0, 14)} • Qty {ord.quantity.toLocaleString()}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedOrder(ord);
+                      handleMarkOrderSeen([ord.id]);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition-all cursor-pointer shrink-0"
+                  >
+                    Inspect
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Ready-to-Complete API Banner */}
       {readyToCompleteOrders.length > 0 && (
@@ -545,17 +707,28 @@ export const OrderManagementPage: React.FC = () => {
                     o.status !== 'Failed' &&
                     o.status !== 'Refunded';
 
+                  const isUnseen = unseenOrderIdsSet.has(o.id);
+
                   return (
                     <tr
                       key={o.id}
                       className={`transition-colors ${
-                        readyToMarkComplete
+                        isUnseen
+                          ? 'bg-emerald-500/[0.11] hover:bg-emerald-500/[0.16] ring-1 ring-inset ring-emerald-400/35'
+                          : readyToMarkComplete
                           ? 'bg-emerald-500/[0.05] hover:bg-emerald-500/[0.09]'
                           : 'hover:bg-slate-800/40'
                       }`}
                     >
                       <td className="px-5 py-3.5 font-mono text-xs font-bold text-white whitespace-nowrap">
-                        <div>{o.orderId || o.id}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span>{o.orderId || o.id}</span>
+                          {isUnseen && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 text-[9px] font-extrabold uppercase tracking-wider animate-pulse">
+                              NEW
+                            </span>
+                          )}
+                        </div>
                         <span
                           className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                             info.isS2
@@ -651,7 +824,12 @@ export const OrderManagementPage: React.FC = () => {
                             </button>
                           )}
                           <button
-                            onClick={() => setSelectedOrder(o)}
+                            onClick={() => {
+                              setSelectedOrder(o);
+                              if (isUnseen) {
+                                handleMarkOrderSeen([o.id]);
+                              }
+                            }}
                             className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 transition-all cursor-pointer inline-flex items-center gap-1"
                           >
                             <Eye className="w-3.5 h-3.5" />

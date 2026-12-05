@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -24,8 +24,17 @@ import {
   ExternalLink,
   ChevronRight,
   Smartphone,
+  Sparkles,
+  ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../lib/supabase';
+import { formatCurrency } from '../../lib/formatters';
+import {
+  ADMIN_ORDERS_ALERT_EVENT,
+  getUnseenOrderIds,
+  playNewOrderChime,
+} from '../../lib/adminOrderAlerts';
 
 const ADMIN_NAV_ITEMS = [
   { label: 'Overview', to: '/admin', icon: LayoutDashboard, end: true },
@@ -52,6 +61,87 @@ export const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [unseenOrderCount, setUnseenOrderCount] = useState(0);
+  const [liveOrderAlert, setLiveOrderAlert] = useState<{
+    id: string;
+    serviceName: string;
+    totalAmount: number;
+  } | null>(null);
+
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const latestOrdersSnapshotRef = useRef<
+    Array<{ id: string; serviceName: string; totalAmount: number; status?: string; createdAt?: string }>
+  >([]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshAlertCountFromSnapshot = () => {
+      const list = latestOrdersSnapshotRef.current;
+      const unseenIds = getUnseenOrderIds(list);
+      if (!cancelled) {
+        setUnseenOrderCount(unseenIds.length);
+      }
+    };
+
+    const pollRecentOrders = async () => {
+      try {
+        const { data } = await supabase
+          .from('orders')
+          .select('id,service_name,total_amount,status,created_at')
+          .order('created_at', { ascending: false })
+          .limit(25);
+        if (cancelled || !Array.isArray(data)) return;
+
+        const mapped = data.map((row: any) => ({
+          id: String(row.id),
+          serviceName: String(row.service_name || 'New Service Order'),
+          totalAmount: Number(row.total_amount || 0),
+          status: row.status ? String(row.status) : undefined,
+          createdAt: row.created_at ? String(row.created_at) : undefined,
+        }));
+
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(mapped.map((o) => o.id));
+        } else {
+          const newArrivals = mapped.filter((o) => !knownOrderIdsRef.current!.has(o.id));
+          if (newArrivals.length > 0) {
+            for (const o of newArrivals) {
+              knownOrderIdsRef.current!.add(o.id);
+            }
+            const newest = newArrivals[0];
+            setLiveOrderAlert({
+              id: newest.id,
+              serviceName: newest.serviceName,
+              totalAmount: newest.totalAmount,
+            });
+            playNewOrderChime();
+          }
+        }
+
+        latestOrdersSnapshotRef.current = mapped;
+        refreshAlertCountFromSnapshot();
+      } catch {
+        // ignore transient poll error
+      }
+    };
+
+    void pollRecentOrders();
+    const interval = window.setInterval(() => {
+      void pollRecentOrders();
+    }, 12000);
+
+    const handleSyncEvent = () => {
+      refreshAlertCountFromSnapshot();
+    };
+    window.addEventListener(ADMIN_ORDERS_ALERT_EVENT, handleSyncEvent);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener(ADMIN_ORDERS_ALERT_EVENT, handleSyncEvent);
+    };
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -70,6 +160,7 @@ export const AdminLayout: React.FC = () => {
     <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto scrollbar-thin">
       {ADMIN_NAV_ITEMS.map((item) => {
         const Icon = item.icon;
+        const isOrderMgmt = item.to === '/admin/orders';
         return (
           <NavLink
             key={item.to}
@@ -86,11 +177,15 @@ export const AdminLayout: React.FC = () => {
           >
             <Icon className="w-4 h-4 flex-shrink-0" />
             <span className="flex-1 truncate">{item.label}</span>
-            {item.badge && (
+            {isOrderMgmt && unseenOrderCount > 0 ? (
+              <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-extrabold shadow-sm shadow-emerald-500/30 animate-pulse">
+                {unseenOrderCount} New
+              </span>
+            ) : item.badge ? (
               <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold uppercase tracking-wider">
                 {item.badge}
               </span>
-            )}
+            ) : null}
             <ChevronRight className="w-3 h-3 opacity-0 group-hover:opacity-50 transition-opacity flex-shrink-0" />
           </NavLink>
         );
@@ -235,6 +330,20 @@ export const AdminLayout: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            {unseenOrderCount > 0 && (
+              <Link
+                to="/admin/orders"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500/20 via-cyan-500/20 to-indigo-500/20 border border-emerald-400/50 text-emerald-200 hover:brightness-110 text-xs font-bold shadow-sm shadow-emerald-500/20 transition-all"
+              >
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                </span>
+                <span>
+                  {unseenOrderCount} New Order{unseenOrderCount > 1 ? 's' : ''}
+                </span>
+              </Link>
+            )}
             <Link
               to="/admin/notifications"
               className="p-2 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
@@ -244,6 +353,48 @@ export const AdminLayout: React.FC = () => {
             </Link>
           </div>
         </header>
+
+        {/* Live Floating New-Order Alert Popup across Admin Panel */}
+        {liveOrderAlert && location.pathname !== '/admin/orders' && (
+          <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-50 sm:w-96 rounded-2xl p-[1.5px] bg-gradient-to-r from-emerald-400 via-cyan-400 to-indigo-500 shadow-2xl shadow-emerald-500/30 animate-slide-in-right">
+            <div className="rounded-[14.5px] bg-slate-950/95 backdrop-blur-xl p-4 flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 flex items-center justify-center shrink-0 text-slate-950 shadow-md">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-emerald-300 uppercase tracking-wider">
+                    New Order Arrived!
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLiveOrderAlert(null)}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                    aria-label="Dismiss new order alert"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="text-xs font-semibold text-white truncate mt-0.5">
+                  {liveOrderAlert.serviceName}
+                </p>
+                <div className="flex items-center justify-between gap-2 mt-2">
+                  <span className="text-[11px] font-mono text-amber-300 font-bold">
+                    {liveOrderAlert.id} • {formatCurrency(liveOrderAlert.totalAmount)}
+                  </span>
+                  <Link
+                    to="/admin/orders"
+                    onClick={() => setLiveOrderAlert(null)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition-all"
+                  >
+                    <span>Open Orders</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Page Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
