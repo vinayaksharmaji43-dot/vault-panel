@@ -18,7 +18,6 @@ import {
   Settings,
   ScrollText,
   LogOut,
-  Shield,
   Menu,
   X,
   ExternalLink,
@@ -27,6 +26,7 @@ import {
   Sparkles,
   ArrowRight,
 } from 'lucide-react';
+import { VaultBrandIcon } from '../VaultBrandIcon';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/formatters';
@@ -200,11 +200,7 @@ export const AdminLayout: React.FC = () => {
         {/* Brand */}
         <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80">
           <Link to="/admin" className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-600 via-orange-500 to-rose-500 p-0.5 shadow-md shadow-amber-500/20">
-              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                <Shield className="w-4 h-4 text-amber-400" />
-              </div>
-            </div>
+            <VaultBrandIcon className="w-9 h-9 border-amber-400/50 shadow-amber-500/20" />
             <div>
               <span className="text-base font-extrabold tracking-tight text-white">
                 VAULT <span className="text-amber-400">PANEL</span>
@@ -281,7 +277,7 @@ export const AdminLayout: React.FC = () => {
           <aside className="relative w-72 max-w-[85vw] bg-slate-950 border-r border-slate-800 flex flex-col h-full z-10">
             <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80">
               <div className="flex items-center gap-2.5">
-                <Shield className="w-5 h-5 text-amber-400" />
+                <VaultBrandIcon className="w-8 h-8 border-amber-400/50" />
                 <span className="text-base font-extrabold text-white">
                   VAULT <span className="text-amber-400">PANEL</span>
                 </span>

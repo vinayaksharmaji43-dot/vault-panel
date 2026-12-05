@@ -1,8 +1,6 @@
 import React from 'react';
-import { 
-  Shield, 
-  ArrowUp, 
-} from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
+import { VaultBrandIcon } from './VaultBrandIcon';
 
 interface FooterProps {
   onOpenPrivacy: () => void;
@@ -31,11 +29,7 @@ export const Footer: React.FC<FooterProps> = ({
           {/* Brand Info (2 cols on lg) */}
           <div className="lg:col-span-2 space-y-4">
             <a href="#home" className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5">
-                <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                  <Shield className="w-4 h-4 text-cyan-400" />
-                </div>
-              </div>
+              <VaultBrandIcon className="w-9 h-9" />
               <span className="text-xl font-bold tracking-tight text-white">
                 Vault <span className="bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">Panel</span>
               </span>

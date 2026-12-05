@@ -36,8 +36,8 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
     {
       id: 'youtube',
       title: 'YouTube Services',
-      description: 'High-retention views, channel subscribers, watch hours, and organic engagement packages.',
-      tags: ['High-Retention Views', 'Subscribers', 'Watch Time', 'Likes'],
+      description: 'High-retention views, subscribers, watch hours & likes.',
+      tags: ['Retention Views', 'Subscribers', 'Watch Time'],
       icon: <YoutubeIcon className="w-6 h-6" />,
       topAccent: 'from-red-500 via-rose-500 to-transparent',
       hoverClass: 'hover:border-red-500/40 hover:shadow-red-500/10',
@@ -46,8 +46,8 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
     {
       id: 'instagram',
       title: 'Instagram Services',
-      description: 'Targeted followers, viral reel views, instant likes, and profile reach enhancement.',
-      tags: ['Active Followers', 'Reel Views', 'Instant Likes', 'Reach'],
+      description: 'Real followers, viral reel views, instant likes & reach.',
+      tags: ['Followers', 'Reel Views', 'Instant Likes'],
       icon: <InstagramIcon className="w-6 h-6" />,
       topAccent: 'from-pink-500 via-fuchsia-500 to-transparent',
       hoverClass: 'hover:border-pink-500/40 hover:shadow-pink-500/10',
@@ -56,8 +56,8 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
     {
       id: 'telegram',
       title: 'Telegram Services',
-      description: 'Real channel members, automated post views, emoji reactions, and supergroup growth.',
-      tags: ['Channel Members', 'Post Views', 'Reactions', 'Group Growth'],
+      description: 'Channel members, post views, reactions & group growth.',
+      tags: ['Members', 'Post Views', 'Reactions'],
       icon: <Send className="w-6 h-6 text-sky-400" />,
       topAccent: 'from-sky-400 via-cyan-500 to-transparent',
       hoverClass: 'hover:border-sky-500/40 hover:shadow-sky-500/10',
@@ -65,41 +65,39 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
     },
     {
       id: 'other',
-      title: 'Other Digital Services',
-      description: 'Geo-targeted website traffic, Discord community boosts, and custom digital solutions.',
-      tags: ['Website Traffic', 'Discord Boosts', 'SEO Signals', 'Custom'],
-      icon: <Globe className="w-6 h-6 text-indigo-400" />,
-      topAccent: 'from-indigo-500 via-violet-500 to-transparent',
-      hoverClass: 'hover:border-indigo-500/40 hover:shadow-indigo-500/10',
-      iconBg: 'bg-indigo-500/10 border-indigo-500/25',
+      title: 'APPs OTP & More',
+      description: 'Instant OTP virtual numbers (190+ countries) & auto refunds.',
+      tags: ['Live SMS OTP', 'Auto Refund', 'Discord & SEO'],
+      icon: <Globe className="w-6 h-6 text-emerald-400" />,
+      topAccent: 'from-emerald-400 via-cyan-400 to-transparent',
+      hoverClass: 'hover:border-emerald-500/40 hover:shadow-emerald-500/10',
+      iconBg: 'bg-emerald-500/10 border-emerald-500/25',
     },
   ];
 
   return (
-    <section id="services" className="py-24 relative overflow-hidden bg-slate-950">
+    <section id="services" className="py-14 sm:py-16 relative overflow-hidden bg-slate-950">
       {/* Background Accent */}
       <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-full max-w-6xl h-80 bg-cyan-600/5 rounded-full blur-3xl pointer-events-none" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-14">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-indigo-400 mb-4">
+        <div className="text-center max-w-3xl mx-auto mb-10">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-indigo-400 mb-3">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Service Categories Preview</span>
+            <span>Service Categories</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-[-0.02em]">
-            Comprehensive Digital Service Categories
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-[-0.02em]">
+            Everything You Need to Grow
           </h2>
-          <p className="mt-4 text-base sm:text-lg text-slate-300">
-            Explore our core service categories across leading digital platforms. Sign in to unlock the full service catalog.
+          <p className="mt-3 text-sm sm:text-base text-slate-300">
+            SMM packages and instant APPs OTP numbers ready in one clean dashboard.
           </p>
 
-          {/* Phase 1 Notice Box */}
-          <div className="mt-6 inline-flex items-center gap-2.5 px-4 py-2 rounded-xl bg-slate-900/90 border border-indigo-500/30 text-xs text-indigo-300 max-w-xl text-left">
-            <Info className="w-4 h-4 text-cyan-400 flex-shrink-0" />
-            <span>
-              <strong>Category Previews Only:</strong> Full service lists, live pricing, and order placement will be available inside your dashboard after login.
-            </span>
+          {/* Compact Notice Box */}
+          <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/90 border border-indigo-500/30 text-xs text-indigo-300 max-w-xl text-left">
+            <Info className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+            <span>Sign in to unlock live prices, countries, and instant ordering.</span>
           </div>
         </div>
 

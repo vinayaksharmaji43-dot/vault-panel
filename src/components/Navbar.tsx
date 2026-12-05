@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Menu, X, Shield, ArrowRight, LogIn, Sparkles, LogOut, ShieldAlert } from 'lucide-react';
+import { Menu, X, ArrowRight, LogIn, Sparkles, LogOut, ShieldAlert } from 'lucide-react';
 import type { User } from '../lib/firebase';
+import { VaultBrandIcon } from './VaultBrandIcon';
 
 interface NavbarProps {
   onOpenLogin: () => void;
@@ -73,11 +74,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             to="/"
             className="flex items-center gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-lg"
           >
-            <div className="relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 shadow-md shadow-indigo-500/20 group-hover:shadow-indigo-500/40 transition-shadow duration-300">
-              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                <Shield className="w-5 h-5 text-cyan-400 transition-transform group-hover:scale-110 duration-200" />
-              </div>
-            </div>
+            <VaultBrandIcon
+              className="w-10 h-10 group-hover:border-cyan-300/70 transition-all duration-300"
+              imageClassName="transition-transform group-hover:scale-[1.58] duration-200"
+            />
             <div className="flex flex-col">
               <span className="text-xl font-bold tracking-tight text-white flex items-center gap-1.5">
                 Vault <span className="bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">Panel</span>

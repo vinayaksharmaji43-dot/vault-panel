@@ -106,26 +106,26 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
   ];
 
   return (
-    <section id="features" className="py-24 relative overflow-hidden bg-slate-950">
+    <section id="features" className="py-14 sm:py-16 relative overflow-hidden bg-slate-950">
       {/* Decorative Glow */}
       <div className="absolute top-1/2 left-0 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none -z-10" />
       <div className="absolute bottom-0 right-0 w-96 h-96 bg-cyan-600/10 rounded-full blur-3xl pointer-events-none -z-10" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-16">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-indigo-400 mb-4">
+        <div className="text-center max-w-3xl mx-auto mb-10">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-indigo-400 mb-3">
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Built For Precision &amp; Scale</span>
+            <span>Built For Speed &amp; Trust</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-[-0.02em]">
-            Designed to Make Digital Services <br className="hidden sm:block" />
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-[-0.02em]">
+            Fast, Secure &amp;{' '}
             <span className="bg-gradient-to-r from-indigo-400 via-sky-400 to-cyan-300 bg-clip-text text-transparent">
-              Effortless &amp; Reliable
+              Effortless Delivery
             </span>
           </h2>
-          <p className="mt-4 text-base sm:text-lg text-slate-300">
-            Vault Panel eliminates tedious friction with enterprise-grade stability, lightning speed, and clear tracking.
+          <p className="mt-3 text-sm sm:text-base text-slate-300">
+            Simple ordering, automated wallet protection, and live progress tracking.
           </p>
         </div>
 

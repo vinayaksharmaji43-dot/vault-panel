@@ -65,23 +65,23 @@ export const HowItWorks: React.FC<HowItWorksProps> = ({ onStartStep }) => {
   ];
 
   return (
-    <section id="how-it-works" className="py-24 relative overflow-hidden bg-slate-900/40 border-y border-slate-800/80">
+    <section id="how-it-works" className="py-14 sm:py-16 relative overflow-hidden bg-slate-900/40 border-y border-slate-800/80">
       {/* Background Gradients */}
       <div className="absolute inset-0 bg-grid-pattern opacity-50" />
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-5xl h-96 bg-indigo-600/5 rounded-full blur-3xl pointer-events-none" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-16">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-cyan-400 mb-4">
+        <div className="text-center max-w-3xl mx-auto mb-10">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-cyan-400 mb-3">
             <Zap className="w-3.5 h-3.5" />
-            <span>Smooth 3-Step Workflow</span>
+            <span>3-Step Workflow</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
+          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
             How Vault Panel Works
           </h2>
-          <p className="mt-4 text-base sm:text-lg text-slate-300">
-            Getting started takes under two minutes. Follow three straightforward steps from sign-in to completed delivery.
+          <p className="mt-3 text-sm sm:text-base text-slate-300">
+            Sign in, add funds via UPI, and start ordering in under two minutes.
           </p>
         </div>
 

@@ -13,6 +13,8 @@ import {
   ListChecks
 } from 'lucide-react';
 
+import { VaultBrandIcon } from './VaultBrandIcon';
+
 interface HeroProps {
   onOpenLogin: () => void;
   onOpenRegister?: () => void;
@@ -25,7 +27,7 @@ export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExplo
   const [activeTab, setActiveTab] = useState<PreviewTab>('orders');
 
   return (
-    <section id="home" className="relative pt-32 pb-20 lg:pt-40 lg:pb-32 overflow-hidden bg-grid-pattern">
+    <section id="home" className="relative pt-28 pb-16 lg:pt-36 lg:pb-24 overflow-hidden bg-grid-pattern">
       {/* Multi-layered Aurora Background Glows */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[700px] radial-glow pointer-events-none -z-10" />
       <div className="absolute top-20 left-1/4 w-96 h-96 bg-indigo-600/20 rounded-full blur-[110px] pointer-events-none -z-10 animate-aurora" />
@@ -33,14 +35,14 @@ export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExplo
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col items-center text-center max-w-4xl mx-auto">
-          {/* Animated Tagline Badge */}
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/90 border border-indigo-500/30 text-xs font-semibold text-cyan-300 mb-8 shadow-lg shadow-indigo-500/10 backdrop-blur-md">
+          {/* Animated Logo Crest + Tagline Badge */}
+          <div className="inline-flex items-center gap-2.5 pl-2 pr-4 py-1.5 rounded-full bg-slate-900/90 border border-indigo-500/35 text-xs font-semibold text-cyan-300 mb-6 shadow-lg shadow-indigo-500/15 backdrop-blur-md">
+            <VaultBrandIcon className="w-6 h-6 rounded-full" />
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-400" />
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
             </span>
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Next-Generation Digital Services Infrastructure</span>
+            <span>APPs OTP + SMM Growth Platform</span>
           </div>
 
           {/* Main Heading */}
@@ -55,8 +57,8 @@ export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExplo
           </h1>
 
           {/* Subtitle */}
-          <p className="mt-6 text-lg sm:text-xl text-slate-300/90 max-w-2xl font-normal leading-relaxed">
-            Manage your digital services with a simple, secure and powerful platform.
+          <p className="mt-5 text-base sm:text-xl text-slate-300/90 max-w-2xl font-normal leading-relaxed">
+            Fast SMM growth, live APPs OTP numbers &amp; instant UPI wallet — automated 24/7.
           </p>
 
           {/* Action Buttons */}

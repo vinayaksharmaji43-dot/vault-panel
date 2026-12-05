@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { Hero } from '../components/Hero';
 import { StatsBanner } from '../components/StatsBanner';
+import { LatestUpdatesSection } from '../components/LatestUpdatesSection';
 import { Features } from '../components/Features';
 import { HowItWorks } from '../components/HowItWorks';
 import { ServicesPreview } from '../components/ServicesPreview';
@@ -137,6 +138,9 @@ export const PublicOverviewPage: React.FC = () => {
 
         {/* Stats Strip */}
         <StatsBanner />
+
+        {/* Latest Platform Updates & Visual Showcase */}
+        <LatestUpdatesSection onOpenGetStarted={handleOpenGetStarted} />
 
         {/* Features Section (3 main cards) */}
         <Features onLearnMore={handleExploreHowItWorks} />

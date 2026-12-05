@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X,
-  Shield,
   CheckCircle2,
   ArrowRight,
   AlertCircle,
@@ -12,6 +11,7 @@ import {
   UserPlus,
   LogIn,
 } from 'lucide-react';
+import { VaultBrandIcon } from './VaultBrandIcon';
 import {
   signInWithGoogle,
   signInWithGoogleRedirect,
@@ -212,11 +212,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {/* Header */}
         <div className="text-center mb-5">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 p-0.5 mb-3 shadow-lg shadow-indigo-600/30">
-            <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-              <Shield className="w-6 h-6 text-cyan-400" />
-            </div>
-          </div>
+          <VaultBrandIcon className="w-14 h-14 mx-auto mb-3 shadow-lg shadow-cyan-500/25" />
           <h3 className="text-2xl font-bold text-white">
             {currentUser
               ? 'Signed In to Vault Panel'

@@ -23,6 +23,7 @@ import {
 import { AnnouncementTopSlider } from '../AnnouncementTopSlider';
 import { AnnouncementPopupModal } from '../AnnouncementPopupModal';
 import { TelegramChannelPopupModal } from '../TelegramChannelPopupModal';
+import { VaultBrandIcon } from '../VaultBrandIcon';
 import { NotificationCenter } from './NotificationCenter';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { MobileBottomNav } from './MobileBottomNav';
@@ -438,11 +439,7 @@ export const DashboardLayout: React.FC = () => {
               sidebarCollapsed ? 'mx-auto' : ''
             }`}
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-cyan-400 p-0.5 shadow-md shadow-blue-500/25 shrink-0">
-              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                <Shield className="w-4 h-4 text-cyan-400" />
-              </div>
-            </div>
+            <VaultBrandIcon className="w-9 h-9" />
             {!sidebarCollapsed && (
               <div className="min-w-0">
                 <span className="text-base font-extrabold tracking-tight text-white block truncate">
@@ -547,12 +544,10 @@ export const DashboardLayout: React.FC = () => {
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <Link
               to="/dashboard"
-              className="lg:hidden w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-cyan-400 p-0.5 shadow-md shadow-blue-500/20 shrink-0"
+              className="lg:hidden shrink-0"
               aria-label="Vault Panel Home"
             >
-              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                <Shield className="w-4 h-4 text-cyan-400" />
-              </div>
+              <VaultBrandIcon className="w-8 h-8" />
             </Link>
             <h1 className="text-base sm:text-xl font-bold text-white truncate">
               {currentNav.label}
