@@ -736,20 +736,32 @@ export async function buyOtpNumber(
       maxPrice,
     });
 
-    if (json && (json.status === 'OK' || json.activationId || json.id || json.phoneNumber || json.phone)) {
-      activationId = String(json.activationId || json.id || json.order_id || '').trim();
-      phoneNumber = String(json.phoneNumber || json.phone || json.number || '').trim();
+    if (
+      json &&
+      (json.status === 'OK' ||
+        json.activation_id ||
+        json.activationId ||
+        json.id ||
+        json.phone_number ||
+        json.phoneNumber ||
+        json.phone)
+    ) {
+      activationId = String(
+        json.activation_id ?? json.activationId ?? json.id ?? json.order_id ?? ''
+      ).trim();
+      phoneNumber = String(
+        json.phone_number ?? json.phoneNumber ?? json.phone ?? json.number ?? ''
+      ).trim();
+      const rawLock =
+        json.cancel_lock ??
+        json.cancelLock ??
+        json.cancel_lock_seconds ??
+        json.can_cancel_in;
       cancelLockSeconds =
-        Number(
-          json.cancel_lock ??
-            json.cancelLock ??
-            json.cancel_lock_seconds ??
-            json.can_cancel_in ??
-            0
-        ) || 0;
+        rawLock !== undefined && rawLock !== null ? Number(rawLock) || 0 : 0;
       expiresIn = Number(json.expires_in ?? json.expiresIn ?? expiresIn) || 1200;
-      if (Number(json.cost || 0) > 0) {
-        actualProviderCost = round2(Number(json.cost));
+      if (Number(json.cost ?? json.price ?? 0) > 0) {
+        actualProviderCost = round2(Number(json.cost ?? json.price));
       }
     } else if (rawText.startsWith('ACCESS_NUMBER:')) {
       const parts = rawText.split(':');
@@ -930,8 +942,44 @@ export async function checkOtpOrderStatus(
     await updateOtpOrderTransactionStatus(env, nextOrder.id, 'Completed');
   } else if (jsonStatus === 'cancelled' || rawText === 'STATUS_CANCEL') {
     nextOrder.status = 'cancelled';
-  } else if (jsonStatus === 'expired' || isNoActivation || Date.now() > Date.parse(order.expiresAt)) {
-    nextOrder.status = isNoActivation ? 'cancelled' : 'expired';
+  } else if (jsonStatus === 'expired' || Date.now() > Date.parse(order.expiresAt)) {
+    nextOrder.status = 'expired';
+  } else if (isNoActivation) {
+    // Double-check via getOrders before cancelling in case activation_id vs order_id differed or propagation lagged
+    try {
+      const ordersRes = await callSastaSms(env, 'getOrders');
+      const list = Array.isArray(ordersRes.json?.orders) ? ordersRes.json.orders : [];
+      const match = list.find(
+        (o: any) =>
+          String(o.activation_id || '') === String(order.activationId) ||
+          String(o.order_id || '') === String(order.activationId) ||
+          (String(o.phone_number || o.number || '') === String(order.phoneNumber) &&
+            o.service_code === order.serviceCode)
+      );
+      if (match) {
+        if (match.activation_id) {
+          nextOrder.activationId = String(match.activation_id).trim();
+        }
+        const mStatus = String(match.status || '').toLowerCase();
+        const mCode = match.code || match.sms_code;
+        if (mCode) {
+          nextOrder.status = 'received';
+          nextOrder.smsCode = String(mCode).trim();
+          nextOrder.smsText = match.text ? String(match.text).trim() : `OTP Code: ${mCode}`;
+          await updateOtpOrderTransactionStatus(env, nextOrder.id, 'Completed');
+        } else if (mStatus === 'cancelled') {
+          nextOrder.status = 'cancelled';
+        } else if (mStatus === 'expired') {
+          nextOrder.status = 'expired';
+        }
+      } else if (Date.now() - Date.parse(order.createdAt) > 30_000) {
+        nextOrder.status = 'cancelled';
+      }
+    } catch {
+      if (Date.now() - Date.parse(order.createdAt) > 30_000) {
+        nextOrder.status = 'cancelled';
+      }
+    }
   }
 
   // Auto-refund if cancelled or expired without receiving an SMS
@@ -1012,13 +1060,41 @@ export async function performOtpOrderAction(
     retry: '3',
   };
 
-  const { rawText, json } = await callSastaSms(env, 'setStatus', {
-    id: order.activationId,
+  let effectiveActivationId = order.activationId;
+  let { rawText, json } = await callSastaSms(env, 'setStatus', {
+    id: effectiveActivationId,
     status: statusCodeMap[action],
   });
 
-  const jsonStatus = String(json?.status || '').toUpperCase();
-  const errCode = String(json?.error || json?.message || rawText || '').toUpperCase();
+  let jsonStatus = String(json?.status || '').toUpperCase();
+  let errCode = String(json?.error || json?.message || rawText || '').toUpperCase();
+
+  if (errCode.includes('NO_ACTIVATION') || errCode.includes('ORDER NOT FOUND')) {
+    try {
+      const ordersRes = await callSastaSms(env, 'getOrders');
+      const list = Array.isArray(ordersRes.json?.orders) ? ordersRes.json.orders : [];
+      const match = list.find(
+        (o: any) =>
+          String(o.activation_id || '') === String(order.activationId) ||
+          String(o.order_id || '') === String(order.activationId) ||
+          (String(o.phone_number || o.number || '') === String(order.phoneNumber) &&
+            o.service_code === order.serviceCode)
+      );
+      if (match?.activation_id && String(match.activation_id) !== String(effectiveActivationId)) {
+        effectiveActivationId = String(match.activation_id).trim();
+        const retryRes = await callSastaSms(env, 'setStatus', {
+          id: effectiveActivationId,
+          status: statusCodeMap[action],
+        });
+        rawText = retryRes.rawText;
+        json = retryRes.json;
+        jsonStatus = String(json?.status || '').toUpperCase();
+        errCode = String(json?.error || json?.message || rawText || '').toUpperCase();
+      }
+    } catch {
+      // continue to normal handling below
+    }
+  }
 
   if (errCode.includes('EARLY_CANCEL_DENIED')) {
     const elapsedSec = Math.floor((Date.now() - Date.parse(order.createdAt)) / 1000);
@@ -1038,7 +1114,7 @@ export async function performOtpOrderAction(
   let treatNoActivationAsCancelled = false;
   if (action === 'cancel' && isNoActivation) {
     try {
-      const statusCheck = await callSastaSms(env, 'getStatus', { id: order.activationId });
+      const statusCheck = await callSastaSms(env, 'getStatus', { id: effectiveActivationId });
       const receivedCode =
         statusCheck.json?.code ||
         statusCheck.json?.sms?.code ||
@@ -1049,6 +1125,7 @@ export async function performOtpOrderAction(
         const nowIso = new Date().toISOString();
         const completedOrder: OtpOrderRecord = {
           ...order,
+          activationId: effectiveActivationId,
           status: 'received',
           smsCode: String(receivedCode).trim(),
           smsText: statusCheck.json?.sms?.text || statusCheck.json?.text || `OTP Code: ${receivedCode}`,
@@ -1086,7 +1163,11 @@ export async function performOtpOrderAction(
   }
 
   const nowIso = new Date().toISOString();
-  let nextOrder: OtpOrderRecord = { ...order, updatedAt: nowIso };
+  let nextOrder: OtpOrderRecord = {
+    ...order,
+    activationId: effectiveActivationId,
+    updatedAt: nowIso,
+  };
   let remainingBalance: number | undefined;
 
   if (action === 'cancel') {

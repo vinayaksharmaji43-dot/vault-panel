@@ -59,6 +59,7 @@ export const AppsOtpPage: React.FC = () => {
   const [countrySort, setCountrySort] = useState<'recommended' | 'cheapest' | 'stock'>('recommended');
   const [buying, setBuying] = useState(false);
   const checkoutBoxRef = useRef<HTMLDivElement>(null);
+  const topActiveSectionRef = useRef<HTMLDivElement>(null);
 
   // Order action / copy / cancel & live-OTP modal & timer states
   const [pollingId, setPollingId] = useState<string | null>(null);
@@ -384,57 +385,32 @@ export const AppsOtpPage: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-white flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-blue-600/25">
-              <Smartphone className="w-5 h-5 text-white" />
-            </span>
-            <span>APPs OTP</span>
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Instant virtual numbers for app OTP verification — automatic wallet refund if cancelled or expired without SMS.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Link
-            to="/dashboard/wallet?addFunds=true"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-blue-500/30 text-xs font-bold text-cyan-300 transition-colors"
-          >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>Add Funds</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => void loadInitial()}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Live Active Virtual Numbers */}
+    <div ref={topActiveSectionRef} className="space-y-6">
+      {/* Top Pinned Live Active OTP Cards (always visible right at the top when minimized) */}
       {activeOrders.length > 0 && (
         <div className="space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
-            <MessageSquareCode className="w-4 h-4" />
-            <span>Live Active Numbers ({activeOrders.length})</span>
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <MessageSquareCode className="w-4 h-4" />
+              <span>Live Active OTP ({activeOrders.length})</span>
+            </h3>
+            <span className="text-[11px] text-slate-400">Auto-checking SMS every 5s</span>
+          </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {activeOrders.map((ord) => {
               const expiryRemSec = getExpiryRemainingSec(ord);
               const lockRemSec = getCancelLockRemainingSec(ord);
+              const totalLock = Math.max(1, ord.cancelLockSeconds || 120);
+              const lockProgressPct =
+                lockRemSec > 0
+                  ? Math.min(100, Math.max(4, ((totalLock - lockRemSec) / totalLock) * 100))
+                  : 100;
               return (
               <div
                 key={ord.id}
-                className="p-5 rounded-2xl bg-gradient-to-br from-slate-900/95 via-blue-950/35 to-slate-900/95 border border-cyan-500/35 shadow-lg space-y-4"
+                className="p-5 rounded-2xl bg-gradient-to-br from-[#071631] via-slate-900/95 to-[#061224] border border-cyan-400/40 shadow-[0_14px_40px_-15px_rgba(6,182,212,0.35)] space-y-4"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -561,14 +537,22 @@ export const AppsOtpPage: React.FC = () => {
 
                 {/* SastaSMS-style Cancel Lock Progress Timer (shown while locked) */}
                 {ord.status === 'waiting' && lockRemSec > 0 && (
-                  <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 text-amber-200">
-                      <Timer className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span>Cancel &amp; Refund unlocks in</span>
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-amber-200 font-medium">
+                        <Timer className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>Cancel unlocks after timer</span>
+                      </div>
+                      <span className="font-mono font-extrabold text-amber-300 text-sm tracking-wider">
+                        {formatCountdown(lockRemSec)}
+                      </span>
                     </div>
-                    <span className="font-mono font-extrabold text-amber-300 text-sm tracking-wider">
-                      {formatCountdown(lockRemSec)}
-                    </span>
+                    <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-1000"
+                        style={{ width: `${lockProgressPct}%` }}
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -603,18 +587,18 @@ export const AppsOtpPage: React.FC = () => {
                     {ord.status === 'waiting' && (
                       <button
                         type="button"
-                        disabled={actioningId === ord.id}
+                        disabled={actioningId === ord.id || lockRemSec > 0}
                         onClick={() => setCancelModalOrderId(ord.id)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold cursor-pointer disabled:opacity-50 transition-all ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold transition-all ${
                           lockRemSec > 0
-                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300'
-                            : 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-300'
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-300/80 cursor-not-allowed'
+                            : 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-300 cursor-pointer'
                         }`}
                       >
                         {lockRemSec > 0 ? (
                           <>
                             <Timer className="w-3.5 h-3.5" />
-                            <span>Cancel ({formatCountdown(lockRemSec)})</span>
+                            <span>Cancel in {formatCountdown(lockRemSec)}</span>
                           </>
                         ) : (
                           <>
@@ -655,6 +639,40 @@ export const AppsOtpPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold text-white flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-blue-600/25">
+              <Smartphone className="w-5 h-5 text-white" />
+            </span>
+            <span>APPs OTP</span>
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            Instant virtual numbers for app OTP verification — automatic wallet refund if cancelled or expired without SMS.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Link
+            to="/dashboard/wallet?addFunds=true"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-blue-500/30 text-xs font-bold text-cyan-300 transition-colors"
+          >
+            <Wallet className="w-3.5 h-3.5" />
+            <span>Add Funds</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => void loadInitial()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
 
       {/* Selected App Checkout Panel */}
       {selectedService && (
@@ -1000,41 +1018,60 @@ export const AppsOtpPage: React.FC = () => {
         const ord = activeModalOrder;
         const expiryRemSec = getExpiryRemainingSec(ord);
         const lockRemSec = getCancelLockRemainingSec(ord);
+        const totalLock = Math.max(1, ord.cancelLockSeconds || 120);
+        const lockProgressPct =
+          lockRemSec > 0
+            ? Math.min(100, Math.max(4, ((totalLock - lockRemSec) / totalLock) * 100))
+            : 100;
         const cleanDigits = ord.phoneNumber.replace(/\D/g, '');
         const isIndian12 = ord.countryCode === '22' && cleanDigits.startsWith('91') && cleanDigits.length === 12;
 
+        const minimizePopupToTop = () => {
+          setActiveModalOrderId(null);
+          window.setTimeout(() => {
+            topActiveSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 60);
+        };
+
         return (
           <div
-            className="fixed inset-0 z-[94] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in"
-            onClick={() => setActiveModalOrderId(null)}
+            className="fixed inset-0 z-[94] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in"
+            onClick={minimizePopupToTop}
             role="dialog"
             aria-modal="true"
             aria-labelledby="vp-otp-live-title"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-lg rounded-3xl overflow-hidden bg-gradient-to-br from-slate-950 via-[#071631] to-slate-950 border border-cyan-400/35 shadow-[0_24px_70px_-15px_rgba(6,182,212,0.45)] animate-modal-in"
+              className="relative w-full max-w-lg rounded-3xl overflow-hidden bg-gradient-to-br from-[#060f26] via-[#091c3e] to-[#040b1a] border border-cyan-400/40 shadow-[0_28px_80px_-15px_rgba(6,182,212,0.5)] animate-modal-in"
             >
+              {/* Ambient Glows */}
+              <div className="pointer-events-none absolute -top-24 -right-24 w-60 h-60 rounded-full bg-cyan-500/20 blur-3xl" />
+              <div className="pointer-events-none absolute -bottom-24 -left-24 w-60 h-60 rounded-full bg-blue-600/20 blur-3xl" />
+
               <div className="h-1.5 w-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" />
 
               <button
                 type="button"
-                onClick={() => setActiveModalOrderId(null)}
-                aria-label="Close OTP popup"
-                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white cursor-pointer"
+                onClick={minimizePopupToTop}
+                aria-label="Minimize OTP popup"
+                className="absolute top-4 right-4 z-10 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
 
-              <div className="p-6 space-y-5">
+              <div className="relative p-6 space-y-5">
                 {/* Header */}
                 <div className="flex items-start justify-between gap-3 pr-9">
                   <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-                      {ord.countryFlag} {ord.serviceName} • {ord.countryName}
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-extrabold uppercase tracking-wider text-cyan-200">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>
+                        {ord.countryFlag} {ord.serviceName} • {ord.countryName}
+                      </span>
                     </div>
-                    <h3 id="vp-otp-live-title" className="text-lg font-extrabold text-white mt-0.5">
-                      Virtual Number Ready
+                    <h3 id="vp-otp-live-title" className="text-xl font-extrabold text-white mt-1.5 tracking-tight">
+                      {ord.smsCode ? 'OTP Verification Received!' : 'Virtual Number Ready'}
                     </h3>
                   </div>
 
@@ -1048,7 +1085,7 @@ export const AppsOtpPage: React.FC = () => {
                     >
                       {ord.status === 'received' ? 'OTP Received' : 'Waiting SMS...'}
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] font-bold text-cyan-300">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-950/90 border border-slate-700/80 font-mono text-[11px] font-bold text-cyan-300">
                       <Timer className="w-3 h-3 text-cyan-400" />
                       <span>{formatCountdown(expiryRemSec)}</span>
                     </span>
@@ -1056,13 +1093,16 @@ export const AppsOtpPage: React.FC = () => {
                 </div>
 
                 {/* Big Phone Number Box + Copy Buttons */}
-                <div className="p-4 rounded-2xl bg-slate-900/90 border border-blue-500/30 space-y-3">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Tap to Copy Virtual Number
+                <div className="p-4 rounded-2xl bg-slate-900/90 border border-blue-400/35 shadow-inner space-y-3">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <span>Virtual Phone Number</span>
+                    <span className="text-cyan-300">Paid {formatCurrency(ord.sellingPrice, 'INR')}</span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Phone className="w-5 h-5 text-cyan-400 shrink-0" />
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center shrink-0">
+                        <Phone className="w-4 h-4 text-cyan-300" />
+                      </div>
                       <span className="text-2xl font-mono font-extrabold text-white tracking-wide select-all">
                         +{ord.phoneNumber.replace(/^\+/, '')}
                       </span>
@@ -1078,16 +1118,16 @@ export const AppsOtpPage: React.FC = () => {
                             'Phone number'
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600/25 hover:bg-blue-600/40 border border-blue-400/40 text-xs font-bold text-white cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600/80 to-indigo-600/80 hover:brightness-110 border border-blue-400/40 text-xs font-bold text-white cursor-pointer shadow-md shadow-blue-600/20"
                       >
                         {copiedKey === `modal-ph-${ord.id}` ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <Check className="w-3.5 h-3.5 text-emerald-300" />
                             <span>Copied!</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="w-3.5 h-3.5 text-cyan-300" />
+                            <Copy className="w-3.5 h-3.5 text-cyan-200" />
                             <span>Copy Number</span>
                           </>
                         )}
@@ -1105,7 +1145,7 @@ export const AppsOtpPage: React.FC = () => {
                           }
                           className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-cyan-300 cursor-pointer"
                         >
-                          {copiedKey === `modal-ph10-${ord.id}` ? 'Copied!' : 'Copy 10-Digit'}
+                          {copiedKey === `modal-ph10-${ord.id}` ? 'Copied!' : '10-Digit'}
                         </button>
                       )}
                     </div>
@@ -1113,26 +1153,32 @@ export const AppsOtpPage: React.FC = () => {
                 </div>
 
                 {/* Live OTP Code Box + Copy OTP */}
-                <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3">
+                <div
+                  className={`p-4 rounded-2xl border flex items-center justify-between gap-3 transition-all ${
+                    ord.smsCode
+                      ? 'bg-emerald-950/35 border-emerald-400/45 shadow-lg shadow-emerald-500/15'
+                      : 'bg-slate-950/90 border-slate-800'
+                  }`}
+                >
                   <div className="min-w-0">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                       OTP Verification Code
                     </div>
                     {ord.smsCode ? (
                       <div className="mt-1">
-                        <div className="text-3xl font-mono font-extrabold text-emerald-400 tracking-widest select-all">
+                        <div className="text-3xl font-mono font-extrabold text-emerald-300 tracking-widest select-all">
                           {ord.smsCode}
                         </div>
                         {ord.smsText && (
-                          <div className="text-xs text-slate-300 mt-1.5 break-words">
+                          <div className="text-xs text-slate-200 mt-1.5 break-words">
                             {ord.smsText}
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="flex items-center gap-2 text-xs text-slate-300 mt-1.5">
+                      <div className="flex items-center gap-2.5 text-xs text-slate-300 mt-1.5">
                         <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
-                        <span>Auto-checking every 5s for incoming SMS...</span>
+                        <span>Listening for incoming SMS (auto-check every 5s)...</span>
                       </div>
                     )}
                   </div>
@@ -1143,7 +1189,7 @@ export const AppsOtpPage: React.FC = () => {
                       onClick={() =>
                         void handleCopy(ord.smsCode!, `modal-otp-${ord.id}`, 'OTP code')
                       }
-                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-600/25 cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-600/30 cursor-pointer shrink-0"
                     >
                       {copiedKey === `modal-otp-${ord.id}` ? (
                         <>
@@ -1160,27 +1206,35 @@ export const AppsOtpPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* SastaSMS-style Cancel Lock Timer Banner */}
+                {/* SastaSMS-style Cancel Lock Timer Banner with Animated Progress Bar */}
                 {ord.status === 'waiting' && lockRemSec > 0 && (
-                  <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs">
-                    <span className="text-amber-200 flex items-center gap-2">
-                      <Timer className="w-4 h-4 text-amber-400" />
-                      <span>Cancel &amp; Refund unlocks in</span>
-                    </span>
-                    <span className="font-mono font-extrabold text-amber-300 text-sm">
-                      {formatCountdown(lockRemSec)}
-                    </span>
+                  <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/35 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-amber-200 flex items-center gap-2 font-semibold">
+                        <Timer className="w-4 h-4 text-amber-400" />
+                        <span>Cancel &amp; Refund unlocks in</span>
+                      </span>
+                      <span className="font-mono font-extrabold text-amber-300 text-sm tracking-wider">
+                        {formatCountdown(lockRemSec)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-1000"
+                        style={{ width: `${lockProgressPct}%` }}
+                      />
+                    </div>
                   </div>
                 )}
 
                 {/* Modal Action Buttons */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs">
                   <button
                     type="button"
-                    onClick={() => setActiveModalOrderId(null)}
+                    onClick={minimizePopupToTop}
                     className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
                   >
-                    Minimize
+                    Minimize to Top
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1199,18 +1253,18 @@ export const AppsOtpPage: React.FC = () => {
                     {ord.status === 'waiting' && (
                       <button
                         type="button"
-                        disabled={actioningId === ord.id}
+                        disabled={actioningId === ord.id || lockRemSec > 0}
                         onClick={() => setCancelModalOrderId(ord.id)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border font-bold cursor-pointer disabled:opacity-50 ${
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border font-bold transition-all ${
                           lockRemSec > 0
-                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300'
-                            : 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-300'
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-300/80 cursor-not-allowed'
+                            : 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-300 cursor-pointer'
                         }`}
                       >
                         {lockRemSec > 0 ? (
                           <>
                             <Timer className="w-3.5 h-3.5" />
-                            <span>Cancel ({formatCountdown(lockRemSec)})</span>
+                            <span>Cancel in {formatCountdown(lockRemSec)}</span>
                           </>
                         ) : (
                           <>
