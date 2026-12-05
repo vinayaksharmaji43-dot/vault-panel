@@ -1,104 +1,206 @@
-import React from 'react';
-import { X, Shield, FileText } from 'lucide-react';
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  X,
+  Shield,
+  FileText,
+  RefreshCw,
+  ExternalLink,
+  MessageCircle,
+  Send,
+} from 'lucide-react';
+import { LEGAL_POLICIES, type LegalPolicyType } from '../data/legalPolicies';
+import {
+  formatTelegramDisplay,
+  getEffectiveSupportTelegram,
+  normalizeTelegramLink,
+  type SitePlatformConfig,
+} from '../lib/siteConfigApi';
 
 interface LegalModalProps {
   isOpen: boolean;
   onClose: () => void;
-  type: 'privacy' | 'terms';
+  type: LegalPolicyType;
+  siteConfig?: SitePlatformConfig | null;
 }
 
-export const LegalModal: React.FC<LegalModalProps> = ({ isOpen, onClose, type }) => {
+const TAB_ROUTES: Record<LegalPolicyType, string> = {
+  terms: '/terms',
+  privacy: '/privacy',
+  refund: '/refund',
+};
+
+export const LegalModal: React.FC<LegalModalProps> = ({
+  isOpen,
+  onClose,
+  type,
+  siteConfig,
+}) => {
+  const [activeTab, setActiveTab] = useState<LegalPolicyType>(type);
+
   if (!isOpen) return null;
 
+  const doc = LEGAL_POLICIES[activeTab];
+  const channelUrl = normalizeTelegramLink(siteConfig?.telegramChannelUrl);
+  const channelDisplay =
+    formatTelegramDisplay(siteConfig?.telegramChannelUrl) ||
+    siteConfig?.telegramChannelUrl ||
+    '';
+  const supportRaw = getEffectiveSupportTelegram(siteConfig);
+  const supportUrl = normalizeTelegramLink(supportRaw);
+  const supportDisplay = formatTelegramDisplay(supportRaw) || supportRaw;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div 
-        className="relative w-full max-w-2xl max-h-[85vh] rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-2xl shadow-black/60 flex flex-col overflow-hidden"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-3xl max-h-[88vh] rounded-2xl bg-slate-900 border border-slate-800 p-5 sm:p-7 shadow-2xl shadow-black/60 flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+          className="absolute top-4 right-4 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           aria-label="Close modal"
         >
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-slate-800">
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-            {type === 'privacy' ? <Shield className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
+        {/* Header */}
+        <div className="flex items-center gap-3 mb-4 pr-10">
+          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
+            {activeTab === 'privacy' ? (
+              <Shield className="w-5 h-5" />
+            ) : activeTab === 'refund' ? (
+              <RefreshCw className="w-5 h-5" />
+            ) : (
+              <FileText className="w-5 h-5" />
+            )}
           </div>
-          <div>
-            <h3 className="text-xl font-bold text-white">
-              {type === 'privacy' ? 'Privacy Policy' : 'Terms & Conditions'}
+          <div className="min-w-0">
+            <h3 className="text-lg sm:text-xl font-bold text-white truncate">
+              {doc.title}
             </h3>
-            <p className="text-xs text-slate-400">Vault Panel Legal & Operational Documentation</p>
+            <p className="text-xs text-slate-400">
+              Vault Panel Legal &amp; Service Policy • Updated {doc.lastUpdated}
+            </p>
           </div>
         </div>
 
-        <div className="overflow-y-auto space-y-4 pr-2 text-xs sm:text-sm text-slate-300 leading-relaxed custom-scrollbar">
-          {type === 'privacy' ? (
-            <>
-              <p>
-                <strong>Last Updated: November 2026</strong>
-              </p>
-              <p>
-                At <strong>Vault Panel</strong>, privacy and data discretion are fundamental tenets of our platform architecture. This Privacy Policy details how information is handled across our web application and edge network.
-              </p>
+        {/* Policy Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-800">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { key: 'terms', label: 'Terms of Service' },
+                { key: 'privacy', label: 'Privacy Policy' },
+                { key: 'refund', label: 'Refund & Service Policy' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  activeTab === tab.key
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-slate-950/70 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
-              <h4 className="text-white font-bold text-sm pt-2">1. Information We Collect</h4>
-              <p>
-                Vault Panel requires only basic information necessary to fulfill service management, including authentication emails via Google Firebase Authentication and public profile links required for digital delivery.
-              </p>
+          <Link
+            to={TAB_ROUTES[activeTab]}
+            onClick={onClose}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-400 hover:text-cyan-300"
+          >
+            <span>Open Full Page</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
 
-              <h4 className="text-white font-bold text-sm pt-2">2. Zero Password Policy</h4>
-              <p>
-                We never request, store, or require your personal account passwords, credentials, or private keys for YouTube, Instagram, Telegram, or any third-party platform. All services are performed strictly through public identifiers.
-              </p>
+        {/* Scrollable Content */}
+        <div className="overflow-y-auto space-y-5 pr-2 text-xs sm:text-sm text-slate-300 leading-relaxed custom-scrollbar">
+          <p className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 text-slate-300">
+            {doc.intro}
+          </p>
 
-              <h4 className="text-white font-bold text-sm pt-2">3. Storage & Infrastructure</h4>
-              <p>
-                User records and order logs are secured using Google Cloud Firebase Firestore with strict access control rules. Static content is delivered via Cloudflare edge routing with full TLS 1.3 encryption.
-              </p>
+          {doc.sections.map((section) => (
+            <div key={section.id} className="space-y-2">
+              <h4 className="text-white font-bold text-sm flex items-center gap-2">
+                <span className="text-xs font-mono text-cyan-400">{section.number}</span>
+                <span>{section.title}</span>
+              </h4>
+              {section.paragraphs.map((p, idx) => (
+                <p key={idx}>{p}</p>
+              ))}
+              {section.formula && (
+                <div className="p-3 rounded-xl bg-slate-950 border border-cyan-500/30 font-mono text-xs text-cyan-300">
+                  {section.formula}
+                </div>
+              )}
+              {section.bullets && section.bullets.length > 0 && (
+                <ul className="pl-5 list-disc space-y-1 text-slate-300 marker:text-cyan-400">
+                  {section.bullets.map((b, idx) => (
+                    <li key={idx}>{b}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
 
-              <h4 className="text-white font-bold text-sm pt-2">4. Third-Party Disclosures</h4>
-              <p>
-                Vault Panel does not sell, lease, or monetize user data to marketing aggregators. Service dispatch logs are processed strictly to calculate order fulfillment metrics.
-              </p>
-            </>
-          ) : (
-            <>
-              <p>
-                <strong>Last Updated: November 2026</strong>
-              </p>
-              <p>
-                By visiting or utilizing the services provided by <strong>Vault Panel</strong>, you agree to comply with the terms and operating principles outlined below.
-              </p>
-
-              <h4 className="text-white font-bold text-sm pt-2">1. Scope of Public Overview</h4>
-              <p>
-                This current website interface represents the public overview foundation of Vault Panel. Full user account functionality, wallet balances, and live API dispatch will be unlocked in designated future development phases.
-              </p>
-
-              <h4 className="text-white font-bold text-sm pt-2">2. User Responsibility</h4>
-              <p>
-                Clients agree to ensure that target links submitted for service execution are publicly accessible, unrestricted by age gates or regional privacy blocks, and compliant with common standards of fair use.
-              </p>
-
-              <h4 className="text-white font-bold text-sm pt-2">3. Service Execution & Estimates</h4>
-              <p>
-                Speed metrics, delivery duration, and retention estimates reflect standard operational benchmarks. While our automated dispatch processes strive for optimal delivery, external social network algorithm updates may occasionally influence throughput.
-              </p>
-
-              <h4 className="text-white font-bold text-sm pt-2">4. Platform Integrity</h4>
-              <p>
-                Any attempt to reverse engineer, disrupt edge endpoints, or exploit our infrastructure is strictly prohibited.
-              </p>
-            </>
+          {(supportRaw || channelUrl) && (
+            <div className="p-4 rounded-xl bg-sky-500/10 border border-sky-500/25 space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                Official Support &amp; Telegram Links
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {supportRaw && (
+                  supportUrl ? (
+                    <a
+                      href={supportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-semibold text-cyan-200"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Support: {supportDisplay}</span>
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-cyan-300">
+                      Support Telegram: {supportDisplay}
+                    </span>
+                  )
+                )}
+                {channelUrl && (
+                  <a
+                    href={channelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs font-semibold text-sky-200"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{channelDisplay || 'Telegram Channel'}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
           )}
         </div>
 
-        <div className="pt-4 mt-4 border-t border-slate-800 flex justify-end">
+        <div className="pt-4 mt-4 border-t border-slate-800 flex items-center justify-between gap-3">
+          <Link
+            to={TAB_ROUTES[activeTab]}
+            onClick={onClose}
+            className="text-xs font-semibold text-slate-400 hover:text-white transition-colors"
+          >
+            View full legal page →
+          </Link>
           <button
             onClick={onClose}
             className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white transition-colors cursor-pointer"

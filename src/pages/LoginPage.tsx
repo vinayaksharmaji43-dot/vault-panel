@@ -394,6 +394,22 @@ export const LoginPage: React.FC = () => {
               <span>{mode === 'register' ? 'Create Account & Continue' : 'Sign In'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            <p className="text-[11px] text-slate-400 text-center pt-1 leading-relaxed">
+              By continuing, you agree to our{' '}
+              <Link to="/terms" className="text-cyan-400 hover:underline">
+                Terms of Service
+              </Link>
+              ,{' '}
+              <Link to="/privacy" className="text-cyan-400 hover:underline">
+                Privacy Policy
+              </Link>
+              , and{' '}
+              <Link to="/refund" className="text-cyan-400 hover:underline">
+                Refund Policy
+              </Link>
+              .
+            </p>
           </form>
         </div>
       </div>

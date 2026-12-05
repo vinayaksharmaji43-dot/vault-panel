@@ -100,6 +100,9 @@ const AdminSettingsPage = lazyWithRetry(() =>
 const AdminActivityLogsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminActivityLogsPage').then((m) => ({ default: m.AdminActivityLogsPage }))
 );
+const LegalPage = lazyWithRetry(() =>
+  import('./pages/LegalPage').then((m) => ({ default: m.LegalPage }))
+);
 
 const ViewFallback = () => (
   <div className="flex items-center justify-center min-h-[50vh] p-8">
@@ -119,6 +122,56 @@ export function App() {
             <Routes>
             {/* Public Overview Page */}
             <Route path="/" element={<PublicOverviewPage />} />
+
+            {/* Public Legal & Policy Pages */}
+            <Route
+              path="/terms"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LegalPage policy="terms" />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/tos"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LegalPage policy="terms" />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/privacy"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LegalPage policy="privacy" />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/refund"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LegalPage policy="refund" />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/refund-policy"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LegalPage policy="refund" />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/policy"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LegalPage policy="refund" />
+                </Suspense>
+              }
+            />
 
             {/* Dedicated Login & Google Registration Routes */}
             <Route path="/login" element={<LoginPage />} />

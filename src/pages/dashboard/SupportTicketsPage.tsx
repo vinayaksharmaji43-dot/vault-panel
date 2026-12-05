@@ -10,12 +10,23 @@ import {
   X,
   ExternalLink,
   FileImage,
+  Headphones,
+  MessageCircle,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { uploadFileToSupabase } from '../../lib/supabase';
 import {
   createSupportTicket,
   fetchUserSupportTickets,
 } from '../../lib/supportTicketsApi';
+import {
+  fetchSitePlatformConfig,
+  formatTelegramDisplay,
+  getEffectiveSupportTelegram,
+  normalizeTelegramLink,
+  type SitePlatformConfig,
+} from '../../lib/siteConfigApi';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
@@ -36,6 +47,27 @@ export const SupportTicketsPage: React.FC = () => {
   const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [siteConfig, setSiteConfig] = useState<SitePlatformConfig | null>(null);
+  const [copiedTg, setCopiedTg] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadCfg = async () => {
+      try {
+        const cfg = await fetchSitePlatformConfig();
+        if (active) setSiteConfig(cfg);
+      } catch {
+        // non-fatal
+      }
+    };
+    void loadCfg();
+    const onCfgUpdate = () => void loadCfg();
+    window.addEventListener('vault:site-config-updated', onCfgUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('vault:site-config-updated', onCfgUpdate);
+    };
+  }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -155,6 +187,26 @@ export const SupportTicketsPage: React.FC = () => {
     }
   };
 
+  const supportTgRaw = getEffectiveSupportTelegram(siteConfig);
+  const supportTgUrl = normalizeTelegramLink(supportTgRaw);
+  const supportTgDisplay = formatTelegramDisplay(supportTgRaw) || supportTgRaw;
+  const channelTgUrl = normalizeTelegramLink(siteConfig?.telegramChannelUrl);
+  const channelTgDisplay =
+    formatTelegramDisplay(siteConfig?.telegramChannelUrl) ||
+    siteConfig?.telegramChannelUrl ||
+    '';
+
+  const handleCopyTgSupport = async () => {
+    if (!supportTgDisplay) return;
+    try {
+      await navigator.clipboard.writeText(supportTgDisplay);
+      setCopiedTg(true);
+      window.setTimeout(() => setCopiedTg(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <div className="space-y-8">
       <div>
@@ -163,6 +215,62 @@ export const SupportTicketsPage: React.FC = () => {
           Create a support request, track status updates, and view Admin replies.
         </p>
       </div>
+
+      {(supportTgRaw || channelTgUrl) && (
+        <div className="rounded-2xl bg-gradient-to-r from-sky-950/60 via-slate-900/90 to-indigo-950/60 border border-sky-500/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-300">
+              <Headphones className="w-3.5 h-3.5" />
+              <span>Instant Telegram Support &amp; Updates</span>
+            </div>
+            <p className="text-xs text-slate-300">
+              Need fast assistance with orders or deposits? Contact our Telegram support directly or join the official channel.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {supportTgRaw && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
+                <span className="font-mono font-bold text-cyan-300">{supportTgDisplay}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyTgSupport()}
+                  title="Copy Support Telegram ID"
+                  className="p-1 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
+                >
+                  {copiedTg ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                {supportTgUrl && (
+                  <a
+                    href={supportTgUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 ml-1 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 font-semibold transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Chat</span>
+                  </a>
+                )}
+              </div>
+            )}
+            {channelTgUrl && (
+              <a
+                href={channelTgUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:brightness-110 text-xs font-bold text-white shadow-md shadow-sky-500/25 transition-all"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{channelTgDisplay || 'Join Channel'}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs sm:text-sm text-rose-300 flex items-center gap-2.5">

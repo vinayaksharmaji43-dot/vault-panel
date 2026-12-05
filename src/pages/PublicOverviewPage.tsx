@@ -15,7 +15,9 @@ import { LegalModal } from '../components/LegalModal';
 import { AnnouncementTopSlider } from '../components/AnnouncementTopSlider';
 import { AnnouncementPopupModal } from '../components/AnnouncementPopupModal';
 import { useAuth } from '../context/AuthContext';
+import { fetchSitePlatformConfig, type SitePlatformConfig } from '../lib/siteConfigApi';
 import type { SiteAnnouncement } from '../lib/announcementEngine';
+import type { LegalPolicyType } from '../data/legalPolicies';
 
 export const PublicOverviewPage: React.FC = () => {
   const { user, logout, needsRegistration, checkingRegistration, sessionError } = useAuth();
@@ -26,9 +28,29 @@ export const PublicOverviewPage: React.FC = () => {
 
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
-  const [legalType, setLegalType] = useState<'privacy' | 'terms'>('privacy');
+  const [legalType, setLegalType] = useState<LegalPolicyType>('privacy');
   const [sliderVisible, setSliderVisible] = useState(false);
   const [forcedAnnouncement, setForcedAnnouncement] = useState<SiteAnnouncement | null>(null);
+  const [siteConfig, setSiteConfig] = useState<SitePlatformConfig | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadSiteCfg = async () => {
+      try {
+        const cfg = await fetchSitePlatformConfig();
+        if (active) setSiteConfig(cfg);
+      } catch {
+        // non-fatal
+      }
+    };
+    void loadSiteCfg();
+    const onCfgUpdate = () => void loadSiteCfg();
+    window.addEventListener('vault:site-config-updated', onCfgUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('vault:site-config-updated', onCfgUpdate);
+    };
+  }, []);
 
   useEffect(() => {
     if (user && !checkingRegistration) {
@@ -108,6 +130,11 @@ export const PublicOverviewPage: React.FC = () => {
     setLegalModalOpen(true);
   };
 
+  const handleOpenRefund = () => {
+    setLegalType('refund');
+    setLegalModalOpen(true);
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200 overflow-x-hidden">
       {/* Website Top Announcement Slider */}
@@ -152,14 +179,19 @@ export const PublicOverviewPage: React.FC = () => {
         <ServicesPreview onOpenGetStarted={handleOpenGetStarted} />
 
         {/* About Vault Panel */}
-        <AboutSection onOpenContact={() => setContactModalOpen(true)} />
+        <AboutSection
+          onOpenContact={() => setContactModalOpen(true)}
+          siteConfig={siteConfig}
+        />
       </main>
 
       {/* Footer */}
       <Footer
         onOpenPrivacy={handleOpenPrivacy}
         onOpenTerms={handleOpenTerms}
+        onOpenRefund={handleOpenRefund}
         onOpenContact={() => setContactModalOpen(true)}
+        siteConfig={siteConfig}
       />
 
       {/* Interactive Modals */}
@@ -174,12 +206,15 @@ export const PublicOverviewPage: React.FC = () => {
       <ContactModal
         isOpen={contactModalOpen}
         onClose={() => setContactModalOpen(false)}
+        siteConfig={siteConfig}
       />
 
       <LegalModal
+        key={`${legalType}-${legalModalOpen}`}
         isOpen={legalModalOpen}
         onClose={() => setLegalModalOpen(false)}
         type={legalType}
+        siteConfig={siteConfig}
       />
 
       <AnnouncementPopupModal

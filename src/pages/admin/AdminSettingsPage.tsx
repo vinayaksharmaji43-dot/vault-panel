@@ -10,6 +10,8 @@ import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import {
   fetchSitePlatformConfig,
+  formatTelegramDisplay,
+  normalizeTelegramLink,
   saveSitePlatformConfig,
 } from '../../lib/siteConfigApi';
 import { fetchAllUsersForAdmin } from '../../lib/walletApi';
@@ -25,9 +27,10 @@ export const AdminSettingsPage: React.FC = () => {
   const [maxDeposit, setMaxDeposit] = useState('50000');
   const [orderEnabled, setOrderEnabled] = useState(true);
 
-  // Telegram Channel & Admin ID Config
+  // Telegram Channel, Support ID & Admin ID Config
   const [telegramChannelUrl, setTelegramChannelUrl] = useState('');
   const [telegramChannelName, setTelegramChannelName] = useState('Official Telegram Channel');
+  const [telegramSupportId, setTelegramSupportId] = useState('');
   const [telegramAdminId, setTelegramAdminId] = useState('');
   const [telegramPopupEnabled, setTelegramPopupEnabled] = useState(true);
 
@@ -58,6 +61,7 @@ export const AdminSettingsPage: React.FC = () => {
       setOrderEnabled(cfg.orderEnabled ?? true);
       setTelegramChannelUrl(cfg.telegramChannelUrl || '');
       setTelegramChannelName(cfg.telegramChannelName || 'Official Telegram Channel');
+      setTelegramSupportId(cfg.telegramSupportId || '');
       setTelegramAdminId(cfg.telegramAdminId || '');
       setTelegramPopupEnabled(cfg.telegramPopupEnabled ?? true);
 
@@ -89,6 +93,7 @@ export const AdminSettingsPage: React.FC = () => {
         orderEnabled,
         telegramChannelUrl: telegramChannelUrl.trim(),
         telegramChannelName: telegramChannelName.trim(),
+        telegramSupportId: telegramSupportId.trim(),
         telegramAdminId: telegramAdminId.trim(),
         telegramPopupEnabled,
       });
@@ -218,15 +223,15 @@ export const AdminSettingsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Telegram Channel & Admin ID Card */}
+        {/* Telegram Channel, Support ID & Admin ID Card */}
         <div className="p-6 rounded-2xl bg-slate-900/70 border border-sky-500/30 space-y-5">
           <div>
             <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
               <Send className="w-4 h-4 text-sky-400" />
-              <span>Telegram Channel &amp; Admin Contact</span>
+              <span>Telegram Channel &amp; Support Telegram ID</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Jab bhi koi user login karke dashboard par aayega, sabse pehle usko Telegram Channel join karne ka popup (Skip option ke saath) aur Admin Telegram ID dikhegi.
+              Yahan se aap apna Official Telegram Channel aur Support Telegram ID add/update kar sakte hain. Ye details website footer, Contact Helpdesk, Support page, Legal pages aur login popup par show hoti hain.
             </p>
           </div>
 
@@ -242,19 +247,35 @@ export const AdminSettingsPage: React.FC = () => {
                 placeholder="e.g., https://t.me/yourchannel or @yourchannel"
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-500 text-white focus:outline-none"
               />
+              {telegramChannelUrl.trim() && (
+                <div className="mt-1 text-[11px] text-sky-300/90 truncate">
+                  Preview: {formatTelegramDisplay(telegramChannelUrl)}
+                  {normalizeTelegramLink(telegramChannelUrl)
+                    ? ` → ${normalizeTelegramLink(telegramChannelUrl)}`
+                    : ''}
+                </div>
+              )}
             </div>
 
             <div>
               <label className="block text-slate-300 font-semibold mb-1">
-                Admin Telegram ID / Username
+                Support Telegram ID / Username
               </label>
               <input
                 type="text"
-                value={telegramAdminId}
-                onChange={(e) => setTelegramAdminId(e.target.value)}
-                placeholder="e.g., @your_admin_id or https://t.me/your_admin_id"
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-500 text-white focus:outline-none"
+                value={telegramSupportId}
+                onChange={(e) => setTelegramSupportId(e.target.value)}
+                placeholder="e.g., @vaultpanel_support or https://t.me/vaultpanel_support"
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-white focus:outline-none"
               />
+              {telegramSupportId.trim() && (
+                <div className="mt-1 text-[11px] text-cyan-300/90 truncate">
+                  Preview: {formatTelegramDisplay(telegramSupportId)}
+                  {normalizeTelegramLink(telegramSupportId)
+                    ? ` → ${normalizeTelegramLink(telegramSupportId)}`
+                    : ''}
+                </div>
+              )}
             </div>
 
             <div>
@@ -270,7 +291,20 @@ export const AdminSettingsPage: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-end">
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">
+                Admin Telegram ID / Username (Optional)
+              </label>
+              <input
+                type="text"
+                value={telegramAdminId}
+                onChange={(e) => setTelegramAdminId(e.target.value)}
+                placeholder="e.g., @your_admin_id or https://t.me/your_admin_id"
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-sky-500 text-white focus:outline-none"
+              />
+            </div>
+
+            <div className="md:col-span-2">
               <label className="w-full flex items-center gap-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
@@ -281,7 +315,7 @@ export const AdminSettingsPage: React.FC = () => {
                 <div>
                   <div className="text-xs font-bold text-white">Show Telegram Popup on User Login</div>
                   <div className="text-[10px] text-slate-400">
-                    Displays channel &amp; admin ID popup first with a Skip option
+                    Displays channel &amp; support Telegram ID popup on login with a Skip option
                   </div>
                 </div>
               </label>

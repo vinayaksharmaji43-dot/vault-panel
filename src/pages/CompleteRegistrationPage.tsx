@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, Link, useNavigate } from 'react-router-dom';
 import {
   Shield,
   CheckCircle2,
@@ -187,7 +187,19 @@ export const CompleteRegistrationPage: React.FC = () => {
               className="mt-0.5 rounded bg-slate-950 border-slate-700 text-cyan-500"
             />
             <span>
-              I confirm these details belong to me and agree to Vault Panel&apos;s Terms of Service.
+              I confirm these details belong to me and agree to Vault Panel&apos;s{' '}
+              <Link to="/terms" target="_blank" className="text-cyan-400 hover:underline">
+                Terms of Service
+              </Link>
+              ,{' '}
+              <Link to="/privacy" target="_blank" className="text-cyan-400 hover:underline">
+                Privacy Policy
+              </Link>
+              , and{' '}
+              <Link to="/refund" target="_blank" className="text-cyan-400 hover:underline">
+                Refund &amp; Service Policy
+              </Link>
+              .
             </span>
           </label>
 

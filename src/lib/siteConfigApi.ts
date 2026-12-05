@@ -22,6 +22,7 @@ export interface SitePlatformConfig {
   orderEnabled: boolean;
   telegramChannelUrl: string;
   telegramChannelName: string;
+  telegramSupportId: string;
   telegramAdminId: string;
   telegramPopupEnabled: boolean;
   updatedAt?: string;
@@ -36,6 +37,7 @@ export const DEFAULT_SITE_CONFIG: SitePlatformConfig = {
   orderEnabled: true,
   telegramChannelUrl: '',
   telegramChannelName: 'Official Telegram Channel',
+  telegramSupportId: '',
   telegramAdminId: '',
   telegramPopupEnabled: true,
 };
@@ -76,16 +78,25 @@ export function formatTelegramDisplay(raw?: string | null): string {
   if (!val) return '';
   if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(val)) {
     const slug = val.replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '').split(/[/?#]/)[0];
-    return slug ? `@${slug}` : val;
+    if (!slug) return val;
+    return slug.startsWith('+') ? val : `@${slug}`;
   }
   if (/^(t\.me|telegram\.me)\//i.test(val)) {
     const slug = val.replace(/^(t\.me|telegram\.me)\//i, '').split(/[/?#]/)[0];
-    return slug ? `@${slug}` : val;
+    if (!slug) return val;
+    return slug.startsWith('+') ? `https://t.me/${slug}` : `@${slug}`;
   }
   if (!val.startsWith('@') && /^[a-zA-Z][a-zA-Z0-9_]{2,63}$/.test(val)) {
     return `@${val}`;
   }
   return val;
+}
+
+/** Returns the primary Support Telegram ID/handle, falling back to Admin Telegram ID if unset. */
+export function getEffectiveSupportTelegram(
+  cfg?: Partial<SitePlatformConfig> | null
+): string {
+  return String(cfg?.telegramSupportId || cfg?.telegramAdminId || '').trim();
 }
 
 export async function fetchSitePlatformConfig(): Promise<SitePlatformConfig> {
@@ -106,6 +117,7 @@ export async function fetchSitePlatformConfig(): Promise<SitePlatformConfig> {
         telegramChannelUrl: String(v.telegramChannelUrl || '').trim(),
         telegramChannelName:
           String(v.telegramChannelName || '').trim() || DEFAULT_SITE_CONFIG.telegramChannelName,
+        telegramSupportId: String(v.telegramSupportId || '').trim(),
         telegramAdminId: String(v.telegramAdminId || '').trim(),
         telegramPopupEnabled: v.telegramPopupEnabled ?? true,
       };
@@ -125,6 +137,7 @@ export async function fetchSitePlatformConfig(): Promise<SitePlatformConfig> {
       telegramChannelUrl: String(d.telegramChannelUrl || '').trim(),
       telegramChannelName:
         String(d.telegramChannelName || '').trim() || DEFAULT_SITE_CONFIG.telegramChannelName,
+      telegramSupportId: String(d.telegramSupportId || '').trim(),
       telegramAdminId: String(d.telegramAdminId || '').trim(),
       telegramPopupEnabled: d.telegramPopupEnabled ?? true,
     };
@@ -147,6 +160,7 @@ export async function saveSitePlatformConfig(
     telegramChannelUrl: String(input.telegramChannelUrl || '').trim(),
     telegramChannelName:
       String(input.telegramChannelName || '').trim() || DEFAULT_SITE_CONFIG.telegramChannelName,
+    telegramSupportId: String(input.telegramSupportId || '').trim(),
     telegramAdminId: String(input.telegramAdminId || '').trim(),
     telegramPopupEnabled: input.telegramPopupEnabled ?? true,
     updatedAt: nowIso,

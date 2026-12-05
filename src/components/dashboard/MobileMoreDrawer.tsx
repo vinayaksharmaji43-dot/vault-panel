@@ -4,8 +4,15 @@ import {
   X,
   Wallet,
   ChevronRight,
+  ExternalLink,
 } from 'lucide-react';
 import { formatCurrency } from '../../lib/formatters';
+import {
+  formatTelegramDisplay,
+  getEffectiveSupportTelegram,
+  normalizeTelegramLink,
+  type SitePlatformConfig,
+} from '../../lib/siteConfigApi';
 import type { User } from '../../lib/firebase';
 
 interface MobileMoreDrawerProps {
@@ -17,6 +24,7 @@ interface MobileMoreDrawerProps {
   isAdmin: boolean;
   onLogout: () => Promise<void>;
   returnFocusRef?: React.RefObject<HTMLButtonElement | null>;
+  siteConfig?: SitePlatformConfig | null;
 }
 
 interface DrawerNavItem {
@@ -151,6 +159,7 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
   isAdmin,
   onLogout,
   returnFocusRef,
+  siteConfig,
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -267,6 +276,11 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
     onClose();
     await onLogout();
   };
+
+  const tgChannelUrl = normalizeTelegramLink(siteConfig?.telegramChannelUrl);
+  const tgSupportRaw = getEffectiveSupportTelegram(siteConfig);
+  const tgSupportUrl = normalizeTelegramLink(tgSupportRaw);
+  const tgSupportDisplay = formatTelegramDisplay(tgSupportRaw) || tgSupportRaw;
 
   if (!shouldRender) return null;
 
@@ -388,6 +402,57 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
               </div>
             </div>
           ))}
+
+          {(tgChannelUrl || tgSupportRaw) && (
+            <div className="space-y-1.5">
+              <div className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-sky-300/80">
+                Telegram Community &amp; Support
+              </div>
+              {tgChannelUrl && (
+                <a
+                  href={tgChannelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={onClose}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-medium text-sky-200 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition-all"
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-base leading-none shrink-0">
+                      ✈️
+                    </span>
+                    <span className="truncate">Official Telegram Channel</span>
+                  </span>
+                  <ExternalLink className="w-4 h-4 text-sky-300 shrink-0" />
+                </a>
+              )}
+              {tgSupportRaw && (
+                tgSupportUrl ? (
+                  <a
+                    href={tgSupportUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={onClose}
+                    className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-medium text-cyan-200 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 transition-all"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center text-base leading-none shrink-0">
+                        💬
+                      </span>
+                      <span className="truncate">Support: {tgSupportDisplay}</span>
+                    </span>
+                    <ExternalLink className="w-4 h-4 text-cyan-300 shrink-0" />
+                  </a>
+                ) : (
+                  <div className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-medium text-cyan-200 bg-cyan-500/10 border border-cyan-500/25">
+                    <span className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center text-base leading-none shrink-0">
+                      💬
+                    </span>
+                    <span className="truncate">Support: {tgSupportDisplay}</span>
+                  </div>
+                )
+              )}
+            </div>
+          )}
 
           {isAdmin && (
             <div className="space-y-1.5">

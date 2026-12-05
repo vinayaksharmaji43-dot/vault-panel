@@ -16,8 +16,11 @@ import { formatCurrency } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import {
   fetchSitePlatformConfig,
+  formatTelegramDisplay,
+  getEffectiveSupportTelegram,
   hasSeenTelegramPopupThisLogin,
   markTelegramPopupSeenThisLogin,
+  normalizeTelegramLink,
   type SitePlatformConfig,
 } from '../../lib/siteConfigApi';
 import { AnnouncementTopSlider } from '../AnnouncementTopSlider';
@@ -241,7 +244,9 @@ export const DashboardLayout: React.FC = () => {
         if (!mounted) return;
         setSiteConfig(cfg);
         const hasTelegramDetails = Boolean(
-          cfg.telegramChannelUrl.trim() || cfg.telegramAdminId.trim()
+          cfg.telegramChannelUrl.trim() ||
+            cfg.telegramSupportId.trim() ||
+            cfg.telegramAdminId.trim()
         );
         if (
           cfg.telegramPopupEnabled !== false &&
@@ -314,6 +319,11 @@ export const DashboardLayout: React.FC = () => {
     await logout();
     navigate('/login', { replace: true });
   };
+
+  const sidebarChannelUrl = normalizeTelegramLink(siteConfig?.telegramChannelUrl);
+  const sidebarSupportRaw = getEffectiveSupportTelegram(siteConfig);
+  const sidebarSupportUrl = normalizeTelegramLink(sidebarSupportRaw);
+  const sidebarSupportLabel = formatTelegramDisplay(sidebarSupportRaw) || sidebarSupportRaw;
 
   const currentNav = useMemo(
     () =>
@@ -481,6 +491,51 @@ export const DashboardLayout: React.FC = () => {
 
         {/* Bottom Actions */}
         <div className="p-2.5 border-t border-slate-800/80 space-y-1.5">
+          {!sidebarCollapsed && (sidebarChannelUrl || sidebarSupportRaw) && (
+            <div className="space-y-1 pb-1">
+              {sidebarChannelUrl && (
+                <a
+                  href={sidebarChannelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-semibold text-sky-200 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition-colors"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                      ✈️
+                    </span>
+                    <span className="truncate">Telegram Channel</span>
+                  </span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              )}
+              {sidebarSupportRaw && (
+                sidebarSupportUrl ? (
+                  <a
+                    href={sidebarSupportUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-semibold text-cyan-200 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 transition-colors"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                        💬
+                      </span>
+                      <span className="truncate">Support: {sidebarSupportLabel}</span>
+                    </span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </a>
+                ) : (
+                  <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-cyan-200 bg-cyan-500/10 border border-cyan-500/25 truncate">
+                    <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                      💬
+                    </span>
+                    <span className="truncate">Support: {sidebarSupportLabel}</span>
+                  </div>
+                )
+              )}
+            </div>
+          )}
           {isAdmin && (
             <Link
               to="/admin"
@@ -664,6 +719,7 @@ export const DashboardLayout: React.FC = () => {
         isAdmin={isAdmin}
         onLogout={handleLogout}
         returnFocusRef={moreButtonRef}
+        siteConfig={siteConfig}
       />
 
       {/* Global Search Modal */}
