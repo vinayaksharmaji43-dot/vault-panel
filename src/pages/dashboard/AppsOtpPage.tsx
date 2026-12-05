@@ -60,11 +60,12 @@ export const AppsOtpPage: React.FC = () => {
   const [buying, setBuying] = useState(false);
   const checkoutBoxRef = useRef<HTMLDivElement>(null);
 
-  // Order action / copy / cancel modal & live timer states
+  // Order action / copy / cancel & live-OTP modal & timer states
   const [pollingId, setPollingId] = useState<string | null>(null);
   const [actioningId, setActioningId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
   const [cancelModalOrderId, setCancelModalOrderId] = useState<string | null>(null);
   const [serverCancelUnlockMap, setServerCancelUnlockMap] = useState<Record<string, number>>({});
 
@@ -121,7 +122,8 @@ export const AppsOtpPage: React.FC = () => {
   useEffect(() => {
     const hasWaitingOrModal =
       orders.some((o) => o.status === 'waiting' || o.status === 'received') ||
-      Boolean(cancelModalOrderId);
+      Boolean(cancelModalOrderId) ||
+      Boolean(activeModalOrderId);
     if (!hasWaitingOrModal) return;
 
     setNowMs(Date.now());
@@ -129,7 +131,7 @@ export const AppsOtpPage: React.FC = () => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(ticker);
-  }, [orders, cancelModalOrderId]);
+  }, [orders, cancelModalOrderId, activeModalOrderId]);
 
   const handleSelectService = async (svc: UserOtpServiceItem) => {
     setSelectedService(svc);
@@ -228,6 +230,7 @@ export const AppsOtpPage: React.FC = () => {
         countryCode: selectedCountryCode || '22',
       });
       setOrders((prev) => [res.order, ...prev]);
+      setActiveModalOrderId(res.order.id);
       window.dispatchEvent(new CustomEvent('vault:wallet-updated'));
       showToast(
         'success',
@@ -271,9 +274,11 @@ export const AppsOtpPage: React.FC = () => {
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       if (action === 'cancel') {
         setCancelModalOrderId(null);
+        setActiveModalOrderId((prev) => (prev === orderId ? null : prev));
         window.dispatchEvent(new CustomEvent('vault:wallet-updated'));
         showToast('success', 'Number cancelled on SastaSMS & amount refunded to your wallet.');
       } else if (action === 'finish') {
+        setActiveModalOrderId((prev) => (prev === orderId ? null : prev));
         showToast('success', 'OTP activation completed.');
       } else {
         showToast('info', 'Waiting for next SMS on the same number...');
@@ -308,18 +313,55 @@ export const AppsOtpPage: React.FC = () => {
     return Math.max(0, Math.floor((expMs - nowMs) / 1000));
   };
 
+  const activeModalOrder = useMemo(
+    () => orders.find((o) => o.id === activeModalOrderId) || null,
+    [orders, activeModalOrderId]
+  );
+
   const cancelModalOrder = useMemo(
     () => orders.find((o) => o.id === cancelModalOrderId) || null,
     [orders, cancelModalOrderId]
   );
 
-  const handleCopy = async (text: string, key: string) => {
+  const handleCopy = async (text: string, key: string, label = 'Copied') => {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(null), 1500);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(clean);
+        copied = true;
+      }
     } catch {
-      // ignore
+      copied = false;
+    }
+
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = clean;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, clean.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCopiedKey(key);
+      showToast('success', `${label} copied!`);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1600);
+    } else {
+      showToast('error', 'Unable to copy automatically — please select and copy manually.');
     }
   };
 
@@ -399,25 +441,53 @@ export const AppsOtpPage: React.FC = () => {
                     <div className="text-xs font-bold text-cyan-300">
                       {ord.countryFlag} {ord.serviceName} • {ord.countryName}
                     </div>
-                    <div className="flex items-center gap-2 mt-1">
-                      <Phone className="w-4 h-4 text-blue-400" />
-                      <span className="text-lg sm:text-xl font-mono font-extrabold text-white tracking-wide">
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                      <Phone className="w-4 h-4 text-blue-400 shrink-0" />
+                      <span className="text-lg sm:text-xl font-mono font-extrabold text-white tracking-wide select-all">
                         +{ord.phoneNumber.replace(/^\+/, '')}
                       </span>
                       <button
                         type="button"
                         onClick={() =>
-                          void handleCopy(ord.phoneNumber.replace(/^\+/, ''), `ph-${ord.id}`)
+                          void handleCopy(
+                            ord.phoneNumber.replace(/^\+/, ''),
+                            `ph-${ord.id}`,
+                            'Phone number'
+                          )
                         }
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                        title="Copy phone number"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                        title="Copy full phone number"
                       >
                         {copiedKey === `ph-${ord.id}` ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span className="text-emerald-300">Copied</span>
+                          </>
                         ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </>
                         )}
                       </button>
+                      {ord.countryCode === '22' &&
+                        ord.phoneNumber.replace(/\D/g, '').startsWith('91') &&
+                        ord.phoneNumber.replace(/\D/g, '').length === 12 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopy(
+                                ord.phoneNumber.replace(/\D/g, '').slice(2),
+                                `ph10-${ord.id}`,
+                                '10-digit number'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-semibold text-cyan-300 cursor-pointer"
+                            title="Copy 10-digit mobile number without +91"
+                          >
+                            {copiedKey === `ph10-${ord.id}` ? 'Copied!' : '10-digit'}
+                          </button>
+                        )}
                     </div>
                   </div>
 
@@ -446,7 +516,7 @@ export const AppsOtpPage: React.FC = () => {
                     </div>
                     {ord.smsCode ? (
                       <div className="mt-0.5">
-                        <div className="text-2xl font-mono font-extrabold text-emerald-400 tracking-widest">
+                        <div className="text-2xl font-mono font-extrabold text-emerald-400 tracking-widest select-all">
                           {ord.smsCode}
                         </div>
                         {ord.smsText && (
@@ -471,15 +541,20 @@ export const AppsOtpPage: React.FC = () => {
                   {ord.smsCode && (
                     <button
                       type="button"
-                      onClick={() => void handleCopy(ord.smsCode!, `otp-${ord.id}`)}
+                      onClick={() => void handleCopy(ord.smsCode!, `otp-${ord.id}`, 'OTP code')}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 cursor-pointer shrink-0"
                     >
                       {copiedKey === `otp-${ord.id}` ? (
-                        <Check className="w-3.5 h-3.5" />
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Copied!</span>
+                        </>
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy OTP</span>
+                        </>
                       )}
-                      <span>Copy OTP</span>
                     </button>
                   )}
                 </div>
@@ -503,7 +578,16 @@ export const AppsOtpPage: React.FC = () => {
                     Paid: <strong className="text-white">{formatCurrency(ord.sellingPrice, 'INR')}</strong>
                   </span>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveModalOrderId(ord.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/35 text-blue-200 font-semibold cursor-pointer"
+                    >
+                      <MessageSquareCode className="w-3.5 h-3.5" />
+                      <span>Open Popup</span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={pollingId === ord.id}
@@ -845,9 +929,47 @@ export const AppsOtpPage: React.FC = () => {
                     <td className="px-5 py-3 font-semibold text-white">
                       {o.countryFlag} {o.serviceName}
                     </td>
-                    <td className="px-5 py-3 font-mono text-slate-300">{o.phoneNumber}</td>
+                    <td className="px-5 py-3 font-mono text-slate-300">
+                      <div className="inline-flex items-center gap-1.5">
+                        <span>{o.phoneNumber}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopy(o.phoneNumber.replace(/^\+/, ''), `past-ph-${o.id}`, 'Phone number')
+                          }
+                          className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                          title="Copy number"
+                        >
+                          {copiedKey === `past-ph-${o.id}` ? (
+                            <Check className="w-3 h-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+                    </td>
                     <td className="px-5 py-3 font-mono font-bold text-emerald-400">
-                      {o.smsCode || '—'}
+                      {o.smsCode ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>{o.smsCode}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopy(o.smsCode!, `past-otp-${o.id}`, 'OTP code')
+                            }
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 cursor-pointer"
+                            title="Copy OTP"
+                          >
+                            {copiedKey === `past-otp-${o.id}` ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="px-5 py-3 text-slate-200">
                       {formatCurrency(o.sellingPrice, 'INR')}
@@ -872,6 +994,262 @@ export const AppsOtpPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Instant Live Virtual Number & OTP Popup Modal (opened on Buy Number) */}
+      {activeModalOrder && !cancelModalOrder && (() => {
+        const ord = activeModalOrder;
+        const expiryRemSec = getExpiryRemainingSec(ord);
+        const lockRemSec = getCancelLockRemainingSec(ord);
+        const cleanDigits = ord.phoneNumber.replace(/\D/g, '');
+        const isIndian12 = ord.countryCode === '22' && cleanDigits.startsWith('91') && cleanDigits.length === 12;
+
+        return (
+          <div
+            className="fixed inset-0 z-[94] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in"
+            onClick={() => setActiveModalOrderId(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vp-otp-live-title"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-lg rounded-3xl overflow-hidden bg-gradient-to-br from-slate-950 via-[#071631] to-slate-950 border border-cyan-400/35 shadow-[0_24px_70px_-15px_rgba(6,182,212,0.45)] animate-modal-in"
+            >
+              <div className="h-1.5 w-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" />
+
+              <button
+                type="button"
+                onClick={() => setActiveModalOrderId(null)}
+                aria-label="Close OTP popup"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="p-6 space-y-5">
+                {/* Header */}
+                <div className="flex items-start justify-between gap-3 pr-9">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                      {ord.countryFlag} {ord.serviceName} • {ord.countryName}
+                    </div>
+                    <h3 id="vp-otp-live-title" className="text-lg font-extrabold text-white mt-0.5">
+                      Virtual Number Ready
+                    </h3>
+                  </div>
+
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                        ord.status === 'received'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      }`}
+                    >
+                      {ord.status === 'received' ? 'OTP Received' : 'Waiting SMS...'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] font-bold text-cyan-300">
+                      <Timer className="w-3 h-3 text-cyan-400" />
+                      <span>{formatCountdown(expiryRemSec)}</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Big Phone Number Box + Copy Buttons */}
+                <div className="p-4 rounded-2xl bg-slate-900/90 border border-blue-500/30 space-y-3">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Tap to Copy Virtual Number
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Phone className="w-5 h-5 text-cyan-400 shrink-0" />
+                      <span className="text-2xl font-mono font-extrabold text-white tracking-wide select-all">
+                        +{ord.phoneNumber.replace(/^\+/, '')}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopy(
+                            ord.phoneNumber.replace(/^\+/, ''),
+                            `modal-ph-${ord.id}`,
+                            'Phone number'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600/25 hover:bg-blue-600/40 border border-blue-400/40 text-xs font-bold text-white cursor-pointer"
+                      >
+                        {copiedKey === `modal-ph-${ord.id}` ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 text-cyan-300" />
+                            <span>Copy Number</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isIndian12 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopy(
+                              cleanDigits.slice(2),
+                              `modal-ph10-${ord.id}`,
+                              '10-digit number'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-cyan-300 cursor-pointer"
+                        >
+                          {copiedKey === `modal-ph10-${ord.id}` ? 'Copied!' : 'Copy 10-Digit'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live OTP Code Box + Copy OTP */}
+                <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      OTP Verification Code
+                    </div>
+                    {ord.smsCode ? (
+                      <div className="mt-1">
+                        <div className="text-3xl font-mono font-extrabold text-emerald-400 tracking-widest select-all">
+                          {ord.smsCode}
+                        </div>
+                        {ord.smsText && (
+                          <div className="text-xs text-slate-300 mt-1.5 break-words">
+                            {ord.smsText}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs text-slate-300 mt-1.5">
+                        <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                        <span>Auto-checking every 5s for incoming SMS...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {ord.smsCode && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopy(ord.smsCode!, `modal-otp-${ord.id}`, 'OTP code')
+                      }
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-600/25 cursor-pointer shrink-0"
+                    >
+                      {copiedKey === `modal-otp-${ord.id}` ? (
+                        <>
+                          <Check className="w-4 h-4" />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" />
+                          <span>Copy OTP</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* SastaSMS-style Cancel Lock Timer Banner */}
+                {ord.status === 'waiting' && lockRemSec > 0 && (
+                  <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs">
+                    <span className="text-amber-200 flex items-center gap-2">
+                      <Timer className="w-4 h-4 text-amber-400" />
+                      <span>Cancel &amp; Refund unlocks in</span>
+                    </span>
+                    <span className="font-mono font-extrabold text-amber-300 text-sm">
+                      {formatCountdown(lockRemSec)}
+                    </span>
+                  </div>
+                )}
+
+                {/* Modal Action Buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModalOrderId(null)}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                  >
+                    Minimize
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={pollingId === ord.id}
+                      onClick={() => void handleRefreshStatus(ord.id)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${pollingId === ord.id ? 'animate-spin' : ''}`}
+                      />
+                      <span>Check SMS</span>
+                    </button>
+
+                    {ord.status === 'waiting' && (
+                      <button
+                        type="button"
+                        disabled={actioningId === ord.id}
+                        onClick={() => setCancelModalOrderId(ord.id)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border font-bold cursor-pointer disabled:opacity-50 ${
+                          lockRemSec > 0
+                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300'
+                            : 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-300'
+                        }`}
+                      >
+                        {lockRemSec > 0 ? (
+                          <>
+                            <Timer className="w-3.5 h-3.5" />
+                            <span>Cancel ({formatCountdown(lockRemSec)})</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Cancel &amp; Refund</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {ord.status === 'received' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={actioningId === ord.id}
+                          onClick={() => void handleOrderAction(ord.id, 'retry')}
+                          className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/35 text-blue-200 font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Next SMS</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actioningId === ord.id}
+                          onClick={() => void handleOrderAction(ord.id, 'finish')}
+                          className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Finish</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* SastaSMS-style Cancel & Refund Popup Modal */}
       {cancelModalOrder && (() => {
