@@ -69,6 +69,44 @@ export const AppsOtpPage: React.FC = () => {
   const [activeModalOrderId, setActiveModalOrderId] = useState<string | null>(null);
   const [cancelModalOrderId, setCancelModalOrderId] = useState<string | null>(null);
   const [serverCancelUnlockMap, setServerCancelUnlockMap] = useState<Record<string, number>>({});
+  const [serverExpiryMap, setServerExpiryMap] = useState<Record<string, number>>({});
+
+  const ordersRef = useRef<UserOtpOrderItem[]>(orders);
+  ordersRef.current = orders;
+
+  const syncOrderTimers = useCallback((list: UserOtpOrderItem[]) => {
+    if (!list || list.length === 0) return;
+    const now = Date.now();
+    setServerCancelUnlockMap((prev) => {
+      const next = { ...prev };
+      for (const ord of list) {
+        if (typeof ord.remainingCancelLockSeconds === 'number') {
+          const candidate = now + Math.max(0, ord.remainingCancelLockSeconds) * 1000;
+          if (ord.remainingCancelLockSeconds > 0) {
+            next[ord.id] = candidate;
+          } else if (!(typeof prev[ord.id] === 'number' && prev[ord.id] > now)) {
+            next[ord.id] = candidate;
+          }
+        } else if (ord.status === 'waiting') {
+          const createdMs = Date.parse(ord.createdAt);
+          const lockSec = ord.cancelLockSeconds > 0 ? ord.cancelLockSeconds : 120;
+          if (Number.isFinite(createdMs) && typeof prev[ord.id] !== 'number') {
+            next[ord.id] = createdMs + lockSec * 1000;
+          }
+        }
+      }
+      return next;
+    });
+    setServerExpiryMap((prev) => {
+      const next = { ...prev };
+      for (const ord of list) {
+        if (typeof ord.remainingExpirySeconds === 'number') {
+          next[ord.id] = now + Math.max(0, ord.remainingExpirySeconds) * 1000;
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -77,62 +115,93 @@ export const AppsOtpPage: React.FC = () => {
         userFetchApprovedOtpServices(),
         userFetchOtpOrders().catch(() => ({ orders: [] as UserOtpOrderItem[] })),
       ]);
+      const loadedOrders = ordRes.orders || [];
       setServices(svcRes.services || []);
       setCountries(svcRes.countries || []);
-      setOrders(ordRes.orders || []);
+      setOrders(loadedOrders);
+      syncOrderTimers(loadedOrders);
     } catch (err: any) {
       showToast('error', err?.message || 'Failed to load APPs OTP services.');
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [showToast, syncOrderTimers]);
 
   useEffect(() => {
     void loadInitial();
   }, [loadInitial]);
 
-  // Immediate sync + 5s auto-poll for waiting OTP activations
-  useEffect(() => {
-    const waitingOrders = orders.filter((o) => o.status === 'waiting');
-    if (waitingOrders.length === 0) return;
+  const hasWaitingOrders = useMemo(
+    () => orders.some((o) => o.status === 'waiting'),
+    [orders]
+  );
 
-    const pollOnce = () => {
-      for (const ord of waitingOrders.slice(0, 3)) {
-        userCheckOtpStatus(ord.id)
-          .then((res) => {
-            setOrders((prev) =>
-              prev.map((item) => (item.id === ord.id ? res.order : item))
-            );
-            if (res.order.smsCode && !ord.smsCode) {
-              showToast('success', `OTP received for ${res.order.serviceName}: ${res.order.smsCode}`);
-            }
-            if (typeof res.remainingBalance === 'number') {
-              window.dispatchEvent(new CustomEvent('vault:wallet-updated'));
+  const hasActiveOrModal = useMemo(
+    () =>
+      orders.some((o) => o.status === 'waiting' || o.status === 'received') ||
+      Boolean(cancelModalOrderId) ||
+      Boolean(activeModalOrderId),
+    [orders, cancelModalOrderId, activeModalOrderId]
+  );
+
+  // Clean 5s auto-poll for waiting OTP activations (uses ordersRef to avoid request loops)
+  useEffect(() => {
+    if (!hasWaitingOrders) return;
+
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollOnce = async () => {
+      if (inFlight || cancelled) return;
+      const waiting = ordersRef.current.filter((o) => o.status === 'waiting').slice(0, 3);
+      if (waiting.length === 0) return;
+
+      inFlight = true;
+      try {
+        await Promise.all(
+          waiting.map(async (ord) => {
+            try {
+              const res = await userCheckOtpStatus(ord.id);
+              if (cancelled) return;
+              syncOrderTimers([res.order]);
+              setOrders((prev) =>
+                prev.map((item) => (item.id === ord.id ? res.order : item))
+              );
+              if (res.order.smsCode && !ord.smsCode) {
+                showToast('success', `OTP received for ${res.order.serviceName}: ${res.order.smsCode}`);
+              }
+              if (typeof res.remainingBalance === 'number') {
+                window.dispatchEvent(new CustomEvent('vault:wallet-updated'));
+              }
+            } catch {
+              // ignore transient poll error and try again on next 5s tick
             }
           })
-          .catch(() => undefined);
+        );
+      } finally {
+        inFlight = false;
       }
     };
 
-    pollOnce();
-    const timer = window.setInterval(pollOnce, 5000);
-    return () => window.clearInterval(timer);
-  }, [orders, showToast]);
+    const timer = window.setInterval(() => {
+      void pollOnce();
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hasWaitingOrders, showToast, syncOrderTimers]);
 
   // 1-second live timer ticker for active expiry & cancel-lock countdowns
   useEffect(() => {
-    const hasWaitingOrModal =
-      orders.some((o) => o.status === 'waiting' || o.status === 'received') ||
-      Boolean(cancelModalOrderId) ||
-      Boolean(activeModalOrderId);
-    if (!hasWaitingOrModal) return;
+    if (!hasActiveOrModal) return;
 
     setNowMs(Date.now());
     const ticker = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(ticker);
-  }, [orders, cancelModalOrderId, activeModalOrderId]);
+  }, [hasActiveOrModal]);
 
   const handleSelectService = async (svc: UserOtpServiceItem) => {
     setSelectedService(svc);
@@ -230,6 +299,7 @@ export const AppsOtpPage: React.FC = () => {
         serviceCode: selectedService.code,
         countryCode: selectedCountryCode || '22',
       });
+      syncOrderTimers([res.order]);
       setOrders((prev) => [res.order, ...prev]);
       setActiveModalOrderId(res.order.id);
       window.dispatchEvent(new CustomEvent('vault:wallet-updated'));
@@ -249,6 +319,7 @@ export const AppsOtpPage: React.FC = () => {
     setPollingId(orderId);
     try {
       const res = await userCheckOtpStatus(orderId);
+      syncOrderTimers([res.order]);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       if (res.order.smsCode) {
         showToast('success', `OTP Code: ${res.order.smsCode}`);
@@ -272,6 +343,7 @@ export const AppsOtpPage: React.FC = () => {
     setActioningId(orderId);
     try {
       const res = await userPerformOtpAction(orderId, action);
+      syncOrderTimers([res.order]);
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       if (action === 'cancel') {
         setCancelModalOrderId(null);
@@ -299,16 +371,22 @@ export const AppsOtpPage: React.FC = () => {
   };
 
   const getCancelLockRemainingSec = (ord: UserOtpOrderItem): number => {
+    if (ord.status !== 'waiting' || ord.smsCode) return 0;
+    if (typeof serverCancelUnlockMap[ord.id] === 'number') {
+      return Math.max(0, Math.ceil((serverCancelUnlockMap[ord.id] - nowMs) / 1000));
+    }
     const createdMs = Date.parse(ord.createdAt);
+    const lockSec = ord.cancelLockSeconds > 0 ? ord.cancelLockSeconds : 120;
     const baseUnlockMs = Number.isFinite(createdMs)
-      ? createdMs + (ord.cancelLockSeconds || 0) * 1000
+      ? createdMs + lockSec * 1000
       : 0;
-    const serverUnlockMs = serverCancelUnlockMap[ord.id] || 0;
-    const unlockAtMs = Math.max(baseUnlockMs, serverUnlockMs);
-    return Math.max(0, Math.ceil((unlockAtMs - nowMs) / 1000));
+    return Math.max(0, Math.ceil((baseUnlockMs - nowMs) / 1000));
   };
 
   const getExpiryRemainingSec = (ord: UserOtpOrderItem): number => {
+    if (typeof serverExpiryMap[ord.id] === 'number') {
+      return Math.max(0, Math.floor((serverExpiryMap[ord.id] - nowMs) / 1000));
+    }
     const expMs = Date.parse(ord.expiresAt);
     if (!Number.isFinite(expMs)) return 0;
     return Math.max(0, Math.floor((expMs - nowMs) / 1000));

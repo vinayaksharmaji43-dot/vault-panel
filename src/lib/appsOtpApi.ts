@@ -55,6 +55,8 @@ export interface UserOtpOrderItem {
   smsCode: string | null;
   smsText: string | null;
   cancelLockSeconds: number;
+  remainingCancelLockSeconds?: number;
+  remainingExpirySeconds?: number;
   expiresAt: string;
   refunded: boolean;
   createdAt: string;

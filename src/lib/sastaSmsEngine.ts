@@ -756,9 +756,11 @@ export async function buyOtpNumber(
         json.cancel_lock ??
         json.cancelLock ??
         json.cancel_lock_seconds ??
+        json.lock_seconds ??
         json.can_cancel_in;
+      const parsedLock = rawLock !== undefined && rawLock !== null ? Number(rawLock) : NaN;
       cancelLockSeconds =
-        rawLock !== undefined && rawLock !== null ? Number(rawLock) || 0 : 0;
+        Number.isFinite(parsedLock) && parsedLock > 0 ? Math.ceil(parsedLock) : 120;
       expiresIn = Number(json.expires_in ?? json.expiresIn ?? expiresIn) || 1200;
       if (Number(json.cost ?? json.price ?? 0) > 0) {
         actualProviderCost = round2(Number(json.cost ?? json.price));
@@ -767,6 +769,7 @@ export async function buyOtpNumber(
       const parts = rawText.split(':');
       activationId = String(parts[1] || '').trim();
       phoneNumber = String(parts[2] || '').trim();
+      cancelLockSeconds = 120;
     } else {
       const errMsg = mapSastaSmsError(
         String(json?.error || json?.message || json?.status || rawText),
@@ -858,6 +861,22 @@ export async function buyOtpNumber(
 }
 
 function sanitizeUserOtpOrder(o: OtpOrderRecord) {
+  const effectiveLockSec =
+    typeof o.cancelLockSeconds === 'number' && o.cancelLockSeconds > 0
+      ? o.cancelLockSeconds
+      : 120;
+  const createdMs = Date.parse(o.createdAt);
+  const expiresMs = Date.parse(o.expiresAt);
+  const now = Date.now();
+  const remainingCancelLockSeconds =
+    o.status === 'waiting' && Number.isFinite(createdMs)
+      ? Math.max(0, Math.ceil((createdMs + effectiveLockSec * 1000 - now) / 1000))
+      : 0;
+  const remainingExpirySeconds =
+    (o.status === 'waiting' || o.status === 'received') && Number.isFinite(expiresMs)
+      ? Math.max(0, Math.floor((expiresMs - now) / 1000))
+      : 0;
+
   return {
     id: o.id,
     activationId: o.activationId,
@@ -871,7 +890,9 @@ function sanitizeUserOtpOrder(o: OtpOrderRecord) {
     status: o.status,
     smsCode: o.smsCode,
     smsText: o.smsText,
-    cancelLockSeconds: o.cancelLockSeconds,
+    cancelLockSeconds: effectiveLockSec,
+    remainingCancelLockSeconds,
+    remainingExpirySeconds,
     expiresAt: o.expiresAt,
     refunded: o.refunded,
     createdAt: o.createdAt,
@@ -1098,7 +1119,8 @@ export async function performOtpOrderAction(
 
   if (errCode.includes('EARLY_CANCEL_DENIED')) {
     const elapsedSec = Math.floor((Date.now() - Date.parse(order.createdAt)) / 1000);
-    const lockFallback = Math.max(0, (order.cancelLockSeconds || 0) - elapsedSec);
+    const effectiveLock = order.cancelLockSeconds > 0 ? order.cancelLockSeconds : 120;
+    const lockFallback = Math.max(0, effectiveLock - elapsedSec);
     const waitSec = Number(json?.wait_seconds || 0) || (lockFallback > 0 ? lockFallback : undefined);
     return {
       statusCode: 400,
