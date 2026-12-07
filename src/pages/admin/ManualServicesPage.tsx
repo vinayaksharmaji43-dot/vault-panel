@@ -12,6 +12,7 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Star,
 } from 'lucide-react';
 import {
   doc,
@@ -28,6 +29,7 @@ import {
   clearServicesCache,
   fetchAllAdminServices,
   publishNotPanelServicesToDatabase,
+  setServiceFeatured,
 } from '../../lib/servicesManager';
 import type { ServiceDoc } from '../../types/dashboard';
 
@@ -61,6 +63,9 @@ export const ManualServicesPage: React.FC = () => {
   const [formMax, setFormMax] = useState('100000');
   const [formApproved, setFormApproved] = useState(true);
   const [formActive, setFormActive] = useState(true);
+  const [formFeatured, setFormFeatured] = useState(false);
+  const [featuredOnly, setFeaturedOnly] = useState(false);
+  const [togglingFeaturedId, setTogglingFeaturedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const { showToast } = useToast();
@@ -110,6 +115,7 @@ export const ManualServicesPage: React.FC = () => {
     setFormMax('100000');
     setFormApproved(true);
     setFormActive(true);
+    setFormFeatured(false);
     setModalOpen(true);
   };
 
@@ -123,6 +129,7 @@ export const ManualServicesPage: React.FC = () => {
     setFormMax(String(s.maxQuantity));
     setFormApproved(s.approved);
     setFormActive(s.active);
+    setFormFeatured(Boolean(s.featured));
     setModalOpen(true);
   };
 
@@ -221,6 +228,9 @@ export const ManualServicesPage: React.FC = () => {
       // Keep both databases in sync without blocking UI on whichever is slower
       await Promise.any([firestoreSave, supabaseSave]);
 
+      await setServiceFeatured(serviceId, formFeatured).catch(() => undefined);
+      savedService.featured = formFeatured;
+
       clearServicesCache();
       setServices((prev) => {
         if (editingService) {
@@ -271,9 +281,29 @@ export const ManualServicesPage: React.FC = () => {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [services]);
 
+  const handleToggleFeatured = async (s: ServiceDoc) => {
+    const nextFeatured = !s.featured;
+    setTogglingFeaturedId(s.id);
+    try {
+      await setServiceFeatured(s.id, nextFeatured);
+      setServices((prev) =>
+        prev.map((item) => (item.id === s.id ? { ...item, featured: nextFeatured } : item))
+      );
+      showToast(
+        'success',
+        nextFeatured ? `"${s.name}" marked as Featured.` : `"${s.name}" removed from Featured.`
+      );
+    } catch (err: any) {
+      showToast('error', 'Failed to update featured status: ' + (err?.message || 'Error'));
+    } finally {
+      setTogglingFeaturedId(null);
+    }
+  };
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return services.filter((s) => {
+      if (featuredOnly && !s.featured) return false;
       if (selectedCat !== 'All' && s.category !== selectedCat) return false;
       if (!q) return true;
       return (
@@ -350,6 +380,21 @@ export const ManualServicesPage: React.FC = () => {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={() => {
+              setFeaturedOnly((v) => !v);
+              setCurrentPage(1);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              featuredOnly
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            <Star className={`w-3.5 h-3.5 ${featuredOnly ? 'fill-amber-400 text-amber-400' : ''}`} />
+            <span>Featured</span>
+          </button>
         </div>
       </div>
 
@@ -428,6 +473,19 @@ export const ManualServicesPage: React.FC = () => {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleFeatured(s)}
+                          disabled={togglingFeaturedId === s.id}
+                          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                            s.featured
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+                              : 'bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-amber-300'
+                          }`}
+                          title={s.featured ? 'Remove from Featured' : 'Mark as Featured'}
+                        >
+                          <Star className={`w-3.5 h-3.5 ${s.featured ? 'fill-amber-400 text-amber-400' : ''}`} />
+                        </button>
                         <button
                           onClick={() => openEditModal(s)}
                           className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 transition-colors cursor-pointer"
@@ -567,7 +625,7 @@ export const ManualServicesPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-6 pt-2">
+              <div className="flex flex-wrap items-center gap-5 pt-2">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -585,6 +643,15 @@ export const ManualServicesPage: React.FC = () => {
                     className="rounded bg-slate-950 border-slate-800 text-amber-500 focus:ring-0"
                   />
                   <span className="text-slate-300 font-medium">Active (Visible to users)</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formFeatured}
+                    onChange={(e) => setFormFeatured(e.target.checked)}
+                    className="rounded bg-slate-950 border-slate-800 text-amber-500 focus:ring-0"
+                  />
+                  <span className="text-amber-300 font-medium">Featured on Overview</span>
                 </label>
               </div>
 

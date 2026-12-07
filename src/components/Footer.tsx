@@ -131,7 +131,7 @@ export const Footer: React.FC<FooterProps> = ({
               <li>YouTube Services</li>
               <li>Instagram Services</li>
               <li>Telegram Services</li>
-              <li>APPs OTP &amp; Digital Services</li>
+              <li>Dual-Server SMM Services</li>
             </ul>
           </div>
 

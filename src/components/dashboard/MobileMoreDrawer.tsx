@@ -75,13 +75,6 @@ const DRAWER_SECTIONS: DrawerSection[] = [
         emoji: '🚀',
         match: (p) => p.startsWith('/dashboard/new-order'),
       },
-      {
-        id: 'apps-otp',
-        label: 'APPs OTP',
-        to: '/dashboard/apps-otp',
-        emoji: '📱',
-        match: (p) => p.startsWith('/dashboard/apps-otp'),
-      },
     ],
   },
   {

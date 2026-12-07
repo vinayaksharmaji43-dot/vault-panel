@@ -190,13 +190,95 @@ export const NOTPANEL_CORE_MAP = new Map(
 const SERVICES_CACHE_TTL_MS = 5 * 60 * 1000;
 const SERVICES_FETCH_TIMEOUT_MS = 15000;
 const SUPABASE_PAGE_SIZE = 1000;
+export const FEATURED_SERVICES_SETTING_KEY = 'featured_service_ids';
 
 let cachedApprovedServices: ServiceDoc[] | null = null;
 let cachedAllServices: ServiceDoc[] | null = null;
 let cachedMetaMap: Record<string, ServiceMetaTuple> | null = null;
 let cachedPrimeSmmMetaMap: Record<string, ServiceMetaTuple> | null = null;
+let cachedFeaturedIds: string[] | null = null;
+let lastFeaturedFetchTime = 0;
 let lastServicesFetchTime = 0;
 let inFlightServicesPromise: Promise<ServiceDoc[]> | null = null;
+
+export async function fetchFeaturedServiceIds(forceRefresh = false): Promise<string[]> {
+  if (
+    !forceRefresh &&
+    cachedFeaturedIds !== null &&
+    Date.now() - lastFeaturedFetchTime < SERVICES_CACHE_TTL_MS
+  ) {
+    return cachedFeaturedIds;
+  }
+
+  try {
+    const { data, error } = await withTimeout(
+      Promise.resolve(
+        supabase
+          .from('admin_settings')
+          .select('value')
+          .eq('key', FEATURED_SERVICES_SETTING_KEY)
+          .maybeSingle()
+      ),
+      3500
+    );
+
+    if (!error && data?.value) {
+      const val = data.value as { ids?: unknown } | unknown[];
+      const rawIds = Array.isArray(val)
+        ? val
+        : Array.isArray((val as { ids?: unknown })?.ids)
+        ? ((val as { ids: unknown[] }).ids)
+        : [];
+      const clean = Array.from(new Set(rawIds.map((id) => String(id).trim()).filter(Boolean)));
+      cachedFeaturedIds = clean;
+      lastFeaturedFetchTime = Date.now();
+      return clean;
+    }
+  } catch {
+    // non-fatal
+  }
+
+  return cachedFeaturedIds || [];
+}
+
+export async function setServiceFeatured(
+  serviceId: string,
+  featured: boolean
+): Promise<string[]> {
+  const cleanId = String(serviceId || '').trim();
+  if (!cleanId) return cachedFeaturedIds || [];
+
+  const current = await fetchFeaturedServiceIds(true);
+  const nextSet = new Set(current);
+  if (featured) {
+    nextSet.add(cleanId);
+  } else {
+    nextSet.delete(cleanId);
+  }
+  const nextIds = Array.from(nextSet);
+  const nowIso = new Date().toISOString();
+
+  const { error } = await supabase.from('admin_settings').upsert(
+    {
+      key: FEATURED_SERVICES_SETTING_KEY,
+      value: { ids: nextIds, updatedAt: nowIso },
+      updated_at: nowIso,
+    },
+    { onConflict: 'key' }
+  );
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  cachedFeaturedIds = nextIds;
+  lastFeaturedFetchTime = Date.now();
+  clearServicesCache();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vault:featured-services-updated'));
+  }
+  return nextIds;
+}
 
 export function getCachedApprovedServices(): ServiceDoc[] | null {
   if (cachedApprovedServices && Date.now() - lastServicesFetchTime < SERVICES_CACHE_TTL_MS) {
@@ -451,10 +533,14 @@ export async function fetchApprovedServices(options?: {
 
   inFlightServicesPromise = (async () => {
     try {
-      const config = await getPricingConfig().catch(() => ({
-        usdInrRate: DEFAULT_USD_INR_RATE,
-        markupPercent: MARKUP_PERCENT,
-      }));
+      const [config, featuredIds] = await Promise.all([
+        getPricingConfig().catch(() => ({
+          usdInrRate: DEFAULT_USD_INR_RATE,
+          markupPercent: MARKUP_PERCENT,
+        })),
+        fetchFeaturedServiceIds(Boolean(options?.forceRefresh)),
+      ]);
+      const featuredSet = new Set(featuredIds);
       const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
 
       // Authoritative catalog lives in Supabase (synced from Server 1 & Server 2 APIs).
@@ -525,9 +611,14 @@ export async function fetchApprovedServices(options?: {
         result = buildCoreServicesList(exchangeRate);
       }
 
-      cachedApprovedServices = result;
+      const taggedResult = result.map((svc) => ({
+        ...svc,
+        featured: featuredSet.has(svc.id),
+      }));
+
+      cachedApprovedServices = taggedResult;
       lastServicesFetchTime = Date.now();
-      return result;
+      return taggedResult;
     } finally {
       inFlightServicesPromise = null;
     }
@@ -550,16 +641,20 @@ export async function fetchAllAdminServices(options?: {
     return cachedAllServices;
   }
 
-  const config = await getPricingConfig().catch(() => ({
-    usdInrRate: DEFAULT_USD_INR_RATE,
-    markupPercent: MARKUP_PERCENT,
-  }));
+  const [config, featuredIds] = await Promise.all([
+    getPricingConfig().catch(() => ({
+      usdInrRate: DEFAULT_USD_INR_RATE,
+      markupPercent: MARKUP_PERCENT,
+    })),
+    fetchFeaturedServiceIds(Boolean(options?.forceRefresh)),
+  ]);
+  const featuredSet = new Set(featuredIds);
   const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
 
   try {
     const { rows, metaMap, primeSmmMetaMap } = await fetchAllSupabaseServices(false);
-    const list = rows.map((d: any) =>
-      normalizeServicePricing(
+    const list = rows.map((d: any) => {
+      const normalized = normalizeServicePricing(
         {
           id: d.id,
           name: d.name,
@@ -575,8 +670,12 @@ export async function fetchAllAdminServices(options?: {
         exchangeRate,
         metaMap,
         primeSmmMetaMap
-      )
-    );
+      );
+      return {
+        ...normalized,
+        featured: featuredSet.has(normalized.id),
+      };
+    });
     cachedAllServices = list;
     return list;
   } catch {

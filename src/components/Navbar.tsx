@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Menu, X, ArrowRight, LogIn, Sparkles, LogOut, ShieldAlert } from 'lucide-react';
+import { Menu, X, ArrowRight, LogIn, Sparkles, LogOut, ShieldAlert, Rocket } from 'lucide-react';
 import type { User } from '../lib/firebase';
 import { VaultBrandIcon } from './VaultBrandIcon';
 
 interface NavbarProps {
   onOpenLogin: () => void;
   onOpenGetStarted: () => void;
+  onOrderNow?: () => void;
+  isRegisteredVisitor?: boolean;
   currentUser: User | null;
   onSignOut: () => void;
   topBannerVisible?: boolean;
@@ -15,6 +17,8 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   onOpenLogin,
   onOpenGetStarted,
+  onOrderNow,
+  isRegisteredVisitor = false,
   currentUser,
   onSignOut,
   topBannerVisible = false,
@@ -146,6 +150,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </span>
                 </button>
                 <button
+                  onClick={onOrderNow || onOpenLogin}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 rounded-xl shadow-md shadow-indigo-600/25 transition-all cursor-pointer"
+                >
+                  <Rocket className="w-3.5 h-3.5" />
+                  <span>Order Now</span>
+                </button>
+                <button
                   onClick={onSignOut}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-slate-900/80 hover:bg-slate-800 border border-slate-800 rounded-xl transition-colors cursor-pointer"
                   title="Sign out"
@@ -165,12 +176,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
 
                 <button
-                  onClick={onOpenGetStarted}
+                  onClick={isRegisteredVisitor ? (onOrderNow || onOpenLogin) : onOpenGetStarted}
                   className="relative group inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 rounded-xl shadow-md shadow-indigo-600/25 hover:shadow-indigo-500/40 transition-all duration-200 cursor-pointer overflow-hidden"
                 >
                   <span className="relative z-10 flex items-center gap-1.5">
-                    Get Started
-                    <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                    {isRegisteredVisitor ? (
+                      <>
+                        <Rocket className="w-4 h-4" />
+                        <span>Order Now</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Get Started</span>
+                        <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                      </>
+                    )}
                   </span>
                   <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-200" />
                 </button>
@@ -183,9 +203,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             {currentUser ? (
               <Link
                 to="/dashboard/services"
-                className="px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-lg sm:hidden shadow-md"
+                className="px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-lg sm:hidden shadow-md inline-flex items-center gap-1"
               >
-                Services
+                <Rocket className="w-3.5 h-3.5" />
+                <span>Order Now</span>
               </Link>
             ) : (
               <button
@@ -238,16 +259,28 @@ export const Navbar: React.FC<NavbarProps> = ({
               </Link>
             )}
             {currentUser ? (
-              <button
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onSignOut();
-                }}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl"
-              >
-                <LogOut className="w-4 h-4 text-slate-400" />
-                <span>Sign Out ({currentUser.email})</span>
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    (onOrderNow || onOpenLogin)();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl shadow-md shadow-indigo-600/30"
+                >
+                  <Rocket className="w-4 h-4" />
+                  <span>Order Now</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onSignOut();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl"
+                >
+                  <LogOut className="w-4 h-4 text-slate-400" />
+                  <span>Sign Out ({currentUser.email})</span>
+                </button>
+              </>
             ) : (
               <>
                 <button
@@ -263,12 +296,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    onOpenGetStarted();
+                    (isRegisteredVisitor ? (onOrderNow || onOpenLogin) : onOpenGetStarted)();
                   }}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-xl shadow-md shadow-indigo-600/30"
                 >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Get Started</span>
+                  {isRegisteredVisitor ? <Rocket className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+                  <span>{isRegisteredVisitor ? 'Order Now' : 'Get Started'}</span>
                 </button>
               </>
             )}

@@ -10,7 +10,9 @@ import {
   Activity,
   Layers,
   BarChart3,
-  ListChecks
+  ListChecks,
+  Rocket,
+  LayoutDashboard,
 } from 'lucide-react';
 
 import { VaultBrandIcon } from './VaultBrandIcon';
@@ -19,12 +21,25 @@ interface HeroProps {
   onOpenLogin: () => void;
   onOpenRegister?: () => void;
   onExploreHowItWorks: () => void;
+  onOrderNow?: () => void;
+  onOpenDashboard?: () => void;
+  isLoggedIn?: boolean;
+  isRegisteredVisitor?: boolean;
 }
 
 type PreviewTab = 'orders' | 'analytics';
 
-export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExploreHowItWorks }) => {
+export const Hero: React.FC<HeroProps> = ({
+  onOpenLogin,
+  onOpenRegister,
+  onExploreHowItWorks,
+  onOrderNow,
+  onOpenDashboard,
+  isLoggedIn = false,
+  isRegisteredVisitor = false,
+}) => {
   const [activeTab, setActiveTab] = useState<PreviewTab>('orders');
+  const showOrderNowInsteadOfRegister = isLoggedIn || isRegisteredVisitor;
 
   return (
     <section id="home" className="relative pt-28 pb-16 lg:pt-36 lg:pb-24 overflow-hidden bg-grid-pattern">
@@ -63,21 +78,42 @@ export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExplo
 
           {/* Action Buttons */}
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3.5 w-full sm:w-auto">
-            <button
-              onClick={onOpenRegister || onOpenLogin}
-              className="btn-shimmer w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl text-base font-semibold text-white bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 shadow-xl shadow-indigo-600/30 hover:shadow-cyan-500/40 transition-all duration-300 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
-            >
-              <Sparkles className="w-5 h-5" />
-              <span>Create Account (Register)</span>
-            </button>
+            {showOrderNowInsteadOfRegister ? (
+              <button
+                onClick={onOrderNow || onOpenLogin}
+                className="btn-shimmer w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl text-base font-bold text-white bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 shadow-xl shadow-indigo-600/35 hover:shadow-cyan-500/45 transition-all duration-300 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
+              >
+                <Rocket className="w-5 h-5" />
+                <span>Order Now</span>
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            ) : (
+              <button
+                onClick={onOpenRegister || onOpenLogin}
+                className="btn-shimmer w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl text-base font-semibold text-white bg-gradient-to-r from-indigo-600 via-indigo-500 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 shadow-xl shadow-indigo-600/30 hover:shadow-cyan-500/40 transition-all duration-300 cursor-pointer transform hover:-translate-y-0.5 active:translate-y-0"
+              >
+                <Sparkles className="w-5 h-5" />
+                <span>Create Account (Register)</span>
+              </button>
+            )}
 
-            <button
-              onClick={onOpenLogin}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-4 rounded-xl text-base font-semibold text-slate-200 hover:text-white bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 hover:border-indigo-500/50 backdrop-blur-md transition-all duration-200 cursor-pointer"
-            >
-              <LogIn className="w-5 h-5 text-cyan-400" />
-              <span>Login</span>
-            </button>
+            {isLoggedIn ? (
+              <button
+                onClick={onOpenDashboard || onOpenLogin}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-4 rounded-xl text-base font-semibold text-slate-200 hover:text-white bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 hover:border-indigo-500/50 backdrop-blur-md transition-all duration-200 cursor-pointer"
+              >
+                <LayoutDashboard className="w-5 h-5 text-cyan-400" />
+                <span>Dashboard</span>
+              </button>
+            ) : (
+              <button
+                onClick={onOpenLogin}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-4 rounded-xl text-base font-semibold text-slate-200 hover:text-white bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 hover:border-indigo-500/50 backdrop-blur-md transition-all duration-200 cursor-pointer"
+              >
+                <LogIn className="w-5 h-5 text-cyan-400" />
+                <span>Login</span>
+              </button>
+            )}
 
             <button
               onClick={onExploreHowItWorks}

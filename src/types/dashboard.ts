@@ -33,6 +33,7 @@ export interface ServiceDoc {
   maxQuantity: number;
   approved: boolean;
   active: boolean;
+  featured?: boolean;
   providerId?: string;
   providerCost?: number; // Provider cost in INR per 1,000 units
   providerRateUSD?: number; // Raw provider rate in USD per 1,000 units (for USD providers)

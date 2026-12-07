@@ -737,6 +737,34 @@ export async function syncUserToDirectory(params: {
   }
 }
 
+const REGISTERED_DEVICE_KEY = 'vp_has_registered_account';
+
+export function markRegisteredOnDevice(): void {
+  try {
+    localStorage.setItem(REGISTERED_DEVICE_KEY, '1');
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export function hasRegisteredOnDevice(): boolean {
+  try {
+    if (localStorage.getItem(REGISTERED_DEVICE_KEY) === '1') {
+      return true;
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('vp_reg_') && localStorage.getItem(k) === '1') {
+        localStorage.setItem(REGISTERED_DEVICE_KEY, '1');
+        return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export async function checkUserRegistrationStatus(
   uid: string,
   email?: string | null
@@ -748,11 +776,13 @@ export async function checkUserRegistrationStatus(
     } catch {
       // ignore
     }
+    markRegisteredOnDevice();
     return true;
   }
 
   try {
     if (localStorage.getItem(`vp_reg_${uid}`) === '1') {
+      markRegisteredOnDevice();
       return true;
     }
   } catch {
@@ -778,6 +808,7 @@ export async function checkUserRegistrationStatus(
       } catch {
         // ignore
       }
+      markRegisteredOnDevice();
       return true;
     }
   } catch {
@@ -796,6 +827,7 @@ export async function checkUserRegistrationStatus(
       } catch {
         // ignore
       }
+      markRegisteredOnDevice();
       return true;
     }
   } catch {
@@ -874,6 +906,7 @@ export async function completeGoogleRegistration(params: {
   } catch {
     // ignore
   }
+  markRegisteredOnDevice();
 
   // 4. Best-effort Firestore profile sync (non-blocking)
   Promise.race([

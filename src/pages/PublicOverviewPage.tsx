@@ -15,6 +15,7 @@ import { AnnouncementTopSlider } from '../components/AnnouncementTopSlider';
 import { AnnouncementPopupModal } from '../components/AnnouncementPopupModal';
 import { useAuth } from '../context/AuthContext';
 import { fetchSitePlatformConfig, type SitePlatformConfig } from '../lib/siteConfigApi';
+import { hasRegisteredOnDevice } from '../lib/walletApi';
 import type { SiteAnnouncement } from '../lib/announcementEngine';
 import type { LegalPolicyType } from '../data/legalPolicies';
 
@@ -78,7 +79,19 @@ export const PublicOverviewPage: React.FC = () => {
     }
   }, [sessionError]);
 
+  const isLoggedIn = Boolean(user && !needsRegistration);
+  const isRegisteredVisitor = Boolean(isLoggedIn || hasRegisteredOnDevice());
+
   const handleOpenLogin = () => {
+    if (user) {
+      navigate(needsRegistration ? '/complete-registration' : '/dashboard/services');
+      return;
+    }
+    setAuthMode('login');
+    setAuthModalOpen(true);
+  };
+
+  const handleOrderNow = () => {
     if (user) {
       navigate(needsRegistration ? '/complete-registration' : '/dashboard/services');
       return;
@@ -92,7 +105,7 @@ export const PublicOverviewPage: React.FC = () => {
       navigate(needsRegistration ? '/complete-registration' : '/dashboard/services');
       return;
     }
-    setAuthMode('register');
+    setAuthMode(isRegisteredVisitor ? 'login' : 'register');
     setAuthModalOpen(true);
   };
 
@@ -148,6 +161,8 @@ export const PublicOverviewPage: React.FC = () => {
       <Navbar
         onOpenLogin={handleOpenLogin}
         onOpenGetStarted={handleOpenGetStarted}
+        onOrderNow={handleOrderNow}
+        isRegisteredVisitor={isRegisteredVisitor}
         currentUser={user}
         onSignOut={logout}
         topBannerVisible={sliderVisible}
@@ -160,6 +175,10 @@ export const PublicOverviewPage: React.FC = () => {
           onOpenLogin={handleOpenLogin}
           onOpenRegister={handleOpenGetStarted}
           onExploreHowItWorks={handleExploreHowItWorks}
+          onOrderNow={handleOrderNow}
+          onOpenDashboard={() => navigate('/dashboard')}
+          isLoggedIn={isLoggedIn}
+          isRegisteredVisitor={isRegisteredVisitor}
         />
 
         {/* Stats Strip */}
@@ -172,7 +191,11 @@ export const PublicOverviewPage: React.FC = () => {
         <HowItWorks onStartStep={handleStartStep} />
 
         {/* Services Category Preview */}
-        <ServicesPreview onOpenGetStarted={handleOpenGetStarted} />
+        <ServicesPreview
+          onOpenGetStarted={handleOpenGetStarted}
+          onOrderNow={handleOrderNow}
+          isRegisteredVisitor={isRegisteredVisitor}
+        />
 
         {/* About Vault Panel */}
         <AboutSection

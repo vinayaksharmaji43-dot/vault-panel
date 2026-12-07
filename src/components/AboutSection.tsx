@@ -46,7 +46,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
         </h2>
 
         <p className="mt-4 text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl mx-auto">
-          <strong>Vault Panel</strong> gives creators, resellers, and teams one fast gateway for SMM growth, live APPs OTP numbers, and automated UPI billing — with real-time tracking and auto-refund protection.
+          <strong>Vault Panel</strong> gives creators, resellers, and teams one fast gateway for SMM growth, dual-server fulfillment, and automated UPI billing — with real-time tracking and auto-refund protection.
         </p>
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">

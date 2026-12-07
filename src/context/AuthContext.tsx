@@ -17,6 +17,7 @@ import {
 import type { UserProfile } from '../types/dashboard';
 import {
   checkUserRegistrationStatus,
+  markRegisteredOnDevice,
   syncUserToDirectory,
 } from '../lib/walletApi';
 import { clearTelegramPopupSession } from '../lib/siteConfigApi';
@@ -249,6 +250,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch {}
 
         if (cachedRegistered) {
+          markRegisteredOnDevice();
           setNeedsRegistration(false);
           setCheckingRegistration(false);
         } else {

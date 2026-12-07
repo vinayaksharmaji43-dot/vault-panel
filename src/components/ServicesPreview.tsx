@@ -4,33 +4,45 @@ import {
   Info,
   Send,
   Globe,
-  ArrowRight
+  ArrowRight,
+  Rocket,
 } from 'lucide-react';
 
 // Crisp, accurate brand icon SVGs
-const YoutubeIcon: React.FC<{ className?: string }> = ({ className = "w-6 h-6" }) => (
-  <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+const YoutubeIcon: React.FC<{ className?: string }> = ({ className = "w-7 h-7" }) => (
+  <svg className={`${className} drop-shadow-sm`} viewBox="0 0 24 24" fill="currentColor">
     <path
-      fill="#ef4444"
+      fill="#FF2A2A"
       d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"
     />
   </svg>
 );
 
-const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-6 h-6" }) => (
-  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2" y="2" width="20" height="20" rx="5" ry="5" className="text-pink-500" stroke="currentColor" />
-    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" className="text-pink-400" stroke="currentColor" />
-    <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" className="text-pink-400" stroke="currentColor" />
+const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-7 h-7" }) => (
+  <svg className={`${className} drop-shadow-sm`} viewBox="0 0 24 24" fill="none" stroke="url(#spIgGrad)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <defs>
+      <linearGradient id="spIgGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+        <stop offset="0%" stopColor="#fbbf24" />
+        <stop offset="50%" stopColor="#f472b6" />
+        <stop offset="100%" stopColor="#a78bfa" />
+      </linearGradient>
+    </defs>
+    <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+    <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
   </svg>
 );
 
 interface ServicesPreviewProps {
   onOpenGetStarted: () => void;
+  onOrderNow?: () => void;
+  isRegisteredVisitor?: boolean;
 }
 
 export const ServicesPreview: React.FC<ServicesPreviewProps> = ({ 
-  onOpenGetStarted 
+  onOpenGetStarted,
+  onOrderNow,
+  isRegisteredVisitor = false,
 }) => {
   const categoryCards = [
     {
@@ -38,40 +50,40 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
       title: 'YouTube Services',
       description: 'High-retention views, subscribers, watch hours & likes.',
       tags: ['Retention Views', 'Subscribers', 'Watch Time'],
-      icon: <YoutubeIcon className="w-6 h-6" />,
+      icon: <YoutubeIcon className="w-7 h-7" />,
       topAccent: 'from-red-500 via-rose-500 to-transparent',
-      hoverClass: 'hover:border-red-500/40 hover:shadow-red-500/10',
-      iconBg: 'bg-red-500/10 border-red-500/25',
+      hoverClass: 'hover:border-red-500/50 hover:shadow-red-500/15',
+      iconBg: 'bg-gradient-to-br from-red-600/35 via-rose-500/25 to-red-900/30 border-red-400/55 shadow-lg shadow-red-500/25 ring-1 ring-inset ring-white/15',
     },
     {
       id: 'instagram',
       title: 'Instagram Services',
       description: 'Real followers, viral reel views, instant likes & reach.',
       tags: ['Followers', 'Reel Views', 'Instant Likes'],
-      icon: <InstagramIcon className="w-6 h-6" />,
+      icon: <InstagramIcon className="w-7 h-7" />,
       topAccent: 'from-pink-500 via-fuchsia-500 to-transparent',
-      hoverClass: 'hover:border-pink-500/40 hover:shadow-pink-500/10',
-      iconBg: 'bg-pink-500/10 border-pink-500/25',
+      hoverClass: 'hover:border-pink-500/50 hover:shadow-pink-500/15',
+      iconBg: 'bg-gradient-to-br from-amber-500/30 via-pink-500/35 to-violet-600/35 border-pink-400/55 shadow-lg shadow-pink-500/25 ring-1 ring-inset ring-white/15',
     },
     {
       id: 'telegram',
       title: 'Telegram Services',
       description: 'Channel members, post views, reactions & group growth.',
       tags: ['Members', 'Post Views', 'Reactions'],
-      icon: <Send className="w-6 h-6 text-sky-400" />,
+      icon: <Send className="w-7 h-7 text-sky-300 drop-shadow-sm" strokeWidth={2.4} />,
       topAccent: 'from-sky-400 via-cyan-500 to-transparent',
-      hoverClass: 'hover:border-sky-500/40 hover:shadow-sky-500/10',
-      iconBg: 'bg-sky-500/10 border-sky-500/25',
+      hoverClass: 'hover:border-sky-500/50 hover:shadow-sky-500/15',
+      iconBg: 'bg-gradient-to-br from-sky-500/35 via-blue-500/25 to-cyan-500/30 border-sky-400/55 shadow-lg shadow-sky-500/25 ring-1 ring-inset ring-white/15',
     },
     {
       id: 'other',
       title: 'Dual-Server SMM & More',
       description: 'Automated Server 1 & Server 2 routing for TikTok, X, Discord & SEO.',
       tags: ['Server 1 & 2', 'TikTok & X', 'Discord & SEO'],
-      icon: <Globe className="w-6 h-6 text-emerald-400" />,
+      icon: <Globe className="w-7 h-7 text-emerald-300 drop-shadow-sm" strokeWidth={2.4} />,
       topAccent: 'from-emerald-400 via-cyan-400 to-transparent',
-      hoverClass: 'hover:border-emerald-500/40 hover:shadow-emerald-500/10',
-      iconBg: 'bg-emerald-500/10 border-emerald-500/25',
+      hoverClass: 'hover:border-emerald-500/50 hover:shadow-emerald-500/15',
+      iconBg: 'bg-gradient-to-br from-emerald-500/35 via-teal-500/25 to-cyan-500/30 border-emerald-400/55 shadow-lg shadow-emerald-500/25 ring-1 ring-inset ring-white/15',
     },
   ];
 
@@ -114,7 +126,7 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
 
               <div>
                 {/* Platform Icon */}
-                <div className={`w-12 h-12 rounded-xl border flex items-center justify-center mb-5 group-hover:scale-110 transition-transform duration-300 ${cat.iconBg}`}>
+                <div className={`w-14 h-14 rounded-2xl border flex items-center justify-center mb-5 group-hover:scale-110 transition-transform duration-300 ${cat.iconBg}`}>
                   {cat.icon}
                 </div>
 
@@ -164,11 +176,20 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
             </p>
           </div>
           <button
-            onClick={onOpenGetStarted}
-            className="btn-shimmer relative z-10 flex-shrink-0 inline-flex items-center gap-2 px-7 py-3.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
+            onClick={isRegisteredVisitor ? (onOrderNow || onOpenGetStarted) : onOpenGetStarted}
+            className="btn-shimmer relative z-10 flex-shrink-0 inline-flex items-center gap-2 px-7 py-3.5 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 shadow-lg shadow-indigo-600/30 transition-all cursor-pointer"
           >
-            <Sparkles className="w-4 h-4" />
-            <span>Create Free Account</span>
+            {isRegisteredVisitor ? (
+              <>
+                <Rocket className="w-4 h-4" />
+                <span>Order Now</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>Create Free Account</span>
+              </>
+            )}
           </button>
         </div>
       </div>
