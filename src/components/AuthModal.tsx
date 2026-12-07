@@ -24,6 +24,7 @@ import {
   checkUserRegistrationStatus,
   completeGoogleRegistration,
 } from '../lib/walletApi';
+import { clearLoginAnnouncementSession } from '../lib/announcementApi';
 import { useAuth } from '../context/AuthContext';
 
 interface AuthModalProps {
@@ -92,12 +93,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const activeError = error || sessionError;
 
   const routeAfterAuth = async (signedInUser: User) => {
+    clearLoginAnnouncementSession(signedInUser.uid);
     const isReg = await checkUserRegistrationStatus(
       signedInUser.uid,
       signedInUser.email
     ).catch(() => false);
     onClose();
-    navigate(isReg ? '/dashboard' : '/complete-registration', { replace: true });
+    navigate(isReg ? '/dashboard/services' : '/complete-registration', { replace: true });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -130,8 +132,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           phone: phone.trim(),
         });
         markRegistrationComplete(fullName.trim());
+        clearLoginAnnouncementSession(cred.user.uid);
         onClose();
-        navigate('/dashboard', { replace: true });
+        navigate('/dashboard/services', { replace: true });
       }
     } catch (err) {
       setError(getFriendlyAuthError(err));
@@ -304,7 +307,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   onClose();
-                  navigate(needsRegistration ? '/complete-registration' : '/dashboard');
+                  navigate(needsRegistration ? '/complete-registration' : '/dashboard/services');
                 }}
                 className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-xs font-semibold text-white transition-all cursor-pointer"
               >

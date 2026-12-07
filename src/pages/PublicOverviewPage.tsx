@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { Hero } from '../components/Hero';
 import { StatsBanner } from '../components/StatsBanner';
-import { LatestUpdatesSection } from '../components/LatestUpdatesSection';
 import { Features } from '../components/Features';
 import { HowItWorks } from '../components/HowItWorks';
 import { ServicesPreview } from '../components/ServicesPreview';
@@ -60,7 +59,7 @@ export const PublicOverviewPage: React.FC = () => {
         if (shouldRedirect) sessionStorage.removeItem('vp_post_login_redirect');
       } catch {}
       if (shouldRedirect) {
-        navigate(needsRegistration ? '/complete-registration' : '/dashboard', { replace: true });
+        navigate(needsRegistration ? '/complete-registration' : '/dashboard/services', { replace: true });
       }
     }
   }, [user, needsRegistration, checkingRegistration, navigate]);
@@ -81,7 +80,7 @@ export const PublicOverviewPage: React.FC = () => {
 
   const handleOpenLogin = () => {
     if (user) {
-      navigate(needsRegistration ? '/complete-registration' : '/dashboard');
+      navigate(needsRegistration ? '/complete-registration' : '/dashboard/services');
       return;
     }
     setAuthMode('login');
@@ -90,7 +89,7 @@ export const PublicOverviewPage: React.FC = () => {
 
   const handleOpenGetStarted = () => {
     if (user) {
-      navigate(needsRegistration ? '/complete-registration' : '/dashboard');
+      navigate(needsRegistration ? '/complete-registration' : '/dashboard/services');
       return;
     }
     setAuthMode('register');
@@ -165,9 +164,6 @@ export const PublicOverviewPage: React.FC = () => {
 
         {/* Stats Strip */}
         <StatsBanner />
-
-        {/* Latest Platform Updates & Visual Showcase */}
-        <LatestUpdatesSection onOpenGetStarted={handleOpenGetStarted} />
 
         {/* Features Section (3 main cards) */}
         <Features onLearnMore={handleExploreHowItWorks} />

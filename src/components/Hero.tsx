@@ -42,7 +42,7 @@ export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExplo
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
             </span>
-            <span>APPs OTP + SMM Growth Platform</span>
+            <span>Dual-Server SMM Growth Platform</span>
           </div>
 
           {/* Main Heading */}
@@ -58,7 +58,7 @@ export const Hero: React.FC<HeroProps> = ({ onOpenLogin, onOpenRegister, onExplo
 
           {/* Subtitle */}
           <p className="mt-5 text-base sm:text-xl text-slate-300/90 max-w-2xl font-normal leading-relaxed">
-            Fast SMM growth, live APPs OTP numbers &amp; instant UPI wallet — automated 24/7.
+            Fast SMM growth, dual-server fulfillment &amp; instant UPI wallet — automated 24/7.
           </p>
 
           {/* Action Buttons */}

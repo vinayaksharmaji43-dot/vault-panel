@@ -9,6 +9,7 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
+  Menu,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../admin/ToastProvider';
@@ -312,9 +313,6 @@ export const DashboardLayout: React.FC = () => {
     userProfile?.role === 'super_admin' ||
     userProfile?.role === 'support';
 
-  const isOverviewPage =
-    location.pathname === '/dashboard' || location.pathname === '/dashboard/';
-
   const handleLogout = async () => {
     await logout();
     navigate('/login', { replace: true });
@@ -597,10 +595,19 @@ export const DashboardLayout: React.FC = () => {
         {/* Top Bar */}
         <header className="sticky top-0 z-20 h-16 bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              ref={moreButtonRef}
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
             <Link
-              to="/dashboard"
+              to="/dashboard/services"
               className="lg:hidden shrink-0"
-              aria-label="Vault Panel Home"
+              aria-label="Vault Panel All Services"
             >
               <VaultBrandIcon className="w-8 h-8" />
             </Link>
@@ -624,30 +631,28 @@ export const DashboardLayout: React.FC = () => {
               </kbd>
             </button>
 
-            {!isOverviewPage && (
-              <div className="flex items-center gap-1.5">
-                <Link
-                  to="/dashboard/wallet"
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-blue-500/30 text-xs font-bold text-white transition-all active:scale-95"
-                  title="Available Wallet Balance"
-                >
-                  <Wallet className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                  <span className="text-cyan-300 whitespace-nowrap">
-                    {walletBalance === null
-                      ? '₹...'
-                      : formatCurrency(walletBalance, walletCurrency)}
-                  </span>
-                </Link>
+            <div className="flex items-center gap-1.5">
+              <Link
+                to="/dashboard/wallet"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-blue-500/30 text-xs font-bold text-white transition-all active:scale-95"
+                title="Available Wallet Balance"
+              >
+                <Wallet className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span className="text-cyan-300 whitespace-nowrap">
+                  {walletBalance === null
+                    ? '₹...'
+                    : formatCurrency(walletBalance, walletCurrency)}
+                </span>
+              </Link>
 
-                <Link
-                  to="/dashboard/wallet?addFunds=true"
-                  className="btn-shimmer hidden sm:inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all whitespace-nowrap active:scale-95"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>Add Funds</span>
-                </Link>
-              </div>
-            )}
+              <Link
+                to="/dashboard/wallet?addFunds=true"
+                className="btn-shimmer hidden sm:inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all whitespace-nowrap active:scale-95"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Add Funds</span>
+              </Link>
+            </div>
 
             {isAdmin && (
               <Link
@@ -695,19 +700,15 @@ export const DashboardLayout: React.FC = () => {
         </header>
 
         {/* Page Content with smooth transition + bottom safe-area spacing for MobileBottomNav */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-8 max-w-7xl w-full mx-auto min-w-0">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8 max-w-7xl w-full mx-auto min-w-0">
           <div key={location.pathname} className="animate-page-enter">
             <Outlet />
           </div>
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation (Mobile & Small Tablets) */}
-      <MobileBottomNav
-        moreOpen={moreOpen}
-        onOpenMore={() => setMoreOpen(true)}
-        moreButtonRef={moreButtonRef}
-      />
+      {/* Mobile Fixed Bottom Navigation (4 main tabs: Home, All Service, Add Fund, My Order) */}
+      <MobileBottomNav />
 
       {/* Mobile Right-Side Animated More Drawer */}
       <MobileMoreDrawer
@@ -741,6 +742,12 @@ export const DashboardLayout: React.FC = () => {
         forcedAnnouncement={forcedAnnouncement}
         onCloseForced={() => setForcedAnnouncement(null)}
         deferAutoPopups={checkingTelegramPopup || telegramPopupOpen}
+        loginAnnouncementMode
+        onAfterDismissToServices={() => {
+          if (!location.pathname.startsWith('/dashboard/services')) {
+            navigate('/dashboard/services');
+          }
+        }}
       />
     </div>
   );

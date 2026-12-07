@@ -1,17 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Wallet,
   ShoppingBag,
-  Clock,
-  CheckCircle2,
   PlusCircle,
   Layers,
   ClipboardList,
   ArrowUpRight,
   Sparkles,
   AlertCircle,
-  TrendingUp,
   ArrowDownLeft,
   ArrowUpRight as ArrowOut,
   Megaphone,
@@ -22,52 +19,14 @@ import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import { fetchActiveAnnouncements } from '../../lib/announcementApi';
-import { CardsSkeleton, TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
+import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { OrderDoc, TransactionDoc } from '../../types/dashboard';
 import type { SiteAnnouncement } from '../../lib/announcementEngine';
-
-function useAnimatedNumber(target: number, durationMs = 650): number {
-  const [displayValue, setDisplayValue] = useState(target);
-  const previousRef = useRef(target);
-
-  useEffect(() => {
-    const startVal = previousRef.current;
-    if (Math.abs(target - startVal) < 0.001) {
-      setDisplayValue(target);
-      previousRef.current = target;
-      return;
-    }
-
-    let rafId = 0;
-    const startTime = performance.now();
-
-    const tick = (now: number) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / durationMs);
-      // Ease out cubic
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const next = startVal + (target - startVal) * eased;
-      setDisplayValue(next);
-      if (progress < 1) {
-        rafId = requestAnimationFrame(tick);
-      } else {
-        previousRef.current = target;
-      }
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [target, durationMs]);
-
-  return displayValue;
-}
 
 export const OverviewPage: React.FC = () => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [walletBalance, setWalletBalance] = useState(0);
-  const [totalSpent, setTotalSpent] = useState(0);
   const [currency, setCurrency] = useState('INR');
   const [orders, setOrders] = useState<OrderDoc[]>([]);
   const [transactions, setTransactions] = useState<TransactionDoc[]>([]);
@@ -84,8 +43,6 @@ export const OverviewPage: React.FC = () => {
           dismissedMap: {},
         })),
       ]);
-      setWalletBalance(Number(walletData.wallet.availableBalance || 0));
-      setTotalSpent(Number(walletData.wallet.totalSpending || 0));
       setCurrency(walletData.wallet.currency || 'INR');
       setOrders(walletData.orders);
       setTransactions(walletData.transactions);
@@ -113,18 +70,6 @@ export const OverviewPage: React.FC = () => {
       window.removeEventListener('focus', handleWalletSync);
     };
   }, [loadDashboardStats]);
-
-  const totalOrders = orders.length;
-  const pendingOrders = orders.filter(
-    (o) => o.status === 'Pending' || o.status === 'Processing'
-  ).length;
-  const completedOrders = orders.filter((o) => o.status === 'Completed').length;
-
-  const animWalletBalance = useAnimatedNumber(walletBalance);
-  const animTotalSpent = useAnimatedNumber(totalSpent);
-  const animTotalOrders = Math.round(useAnimatedNumber(totalOrders));
-  const animCompleted = Math.round(useAnimatedNumber(completedOrders));
-  const animPending = Math.round(useAnimatedNumber(pendingOrders));
 
   const liveActivityFeed = useMemo(() => {
     type ActivityItem = {
@@ -222,51 +167,8 @@ export const OverviewPage: React.FC = () => {
     },
   ];
 
-  const statCards = [
-    {
-      label: 'Wallet Balance',
-      value: formatCurrency(animWalletBalance, currency),
-      subtext: 'Available balance',
-      icon: Wallet,
-      iconBg: 'from-blue-600 to-cyan-500',
-      hoverBorder: 'hover:border-cyan-500/40',
-    },
-    {
-      label: 'Total Spent',
-      value: formatCurrency(animTotalSpent, currency),
-      subtext: 'Cumulative order spend',
-      icon: TrendingUp,
-      iconBg: 'from-indigo-600 to-purple-500',
-      hoverBorder: 'hover:border-purple-500/40',
-    },
-    {
-      label: 'Total Orders',
-      value: animTotalOrders.toLocaleString(),
-      subtext: 'All-time submitted',
-      icon: ShoppingBag,
-      iconBg: 'from-blue-600 to-indigo-500',
-      hoverBorder: 'hover:border-blue-500/40',
-    },
-    {
-      label: 'Completed',
-      value: animCompleted.toLocaleString(),
-      subtext: 'Delivered orders',
-      icon: CheckCircle2,
-      iconBg: 'from-emerald-600 to-cyan-500',
-      hoverBorder: 'hover:border-emerald-500/40',
-    },
-    {
-      label: 'Pending',
-      value: animPending.toLocaleString(),
-      subtext: 'Pending & processing',
-      icon: Clock,
-      iconBg: 'from-sky-600 to-indigo-500',
-      hoverBorder: 'hover:border-sky-500/40',
-    },
-  ];
-
   return (
-    <div className="space-y-7">
+    <div className="space-y-6">
       {/* Welcome Banner */}
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900/95 via-[#0b1736] to-indigo-950/75 border border-blue-500/25 p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-xl">
         <div className="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-blue-600/15 blur-3xl" />
@@ -305,7 +207,7 @@ export const OverviewPage: React.FC = () => {
             <span>Add Funds</span>
           </Link>
           <Link
-            to="/dashboard/new-order"
+            to="/dashboard/services"
             className="btn-shimmer inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-xs sm:text-sm font-bold text-white shadow-lg shadow-blue-600/30 transition-all active:scale-[0.98]"
           >
             <PlusCircle className="w-4 h-4" />
@@ -318,38 +220,6 @@ export const OverviewPage: React.FC = () => {
         <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs sm:text-sm text-rose-300 flex items-center gap-2.5">
           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {/* 5 Animated Statistic Cards */}
-      {loading ? (
-        <CardsSkeleton count={5} />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-          {statCards.map((card) => {
-            const Icon = card.icon;
-            return (
-              <div
-                key={card.label}
-                className={`group rounded-2xl bg-slate-900/75 backdrop-blur border border-slate-800/90 ${card.hoverBorder} p-5 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-950/40`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    {card.label}
-                  </span>
-                  <div
-                    className={`w-9 h-9 rounded-xl bg-gradient-to-br ${card.iconBg} flex items-center justify-center shadow-md transition-transform duration-300 group-hover:scale-105`}
-                  >
-                    <Icon className="w-4 h-4 text-white" />
-                  </div>
-                </div>
-                <div className="text-2xl font-extrabold text-white tracking-tight truncate">
-                  {card.value}
-                </div>
-                <div className="text-[11px] text-slate-400 mt-1">{card.subtext}</div>
-              </div>
-            );
-          })}
         </div>
       )}
 

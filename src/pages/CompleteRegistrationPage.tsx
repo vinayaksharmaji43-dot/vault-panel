@@ -42,7 +42,7 @@ export const CompleteRegistrationPage: React.FC = () => {
   }
 
   if (!needsRegistration) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/dashboard/services" replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -75,7 +75,7 @@ export const CompleteRegistrationPage: React.FC = () => {
         phone: phone.trim(),
       });
       markRegistrationComplete(cleanName);
-      navigate('/dashboard', { replace: true });
+      navigate('/dashboard/services', { replace: true });
     } catch (err) {
       setError((err as Error)?.message || 'Failed to complete registration. Please try again.');
     } finally {

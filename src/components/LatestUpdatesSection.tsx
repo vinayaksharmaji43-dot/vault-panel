@@ -1,12 +1,12 @@
 import React from 'react';
 import {
   Sparkles,
-  Smartphone,
   Zap,
   Wallet,
   BellRing,
   ArrowRight,
   CheckCircle2,
+  Layers,
 } from 'lucide-react';
 
 interface LatestUpdatesSectionProps {
@@ -15,15 +15,6 @@ interface LatestUpdatesSectionProps {
 
 const LATEST_UPDATES = [
   {
-    title: 'Live APPs OTP Numbers',
-    badge: 'NEW',
-    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
-    borderClass: 'border-emerald-500/30 hover:border-emerald-400/60',
-    iconBg: 'from-emerald-500/20 to-cyan-500/20 text-emerald-300 border-emerald-400/30',
-    icon: Smartphone,
-    text: '190+ countries, live SMS popup, 2-min cancel lock & auto wallet refund.',
-  },
-  {
     title: 'Dual-Server SMM Dispatch',
     badge: '< 45s',
     badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
@@ -31,6 +22,15 @@ const LATEST_UPDATES = [
     iconBg: 'from-cyan-500/20 to-indigo-500/20 text-cyan-300 border-cyan-400/30',
     icon: Zap,
     text: 'Automated Server 1 & 2 routing for IG, YouTube, Telegram & more.',
+  },
+  {
+    title: 'Complete SMM Catalog',
+    badge: 'LIVE',
+    badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40',
+    borderClass: 'border-indigo-500/30 hover:border-indigo-400/60',
+    iconBg: 'from-indigo-500/20 to-blue-500/20 text-indigo-300 border-indigo-400/30',
+    icon: Layers,
+    text: 'Organized social media growth packages across all major platforms.',
   },
   {
     title: 'Instant UPI Wallet Top-Ups',

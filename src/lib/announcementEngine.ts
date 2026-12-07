@@ -15,6 +15,7 @@ export interface SiteAnnouncement {
   id: string;
   title: string;
   message: string;
+  imageUrl?: string;
   badge: AnnouncementLabel;
   ctaText?: string;
   ctaUrl?: string;

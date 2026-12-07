@@ -13,6 +13,8 @@ import {
   dismissAnnouncement,
   fetchActiveAnnouncements,
   getSessionDismissedSet,
+  hasSeenLoginAnnouncementThisSession,
+  markLoginAnnouncementSeenThisSession,
 } from '../lib/announcementApi';
 import {
   shouldShowPopupAnnouncement,
@@ -27,8 +29,11 @@ interface AnnouncementPopupModalProps {
   /** Optional forced announcement triggered manually (e.g. clicked from top slider) */
   forcedAnnouncement?: SiteAnnouncement | null;
   onCloseForced?: () => void;
-  /** Defer auto-showing announcement popups while a higher-priority login modal (Telegram) is open */
+  /** Defer auto-showing announcement popups while a higher-priority login modal is open */
   deferAutoPopups?: boolean;
+  /** When true (dashboard), show active announcement once per login session and route to All Services on close/skip */
+  loginAnnouncementMode?: boolean;
+  onAfterDismissToServices?: () => void;
 }
 
 export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
@@ -37,6 +42,8 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
   forcedAnnouncement,
   onCloseForced,
   deferAutoPopups = false,
+  loginAnnouncementMode = false,
+  onAfterDismissToServices,
 }) => {
   const { user } = useAuth();
   const [queue, setQueue] = useState<SiteAnnouncement[]>([]);
@@ -49,6 +56,29 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
 
     const loadPopups = async (force = false) => {
       const uid = user?.uid || null;
+
+      if (loginAnnouncementMode) {
+        if (!uid || hasSeenLoginAnnouncementThisSession(uid)) {
+          if (mounted) setQueue([]);
+          return;
+        }
+        const { announcements } = await fetchActiveAnnouncements({
+          force: true,
+          userId: uid,
+        });
+        if (!mounted) return;
+        const popupAnnouncements = announcements.filter((a) => a.showInPopup);
+        const list =
+          popupAnnouncements.length > 0
+            ? popupAnnouncements
+            : announcements.length > 0
+            ? [announcements[0]]
+            : [];
+        setQueue(list);
+        setCurrentIndex(0);
+        return;
+      }
+
       const { announcements, dismissedMap } = await fetchActiveAnnouncements({
         force,
         userId: uid,
@@ -64,7 +94,7 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
 
     const timer = window.setTimeout(() => {
       void loadPopups(false);
-    }, 350);
+    }, 280);
 
     const onUpdated = () => void loadPopups(true);
     window.addEventListener('vault:announcements-updated', onUpdated);
@@ -73,7 +103,7 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
       window.clearTimeout(timer);
       window.removeEventListener('vault:announcements-updated', onUpdated);
     };
-  }, [previewAnnouncement, forcedAnnouncement, user?.uid]);
+  }, [previewAnnouncement, forcedAnnouncement, user?.uid, loginAnnouncementMode]);
 
   const activeList = useMemo(() => {
     if (previewAnnouncement) return [previewAnnouncement];
@@ -89,13 +119,35 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
   const badge = getBadgePillStyle(current.badge);
   const isInternal = Boolean(current.ctaUrl && current.ctaUrl.startsWith('/'));
 
-  const handleCloseCurrent = async () => {
+  const finishLoginDismiss = (redirectToServices: boolean) => {
+    const uid = user?.uid || null;
+    if (loginAnnouncementMode && uid) {
+      markLoginAnnouncementSeenThisSession(uid);
+    }
+    setClosing(true);
+    void dismissAnnouncement(current.id, uid);
+    window.setTimeout(() => {
+      setClosing(false);
+      setQueue([]);
+      setCurrentIndex(0);
+      if (redirectToServices) {
+        onAfterDismissToServices?.();
+      }
+    }, 180);
+  };
+
+  const handleCloseOrSkip = async () => {
     if (previewAnnouncement) {
       onClosePreview?.();
       return;
     }
     if (forcedAnnouncement) {
       onCloseForced?.();
+      return;
+    }
+
+    if (loginAnnouncementMode) {
+      finishLoginDismiss(true);
       return;
     }
 
@@ -108,6 +160,22 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
     }, 180);
   };
 
+  const handleCtaClick = async () => {
+    if (previewAnnouncement) {
+      onClosePreview?.();
+      return;
+    }
+    if (forcedAnnouncement) {
+      onCloseForced?.();
+      return;
+    }
+    if (loginAnnouncementMode) {
+      finishLoginDismiss(false);
+      return;
+    }
+    await handleCloseOrSkip();
+  };
+
   const handleDismissAll = async () => {
     if (previewAnnouncement) {
       onClosePreview?.();
@@ -115,6 +183,10 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
     }
     if (forcedAnnouncement) {
       onCloseForced?.();
+      return;
+    }
+    if (loginAnnouncementMode) {
+      finishLoginDismiss(true);
       return;
     }
     setClosing(true);
@@ -128,17 +200,17 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md transition-opacity duration-200 ${
         closing ? 'opacity-0' : 'opacity-100 animate-fade-in'
       }`}
-      onClick={handleCloseCurrent}
+      onClick={handleCloseOrSkip}
       role="dialog"
       aria-modal="true"
       aria-labelledby="vp-announcement-title"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-lg rounded-3xl overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950/95 to-indigo-950/95 border border-blue-400/30 shadow-[0_24px_70px_-15px_rgba(37,99,235,0.45)] transition-all duration-200 ${
+        className={`relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-gradient-to-br from-slate-950 via-blue-950/95 to-indigo-950/95 border border-blue-400/35 shadow-[0_24px_70px_-15px_rgba(37,99,235,0.5)] transition-all duration-200 ${
           closing ? 'scale-95 opacity-0' : 'animate-modal-in'
         }`}
       >
@@ -149,12 +221,12 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
         <div className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-blue-500/20 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-20 w-56 h-56 rounded-full bg-indigo-500/20 blur-3xl" />
 
-        {/* Top-right Close Button */}
+        {/* Clearly Visible Top-Right Close (X) Button */}
         <button
           type="button"
-          onClick={handleCloseCurrent}
+          onClick={handleCloseOrSkip}
           aria-label="Close announcement"
-          className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-slate-200 hover:text-white transition-all active:scale-95 cursor-pointer"
+          className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-white transition-all active:scale-95 cursor-pointer shadow-md"
         >
           <X className="w-4 h-4" />
         </button>
@@ -186,6 +258,17 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
             </div>
           </div>
 
+          {/* Optional Announcement Image */}
+          {current.imageUrl && (
+            <div className="rounded-2xl overflow-hidden border border-blue-400/25 bg-slate-950/60">
+              <img
+                src={current.imageUrl}
+                alt={current.title}
+                className="w-full max-h-56 object-cover"
+              />
+            </div>
+          )}
+
           {/* Title & Body */}
           <div className="space-y-2.5">
             <h3
@@ -199,7 +282,7 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
             </p>
           </div>
 
-          {/* Footer Controls & Optional CTA */}
+          {/* Footer Controls: Skip + Optional Link CTA */}
           <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center justify-between sm:justify-start gap-2">
               {activeList.length > 1 && (
@@ -227,13 +310,13 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
 
               <button
                 type="button"
-                onClick={handleCloseCurrent}
-                className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs sm:text-sm font-semibold text-slate-300 hover:text-white transition-all cursor-pointer"
+                onClick={handleCloseOrSkip}
+                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white transition-all cursor-pointer"
               >
-                {activeList.length > 1 ? 'Dismiss' : 'Got it'}
+                Skip
               </button>
 
-              {activeList.length > 1 && (
+              {activeList.length > 1 && !loginAnnouncementMode && (
                 <button
                   type="button"
                   onClick={handleDismissAll}
@@ -248,7 +331,7 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
               (isInternal ? (
                 <Link
                   to={current.ctaUrl}
-                  onClick={handleCloseCurrent}
+                  onClick={handleCtaClick}
                   className="btn-shimmer inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-sm font-bold text-white shadow-lg shadow-blue-600/30 transition-all active:scale-[0.98]"
                 >
                   <span>{current.ctaText}</span>
@@ -259,7 +342,7 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
                   href={current.ctaUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={handleCloseCurrent}
+                  onClick={handleCtaClick}
                   className="btn-shimmer inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-sm font-bold text-white shadow-lg shadow-blue-600/30 transition-all active:scale-[0.98]"
                 >
                   <span>{current.ctaText}</span>

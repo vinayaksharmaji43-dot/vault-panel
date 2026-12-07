@@ -89,6 +89,39 @@ export function addSessionDismissed(announcementId: string, userId?: string | nu
   }
 }
 
+function getLoginAnnouncementSessionKey(userId?: string | null): string {
+  return `vp_login_ann_seen_${userId || 'guest'}`;
+}
+
+export function hasSeenLoginAnnouncementThisSession(userId?: string | null): boolean {
+  try {
+    return sessionStorage.getItem(getLoginAnnouncementSessionKey(userId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markLoginAnnouncementSeenThisSession(userId?: string | null): void {
+  try {
+    sessionStorage.setItem(getLoginAnnouncementSessionKey(userId), '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearLoginAnnouncementSession(userId?: string | null): void {
+  try {
+    sessionStorage.removeItem(getLoginAnnouncementSessionKey(userId));
+    sessionStorage.removeItem(`vp_ann_session_${userId || 'guest'}`);
+    if (userId) {
+      sessionStorage.removeItem(getLoginAnnouncementSessionKey(null));
+      sessionStorage.removeItem('vp_ann_session_guest');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 async function getOptionalAuthToken(): Promise<string | null> {
   try {
     if (!auth.currentUser) return null;

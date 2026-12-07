@@ -20,6 +20,7 @@ import {
   checkUserRegistrationStatus,
   completeGoogleRegistration,
 } from '../lib/walletApi';
+import { clearLoginAnnouncementSession } from '../lib/announcementApi';
 import { useAuth } from '../context/AuthContext';
 import { AuthLoadingScreen } from '../components/ProtectedRoute';
 
@@ -69,7 +70,11 @@ export const LoginPage: React.FC = () => {
   const [popupSlow, setPopupSlow] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const from = (location.state as { from?: { pathname: string } })?.from?.pathname || '/dashboard';
+  const requestedFrom = (location.state as { from?: { pathname: string } })?.from?.pathname;
+  const from =
+    !requestedFrom || requestedFrom === '/dashboard' || requestedFrom === '/dashboard/'
+      ? '/dashboard/services'
+      : requestedFrom;
 
   if (loading || checkingRegistration) {
     return <AuthLoadingScreen />;
@@ -93,6 +98,7 @@ export const LoginPage: React.FC = () => {
       const cred = await signInWithGoogle();
       clearTimeout(slowTimer);
       if (cred?.user) {
+        clearLoginAnnouncementSession(cred.user.uid);
         const isReg = await checkUserRegistrationStatus(
           cred.user.uid,
           cred.user.email
@@ -145,6 +151,7 @@ export const LoginPage: React.FC = () => {
     try {
       if (mode === 'login') {
         const cred = await signInWithEmail(email.trim(), password);
+        clearLoginAnnouncementSession(cred.user.uid);
         const isReg = await checkUserRegistrationStatus(
           cred.user.uid,
           cred.user.email
@@ -152,6 +159,7 @@ export const LoginPage: React.FC = () => {
         navigate(isReg ? from : '/complete-registration', { replace: true });
       } else {
         const cred = await registerWithEmail(email.trim(), password);
+        clearLoginAnnouncementSession(cred.user.uid);
         await completeGoogleRegistration({
           uid: cred.user.uid,
           email: cred.user.email || email.trim(),

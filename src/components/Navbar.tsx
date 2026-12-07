@@ -182,10 +182,10 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="flex md:hidden items-center gap-2">
             {currentUser ? (
               <Link
-                to="/dashboard"
+                to="/dashboard/services"
                 className="px-3 py-1.5 text-xs font-bold text-white bg-gradient-to-r from-indigo-600 to-cyan-600 rounded-lg sm:hidden shadow-md"
               >
-                Dashboard
+                Services
               </Link>
             ) : (
               <button

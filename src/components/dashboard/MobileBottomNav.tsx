@@ -1,38 +1,16 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Home, Wallet, ClipboardList, Receipt, LayoutGrid } from 'lucide-react';
+import { Home, Layers, Wallet, ClipboardList } from 'lucide-react';
 
-interface MobileBottomNavProps {
-  moreOpen: boolean;
-  onOpenMore: () => void;
-  moreButtonRef: React.RefObject<HTMLButtonElement | null>;
-}
-
-const MORE_EXCLUSIVE_PREFIXES = [
-  '/dashboard/services',
-  '/dashboard/new-order',
-  '/dashboard/apps-otp',
-  '/dashboard/support',
-  '/dashboard/notifications',
-  '/dashboard/profile',
-  '/dashboard/settings',
-];
-
-export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
-  moreOpen,
-  onOpenMore,
-  moreButtonRef,
-}) => {
+export const MobileBottomNav: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const path = location.pathname;
 
-  const isHomeActive = !moreOpen && (path === '/dashboard' || path === '/dashboard/');
-  const isAddFundsActive = !moreOpen && path.startsWith('/dashboard/wallet');
-  const isOrdersActive = !moreOpen && path.startsWith('/dashboard/orders');
-  const isHistoryActive = !moreOpen && path.startsWith('/dashboard/transactions');
-  const isMoreActive =
-    moreOpen || MORE_EXCLUSIVE_PREFIXES.some((prefix) => path.startsWith(prefix));
+  const isHomeActive = path === '/dashboard' || path === '/dashboard/';
+  const isAllServicesActive = path.startsWith('/dashboard/services');
+  const isAddFundsActive = path.startsWith('/dashboard/wallet');
+  const isOrdersActive = path.startsWith('/dashboard/orders');
 
   const navItems = [
     {
@@ -43,25 +21,25 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       onClick: () => navigate('/dashboard'),
     },
     {
-      key: 'add-funds',
-      label: 'Add Funds',
+      key: 'all-service',
+      label: 'All Service',
+      icon: Layers,
+      active: isAllServicesActive,
+      onClick: () => navigate('/dashboard/services'),
+    },
+    {
+      key: 'add-fund',
+      label: 'Add Fund',
       icon: Wallet,
       active: isAddFundsActive,
       onClick: () => navigate('/dashboard/wallet?addFunds=true'),
     },
     {
-      key: 'my-orders',
-      label: 'My Orders',
+      key: 'my-order',
+      label: 'My Order',
       icon: ClipboardList,
       active: isOrdersActive,
       onClick: () => navigate('/dashboard/orders'),
-    },
-    {
-      key: 'history',
-      label: 'History',
-      icon: Receipt,
-      active: isHistoryActive,
-      onClick: () => navigate('/dashboard/transactions'),
     },
   ] as const;
 
@@ -70,7 +48,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       aria-label="Mobile bottom navigation"
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#040a1a]/95 backdrop-blur-xl border-t border-blue-500/25 shadow-[0_-8px_32px_-10px_rgba(37,99,235,0.3)] pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid grid-cols-5 items-stretch h-[62px] max-w-xl mx-auto px-1">
+      <div className="grid grid-cols-4 items-stretch h-[64px] max-w-xl mx-auto px-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           return (
@@ -86,14 +64,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               {/* Top Active Indicator Pill */}
               <span
                 className={`absolute top-0.5 h-[3px] rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-200 ${
-                  item.active ? 'w-8 opacity-100' : 'w-0 opacity-0'
+                  item.active ? 'w-9 opacity-100' : 'w-0 opacity-0'
                 }`}
               />
 
               <span
-                className={`flex items-center justify-center w-8 h-7 rounded-lg transition-all duration-200 ${
+                className={`flex items-center justify-center w-9 h-7 rounded-lg transition-all duration-200 ${
                   item.active
-                    ? 'bg-blue-500/15 -translate-y-0.5 scale-105 text-blue-400'
+                    ? 'bg-blue-500/15 -translate-y-0.5 scale-105 text-cyan-300 shadow-inner shadow-blue-500/20'
                     : 'text-slate-400'
                 }`}
               >
@@ -101,8 +79,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               </span>
 
               <span
-                className={`text-[10.5px] leading-none tracking-tight truncate max-w-full px-0.5 transition-colors duration-200 ${
-                  item.active ? 'font-bold text-blue-300' : 'font-medium text-slate-400'
+                className={`text-[11px] leading-none tracking-tight truncate max-w-full px-0.5 transition-colors duration-200 ${
+                  item.active ? 'font-bold text-cyan-200' : 'font-medium text-slate-400'
                 }`}
               >
                 {item.label}
@@ -110,41 +88,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             </button>
           );
         })}
-
-        {/* 5. More Button */}
-        <button
-          ref={moreButtonRef}
-          type="button"
-          onClick={onOpenMore}
-          aria-expanded={moreOpen}
-          aria-controls="mobile-more-drawer"
-          aria-haspopup="dialog"
-          className={`relative flex flex-col items-center justify-center gap-1 rounded-xl transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 cursor-pointer active:scale-95 ${
-            isMoreActive ? 'text-blue-400' : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <span
-            className={`absolute top-0.5 h-[3px] rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-200 ${
-              isMoreActive ? 'w-8 opacity-100' : 'w-0 opacity-0'
-            }`}
-          />
-          <span
-            className={`flex items-center justify-center w-8 h-7 rounded-lg transition-all duration-200 ${
-              isMoreActive
-                ? 'bg-blue-500/15 -translate-y-0.5 scale-105 text-blue-400'
-                : 'text-slate-400'
-            }`}
-          >
-            <LayoutGrid className="w-[18px] h-[18px]" />
-          </span>
-          <span
-            className={`text-[10.5px] leading-none tracking-tight transition-colors duration-200 ${
-              isMoreActive ? 'font-bold text-blue-300' : 'font-medium text-slate-400'
-            }`}
-          >
-            More
-          </span>
-        </button>
       </div>
     </nav>
   );

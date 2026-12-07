@@ -65,9 +65,9 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
     },
     {
       id: 'other',
-      title: 'APPs OTP & More',
-      description: 'Instant OTP virtual numbers (190+ countries) & auto refunds.',
-      tags: ['Live SMS OTP', 'Auto Refund', 'Discord & SEO'],
+      title: 'Dual-Server SMM & More',
+      description: 'Automated Server 1 & Server 2 routing for TikTok, X, Discord & SEO.',
+      tags: ['Server 1 & 2', 'TikTok & X', 'Discord & SEO'],
       icon: <Globe className="w-6 h-6 text-emerald-400" />,
       topAccent: 'from-emerald-400 via-cyan-400 to-transparent',
       hoverClass: 'hover:border-emerald-500/40 hover:shadow-emerald-500/10',
@@ -91,7 +91,7 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
             Everything You Need to Grow
           </h2>
           <p className="mt-3 text-sm sm:text-base text-slate-300">
-            SMM packages and instant APPs OTP numbers ready in one clean dashboard.
+            Dual-server SMM packages and digital growth services ready in one clean dashboard.
           </p>
 
           {/* Compact Notice Box */}

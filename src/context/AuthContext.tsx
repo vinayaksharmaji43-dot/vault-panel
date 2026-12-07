@@ -20,6 +20,7 @@ import {
   syncUserToDirectory,
 } from '../lib/walletApi';
 import { clearTelegramPopupSession } from '../lib/siteConfigApi';
+import { clearLoginAnnouncementSession } from '../lib/announcementApi';
 
 interface AuthContextValue {
   user: User | null;
@@ -184,6 +185,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch {}
 
         if (result?.user) {
+          clearLoginAnnouncementSession(result.user.uid);
           try {
             sessionStorage.setItem('vp_post_login_redirect', '1');
           } catch {}
@@ -306,6 +308,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSessionError(null);
     await signOutUser();
     clearTelegramPopupSession(prevUid);
+    clearLoginAnnouncementSession(prevUid);
     setUser(null);
     setUserProfile(null);
     setNeedsRegistration(false);
