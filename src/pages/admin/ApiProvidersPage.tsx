@@ -191,12 +191,14 @@ export const ApiProvidersPage: React.FC = () => {
   };
 
   const handleSyncProvider = async (p: ApiProvider) => {
+    const isSmmVault =
+      p.api_url.includes('smmvault.in') || p.name.toLowerCase().includes('smmvault');
     const isPrimeSmm =
       p.api_url.includes('primesmm.org') || p.name.toLowerCase().includes('primesmm');
     const isNotPanel =
       p.api_url.includes('notpanel.com') || p.name.toLowerCase().includes('notpanel');
-    if (!isPrimeSmm && !isNotPanel) {
-      showToast('info', 'Direct server catalog sync is configured for NotPanel and PrimeSMM.');
+    if (!isSmmVault && !isPrimeSmm && !isNotPanel) {
+      showToast('info', 'Direct server catalog sync is configured for NotPanel, PrimeSMM, and SMMVault.');
       return;
     }
 
@@ -205,7 +207,7 @@ export const ApiProvidersPage: React.FC = () => {
       const idToken = user ? await user.getIdToken().catch(() => undefined) : undefined;
       const res = await triggerServerCatalogSync(
         idToken,
-        isPrimeSmm ? 'primesmm' : 'notpanel'
+        isSmmVault ? 'smmvault' : isPrimeSmm ? 'primesmm' : 'notpanel'
       );
       if (res.serverSupported && res.success) {
         showToast('success', res.message || `Synced services from "${p.name}".`);
@@ -305,12 +307,18 @@ export const ApiProvidersPage: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
-                        p.api_url.includes('primesmm.org')
+                        p.api_url.includes('smmvault.in')
+                          ? 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30'
+                          : p.api_url.includes('primesmm.org')
                           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                           : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
                       }`}
                     >
-                      {p.api_url.includes('primesmm.org') ? 'Server 2' : 'Server 1'}
+                      {p.api_url.includes('smmvault.in')
+                        ? 'Server 3'
+                        : p.api_url.includes('primesmm.org')
+                        ? 'Server 2'
+                        : 'Server 1'}
                     </span>
                     <h3 className="font-bold text-white text-base truncate">{p.name}</h3>
                   </div>
@@ -365,7 +373,9 @@ export const ApiProvidersPage: React.FC = () => {
                     <RefreshCw className={`w-3 h-3 ${testingId === p.id ? 'animate-spin text-amber-400' : ''}`} />
                     <span>{testingId === p.id ? 'Testing...' : 'Test Connection'}</span>
                   </button>
-                  {(p.api_url.includes('primesmm.org') || p.api_url.includes('notpanel.com')) && (
+                  {(p.api_url.includes('primesmm.org') ||
+                    p.api_url.includes('notpanel.com') ||
+                    p.api_url.includes('smmvault.in')) && (
                     <button
                       onClick={() => handleSyncProvider(p)}
                       disabled={syncingId === p.id}

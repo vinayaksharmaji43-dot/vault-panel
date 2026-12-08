@@ -69,7 +69,7 @@ export interface AdminOrderDoc {
   expectedProfit?: number;
   markupPercent?: number;
   providerOrderId?: string;
-  providerKey?: 'notpanel' | 'primesmm' | 'manual';
+  providerKey?: 'notpanel' | 'primesmm' | 'smmvault' | 'manual';
   providerName?: string;
   status: OrderStatus;
   providerStatus?: string;

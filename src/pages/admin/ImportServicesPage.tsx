@@ -39,10 +39,12 @@ import {
   calculateServicePricing,
   calculateServicePricingFromINR,
   getPricingConfig,
+  getServerMarkupConfig,
+  getServiceServerKey,
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
   SERVER2_MARKUP_PERCENT,
-  SERVER2_MARKUP_MULTIPLIER,
+  SERVER3_MARKUP_PERCENT,
 } from '../../lib/pricing';
 import type { ImportedService, NotPanelSyncDiagnostics } from '../../types/admin';
 
@@ -65,7 +67,7 @@ export const ImportServicesPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Pending' | 'Approved' | 'Rejected'>('all');
   const [platformFilter, setPlatformFilter] = useState('All');
-  const [providerFilter, setProviderFilter] = useState<'Server 1' | 'Server 2'>('Server 1');
+  const [providerFilter, setProviderFilter] = useState<'Server 1' | 'Server 2' | 'Server 3'>('Server 1');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -91,16 +93,34 @@ export const ImportServicesPage: React.FC = () => {
       const merged = new Map<string, ImportedService>();
 
       for (const s of allDbServices) {
-        const isPrimeSmm = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-        const isNotPanel = s.id.startsWith('notpanel-') || s.id.startsWith('np_') || s.providerId === 'prov_notpanel_v3';
-        const fallbackDiv = isPrimeSmm ? SERVER2_MARKUP_MULTIPLIER : 1.25;
+        const srvKey = getServiceServerKey(s.id, s.providerId);
+        const isSmmVault = srvKey === 'server3';
+        const isPrimeSmm = srvKey === 'server2';
+        const isNotPanel =
+          srvKey === 'server1' &&
+          (s.id.startsWith('notpanel-') ||
+            s.id.startsWith('np_') ||
+            s.providerId === 'prov_notpanel_v3');
+        const { multiplier: fallbackDiv } = getServerMarkupConfig(srvKey);
         const pCost = s.providerCost || Math.round((s.pricePer1000 / fallbackDiv) * 100) / 100;
         merged.set(s.id, {
           id: s.id,
-          providerId: s.providerId || (isPrimeSmm ? 'prov_primesmm_v2' : 'prov_notpanel_v3'),
-          providerName: isPrimeSmm ? 'Server 2' : isNotPanel ? 'Server 1' : 'Manual',
+          providerId:
+            s.providerId ||
+            (isSmmVault
+              ? 'prov_smmvault_v2'
+              : isPrimeSmm
+              ? 'prov_primesmm_v2'
+              : 'prov_notpanel_v3'),
+          providerName: isSmmVault
+            ? 'Server 3'
+            : isPrimeSmm
+            ? 'Server 2'
+            : isNotPanel
+            ? 'Server 1'
+            : 'Manual',
           externalServiceId:
-            s.externalServiceId || s.id.replace(/^(notpanel-|primesmm-|np_)/, ''),
+            s.externalServiceId || s.id.replace(/^(notpanel-|primesmm-|smmvault-|np_)/, ''),
           name: s.name,
           category: s.category,
           description: s.description || '',
@@ -135,7 +155,7 @@ export const ImportServicesPage: React.FC = () => {
   // Fetch / Sync ALL services from upstream API Providers via server-side proxy
   const handleSyncProviderCatalog = async (
     lang: 'en' | 'hi' = 'en',
-    provider: 'all' | 'notpanel' | 'primesmm' = 'all'
+    provider: 'all' | 'notpanel' | 'primesmm' | 'smmvault' = 'all'
   ) => {
     setSyncing(true);
     try {
@@ -153,8 +173,8 @@ export const ImportServicesPage: React.FC = () => {
         }
       }
 
-      const targetProviders: Array<'notpanel' | 'primesmm'> =
-        provider === 'all' ? ['notpanel', 'primesmm'] : [provider];
+      const targetProviders: Array<'notpanel' | 'primesmm' | 'smmvault'> =
+        provider === 'all' ? ['notpanel', 'primesmm', 'smmvault'] : [provider];
 
       const pricingConfig = await getPricingConfig().catch(() => ({
         usdInrRate: DEFAULT_USD_INR_RATE,
@@ -171,6 +191,7 @@ export const ImportServicesPage: React.FC = () => {
         ).catch(() => []);
         if (!Array.isArray(remoteServices) || remoteServices.length === 0) continue;
 
+        const isSmmVault = provKey === 'smmvault';
         const isPrimeSmm = provKey === 'primesmm';
         const rowsToUpsert: Array<Record<string, any>> = [];
         for (const s of remoteServices) {
@@ -181,7 +202,9 @@ export const ImportServicesPage: React.FC = () => {
             (s.platform || '').trim().toLowerCase() ||
             detectPlatformSlugFromText(s.category, s.name);
           const platformDisplay = formatPlatformName(slug, s.category);
-          const pricing = isPrimeSmm
+          const pricing = isSmmVault
+            ? calculateServicePricingFromINR(rawRate, SERVER3_MARKUP_PERCENT)
+            : isPrimeSmm
             ? calculateServicePricingFromINR(rawRate, SERVER2_MARKUP_PERCENT)
             : calculateServicePricing(rawRate, exchangeRate);
           const rawMin = parseInt(String(s.min ?? '1').replace(/[^\d]/g, ''), 10);
@@ -485,6 +508,15 @@ export const ImportServicesPage: React.FC = () => {
             <span>{syncing ? 'Syncing...' : 'Sync Server 2'}</span>
           </button>
           <button
+            onClick={() => handleSyncProviderCatalog('en', 'smmvault')}
+            disabled={syncing}
+            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-amber-500 text-xs font-semibold text-white shadow-lg shadow-fuchsia-600/20 hover:brightness-110 transition-all cursor-pointer disabled:opacity-60"
+            title="Sync Server 3 catalog (https://smmvault.in/api/v2)"
+          >
+            <Download className={`w-3.5 h-3.5 ${syncing ? 'animate-bounce' : ''}`} />
+            <span>{syncing ? 'Syncing...' : 'Sync Server 3'}</span>
+          </button>
+          <button
             onClick={() => handleSyncProviderCatalog('hi', 'notpanel')}
             disabled={syncing}
             className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-purple-500 text-xs font-semibold text-purple-300 hover:text-white transition-all cursor-pointer disabled:opacity-60"
@@ -525,7 +557,7 @@ export const ImportServicesPage: React.FC = () => {
       <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 text-xs text-slate-400 flex items-start gap-3">
         <AlertCircle className="w-4 h-4 text-purple-400 flex-shrink-0 mt-0.5" />
         <div>
-          <span className="font-semibold text-white">Full Catalog Sync:</span> All platforms and services returned by the provider API are preserved with their original service IDs and existing descriptions, and priced using +25% markup (Server 1) and +30% commission (Server 2).
+          <span className="font-semibold text-white">Full Catalog Sync:</span> All platforms and services returned by the provider API are preserved with their original service IDs and existing descriptions, and priced using +25% markup (Server 1), +30% commission (Server 2), and +45% commission (Server 3).
         </div>
       </div>
 
@@ -574,6 +606,21 @@ export const ImportServicesPage: React.FC = () => {
             }`}
           >
             Server 2 ({importedServices.filter((i) => i.providerName === 'Server 2').length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setProviderFilter('Server 3');
+              setPlatformFilter('All');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              providerFilter === 'Server 3'
+                ? 'bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Server 3 ({importedServices.filter((i) => i.providerName === 'Server 3').length.toLocaleString()})
           </button>
         </div>
         <select

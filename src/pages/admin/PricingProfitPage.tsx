@@ -25,9 +25,12 @@ import {
 } from '../../lib/servicesManager';
 import {
   getPricingConfig,
+  getServerMarkupConfig,
+  getServiceServerKey,
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
   type PricingConfig,
+  type ServiceServerKey,
 } from '../../lib/pricing';
 import type { ServiceDoc } from '../../types/dashboard';
 import type { NotPanelSyncDiagnostics } from '../../types/admin';
@@ -49,7 +52,7 @@ export const PricingProfitPage: React.FC = () => {
   const [diagnostics, setDiagnostics] = useState<NotPanelSyncDiagnostics | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>('server1');
+  const [selectedServer, setSelectedServer] = useState<ServiceServerKey>('server1');
   const [platformFilter, setPlatformFilter] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -87,9 +90,8 @@ export const PricingProfitPage: React.FC = () => {
       if (diag) setDiagnostics(diag);
 
       const rows: PricingRow[] = allServices.map((s) => {
-        const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-        const mult = isServer2 ? 1.30 : 1.25;
-        const defaultPct = isServer2 ? 30 : MARKUP_PERCENT;
+        const srvKey = getServiceServerKey(s.id, s.providerId);
+        const { markupPercent: defaultPct, multiplier: mult } = getServerMarkupConfig(srvKey);
         const costINR = s.providerCost || Math.round((s.pricePer1000 / mult) * 100) / 100;
         const sellingPrice = s.pricePer1000 || 0;
         const profit = Math.round((sellingPrice - costINR) * 100) / 100;
@@ -203,10 +205,9 @@ export const PricingProfitPage: React.FC = () => {
   const estimatedGrossProfit = Math.max(0, totalRevenue - totalProviderCosts);
 
   const serverScopedServices = useMemo(() => {
-    return services.filter((s) => {
-      const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-      return selectedServer === 'server2' ? isServer2 : !isServer2;
-    });
+    return services.filter(
+      (s) => getServiceServerKey(s.id, s.providerId) === selectedServer
+    );
   }, [services, selectedServer]);
 
   const platformOptions = useMemo(() => {
@@ -254,7 +255,7 @@ export const PricingProfitPage: React.FC = () => {
             </span>
           </div>
           <p className="text-sm text-slate-400 mt-1">
-            Full-catalog provider rate conversion (NotPanel USD &amp; PrimeSMM INR), markup rules, and live integration diagnostics.
+            Full-catalog provider rate conversion (NotPanel USD, PrimeSMM INR &amp; SMMVault INR), markup rules, and live integration diagnostics.
           </p>
         </div>
 
@@ -358,11 +359,11 @@ export const PricingProfitPage: React.FC = () => {
           <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
           <TrendingUp className="w-4 h-4" />
           <span>
-            Active Platform Pricing Rules: Server 1 = Cost × 1.25 (+25%) · Server 2 = Cost × 1.30 (+30%)
+            Active Platform Pricing Rules: Server 1 = Cost × 1.25 (+25%) · Server 2 = Cost × 1.30 (+30%) · Server 3 = Cost × 1.45 (+45%)
           </span>
         </div>
         <p className="text-slate-300 leading-relaxed text-xs">
-          Server 1 USD rates are converted to INR and marked up by 25% (<code className="text-amber-300">× 1.25</code>). Server 2 INR rates are marked up by 30% commission (<code className="text-emerald-300">× 1.30</code>), rounded upward (<code className="text-amber-300">Math.ceil</code> to 2 decimal places) to prevent losses.
+          Server 1 USD rates are converted to INR and marked up by 25% (<code className="text-amber-300">× 1.25</code>). Server 2 INR rates are marked up by 30% commission (<code className="text-emerald-300">× 1.30</code>). Server 3 INR rates are marked up by 45% commission (<code className="text-fuchsia-300">× 1.45</code>), rounded upward (<code className="text-amber-300">Math.ceil</code> to 2 decimal places) to prevent losses.
         </p>
       </div>
 
@@ -462,7 +463,7 @@ export const PricingProfitPage: React.FC = () => {
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Server 1 ({services.filter((s) => !(s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2')).length.toLocaleString()})
+            Server 1 ({services.filter((s) => getServiceServerKey(s.id, s.providerId) === 'server1').length.toLocaleString()})
           </button>
           <button
             type="button"
@@ -477,7 +478,22 @@ export const PricingProfitPage: React.FC = () => {
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Server 2 ({services.filter((s) => s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2').length.toLocaleString()})
+            Server 2 ({services.filter((s) => getServiceServerKey(s.id, s.providerId) === 'server2').length.toLocaleString()})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedServer('server3');
+              setPlatformFilter('All');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              selectedServer === 'server3'
+                ? 'bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Server 3 ({services.filter((s) => getServiceServerKey(s.id, s.providerId) === 'server3').length.toLocaleString()})
           </button>
         </div>
         <select
@@ -563,9 +579,14 @@ export const PricingProfitPage: React.FC = () => {
                     <td className="px-5 py-3.5 text-right">
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                         <CheckCircle2 className="w-3 h-3" />
-                        {s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2'
-                          ? 'Cost × 1.30'
-                          : 'Cost × 1.25'}
+                        {(() => {
+                          const srvKey = getServiceServerKey(s.id, s.providerId);
+                          return srvKey === 'server3'
+                            ? 'Cost × 1.45'
+                            : srvKey === 'server2'
+                            ? 'Cost × 1.30'
+                            : 'Cost × 1.25';
+                        })()}
                       </span>
                     </td>
                   </tr>

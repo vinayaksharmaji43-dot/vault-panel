@@ -1,6 +1,6 @@
 /**
  * Server-Side Multi-Provider SMM Catalog Sync Engine
- * Supports NotPanel (USD) and PrimeSMM (INR).
+ * Supports NotPanel (USD), PrimeSMM (INR), and SMMVault (INR).
  * Pure TypeScript (no DOM/browser/Firebase-client dependencies).
  * Safe for Node.js (scripts & server.mjs) and Cloudflare Workers.
  */
@@ -11,6 +11,7 @@ import {
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
   SERVER2_MARKUP_PERCENT,
+  SERVER3_MARKUP_PERCENT,
 } from './pricingCore.ts';
 import {
   buildServiceDescription,
@@ -18,7 +19,7 @@ import {
   formatPlatformName,
 } from './platformUtils.ts';
 
-export type SyncProviderKey = 'notpanel' | 'primesmm';
+export type SyncProviderKey = 'notpanel' | 'primesmm' | 'smmvault';
 
 export interface SyncEnvironment {
   providerApiUrl: string;
@@ -35,6 +36,8 @@ export interface MultiSyncEnvironment {
   providerApiKey?: string;
   provider2ApiUrl?: string;
   provider2ApiKey?: string;
+  provider3ApiUrl?: string;
+  provider3ApiKey?: string;
   supabaseUrl: string;
   supabaseKey: string;
   exchangeRateOverride?: number;
@@ -49,6 +52,7 @@ export interface NotPanelRawService {
   category?: string | null;
   platform?: string;
   desc?: string | null;
+  description?: string | null;
   rate?: string | number;
   min?: string | number;
   max?: string | number;
@@ -85,6 +89,7 @@ const PROVIDER_METADATA: Record<
     idPrefix: string;
     metaSettingKey: string;
     defaultCurrency: 'USD' | 'INR';
+    markupPercent: number;
   }
 > = {
   notpanel: {
@@ -94,6 +99,7 @@ const PROVIDER_METADATA: Record<
     idPrefix: 'notpanel-',
     metaSettingKey: 'notpanel_service_meta',
     defaultCurrency: 'USD',
+    markupPercent: MARKUP_PERCENT,
   },
   primesmm: {
     dbId: 'prov_primesmm_v2',
@@ -102,6 +108,16 @@ const PROVIDER_METADATA: Record<
     idPrefix: 'primesmm-',
     metaSettingKey: 'primesmm_service_meta',
     defaultCurrency: 'INR',
+    markupPercent: SERVER2_MARKUP_PERCENT,
+  },
+  smmvault: {
+    dbId: 'prov_smmvault_v2',
+    displayName: 'SMMVault',
+    defaultUrl: 'https://smmvault.in/api/v2',
+    idPrefix: 'smmvault-',
+    metaSettingKey: 'smmvault_service_meta',
+    defaultCurrency: 'INR',
+    markupPercent: SERVER3_MARKUP_PERCENT,
   },
 };
 
@@ -370,7 +386,7 @@ export async function syncProviderCatalog(
 
     const pricing =
       detectedCurrency === 'INR'
-        ? calculateServicePricingFromINR(rawRate, SERVER2_MARKUP_PERCENT)
+        ? calculateServicePricingFromINR(rawRate, meta.markupPercent)
         : calculateServicePricing(rawRate, exchangeRate);
 
     const rawMin = parseInt(String(s.min ?? '1').replace(/[^\d]/g, ''), 10);
@@ -541,7 +557,7 @@ export async function syncFullNotPanelCatalog(
 }
 
 /**
- * Synchronize all configured upstream API providers (NotPanel + PrimeSMM).
+ * Synchronize all configured upstream API providers (NotPanel + PrimeSMM + SMMVault).
  */
 export async function syncAllProviderCatalogs(
   env: MultiSyncEnvironment
@@ -575,6 +591,24 @@ export async function syncAllProviderCatalogs(
           providerKey: 'primesmm',
           providerApiUrl: env.provider2ApiUrl || PROVIDER_METADATA.primesmm.defaultUrl,
           providerApiKey: env.provider2ApiKey,
+          supabaseUrl: env.supabaseUrl,
+          supabaseKey: env.supabaseKey,
+          exchangeRateOverride: env.exchangeRateOverride,
+          providerCurrency: 'INR',
+        },
+        { skipGlobalDiagnostics: true }
+      ),
+    });
+  }
+
+  if ((!env.onlyProvider || env.onlyProvider === 'smmvault') && env.provider3ApiKey) {
+    tasks.push({
+      key: 'smmvault',
+      promise: syncProviderCatalog(
+        {
+          providerKey: 'smmvault',
+          providerApiUrl: env.provider3ApiUrl || PROVIDER_METADATA.smmvault.defaultUrl,
+          providerApiKey: env.provider3ApiKey,
           supabaseUrl: env.supabaseUrl,
           supabaseKey: env.supabaseKey,
           exchangeRateOverride: env.exchangeRateOverride,

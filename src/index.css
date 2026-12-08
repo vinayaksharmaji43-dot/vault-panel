@@ -283,6 +283,22 @@
   }
 }
 
+@keyframes server-card-glow {
+  0%, 100% {
+    background-position: 0% 50%;
+    box-shadow: 0 10px 30px -12px rgba(34, 211, 238, 0.25);
+  }
+  50% {
+    background-position: 100% 50%;
+    box-shadow: 0 14px 36px -10px rgba(99, 102, 241, 0.35);
+  }
+}
+
+.animate-server-card {
+  background-size: 200% 200%;
+  animation: server-card-glow 5s ease-in-out infinite;
+}
+
 .animate-fade-in {
   animation: fade-in 0.18s ease-out forwards;
 }

@@ -56,6 +56,19 @@ export const DEFAULT_PRIMESMM_PROVIDER: ApiProvider = {
   updated_at: new Date().toISOString(),
 };
 
+export const DEFAULT_SMMVAULT_PROVIDER: ApiProvider = {
+  id: 'prov_smmvault_v2',
+  name: 'SMMVault',
+  api_url: 'https://smmvault.in/api/v2',
+  api_credentials_ref: 'Configured & Encrypted (Server-Side Secret)',
+  status: 'active',
+  connection_status: 'connected',
+  last_checked: new Date().toISOString(),
+  error_message: null,
+  created_at: '2026-12-08T12:00:00.000Z',
+  updated_at: new Date().toISOString(),
+};
+
 function ensureDefaultProviders(list: ApiProvider[]): ApiProvider[] {
   const result = [...list];
   if (!result.some((p) => p.api_url.includes('notpanel.com') || p.name.toLowerCase() === 'notpanel')) {
@@ -63,6 +76,9 @@ function ensureDefaultProviders(list: ApiProvider[]): ApiProvider[] {
   }
   if (!result.some((p) => p.api_url.includes('primesmm.org') || p.name.toLowerCase() === 'primesmm')) {
     result.push(DEFAULT_PRIMESMM_PROVIDER);
+  }
+  if (!result.some((p) => p.api_url.includes('smmvault.in') || p.name.toLowerCase() === 'smmvault')) {
+    result.push(DEFAULT_SMMVAULT_PROVIDER);
   }
   return result;
 }
@@ -130,7 +146,7 @@ export async function getApiProviders(): Promise<ApiProvider[]> {
       });
     });
     const hydrated = ensureDefaultProviders(list);
-    for (const def of [DEFAULT_NOTPANEL_PROVIDER, DEFAULT_PRIMESMM_PROVIDER]) {
+    for (const def of [DEFAULT_NOTPANEL_PROVIDER, DEFAULT_PRIMESMM_PROVIDER, DEFAULT_SMMVAULT_PROVIDER]) {
       if (!list.some((p) => p.id === def.id || p.api_url === def.api_url)) {
         try {
           setDoc(doc(db, 'serviceProviders', def.id), {
@@ -149,7 +165,7 @@ export async function getApiProviders(): Promise<ApiProvider[]> {
     return hydrated;
   } catch (fallbackErr: any) {
     console.error('[SupabaseDB] Both Supabase and fallback provider fetch failed:', fallbackErr);
-    return [DEFAULT_NOTPANEL_PROVIDER, DEFAULT_PRIMESMM_PROVIDER];
+    return [DEFAULT_NOTPANEL_PROVIDER, DEFAULT_PRIMESMM_PROVIDER, DEFAULT_SMMVAULT_PROVIDER];
   }
 }
 
@@ -318,17 +334,20 @@ export async function testApiProviderConnection(provider: ApiProvider): Promise<
   message: string;
 }> {
   try {
-    // If NotPanel or PrimeSMM, run live server-side API health check
+    // If NotPanel, PrimeSMM, or SMMVault, run live server-side API health check
     const isNotPanel =
       provider.api_url.includes('notpanel.com') ||
       provider.name.toLowerCase() === 'notpanel';
     const isPrimeSmm =
       provider.api_url.includes('primesmm.org') ||
       provider.name.toLowerCase().includes('primesmm');
+    const isSmmVault =
+      provider.api_url.includes('smmvault.in') ||
+      provider.name.toLowerCase().includes('smmvault');
 
-    if (isNotPanel || isPrimeSmm) {
-      const providerKey = isPrimeSmm ? 'primesmm' : 'notpanel';
-      const label = isPrimeSmm ? 'PrimeSMM' : 'NotPanel';
+    if (isNotPanel || isPrimeSmm || isSmmVault) {
+      const providerKey = isSmmVault ? 'smmvault' : isPrimeSmm ? 'primesmm' : 'notpanel';
+      const label = isSmmVault ? 'SMMVault' : isPrimeSmm ? 'PrimeSMM' : 'NotPanel';
       const npHealth = await testNotPanelConnection(providerKey);
       const now = new Date().toISOString();
       if (npHealth.connected) {

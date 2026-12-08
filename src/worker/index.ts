@@ -60,6 +60,8 @@ export interface Env {
   PROVIDER_API_KEY?: string;
   PROVIDER2_API_URL?: string;
   PROVIDER2_API_KEY?: string;
+  PROVIDER3_API_URL?: string;
+  PROVIDER3_API_KEY?: string;
   SASTASMS_API_URL?: string;
   SASTASMS_API_KEY?: string;
   FAMPAY_API_URL?: string;
@@ -463,6 +465,8 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
         providerApiKey: env.PROVIDER_API_KEY || '',
         provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
         provider2ApiKey: env.PROVIDER2_API_KEY || '',
+        provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+        provider3ApiKey: env.PROVIDER3_API_KEY || '',
       },
       {
         userId: verified.uid,
@@ -777,19 +781,32 @@ async function handleProviderProxy(request: Request, env: Env, action: string): 
   )
     .trim()
     .toLowerCase();
+  const isSmmVault =
+    rawProvider === 'smmvault' ||
+    rawProvider === 'prov_smmvault_v2' ||
+    rawProvider === 'provider3' ||
+    rawProvider === 'server3';
   const isPrimeSmm =
-    rawProvider === 'primesmm' ||
-    rawProvider === 'prov_primesmm_v2' ||
-    rawProvider === 'provider2';
+    !isSmmVault &&
+    (rawProvider === 'primesmm' ||
+      rawProvider === 'prov_primesmm_v2' ||
+      rawProvider === 'provider2');
 
-  const apiUrl = isPrimeSmm
+  const apiUrl = isSmmVault
+    ? env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2'
+    : isPrimeSmm
     ? env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2'
     : env.PROVIDER_API_URL || 'https://notpanel.com/api/v3';
-  const apiKey = isPrimeSmm ? env.PROVIDER2_API_KEY : env.PROVIDER_API_KEY;
+  const apiKey = isSmmVault
+    ? env.PROVIDER3_API_KEY
+    : isPrimeSmm
+    ? env.PROVIDER2_API_KEY
+    : env.PROVIDER_API_KEY;
+  const serverLabel = isSmmVault ? 'Server 3' : isPrimeSmm ? 'Server 2' : 'Server 1';
   if (!apiKey) {
     return jsonResponse(
       {
-        error: `${isPrimeSmm ? 'PROVIDER2_API_KEY' : 'PROVIDER_API_KEY'} secret is not configured on the server`,
+        error: `${isSmmVault ? 'PROVIDER3_API_KEY' : isPrimeSmm ? 'PROVIDER2_API_KEY' : 'PROVIDER_API_KEY'} secret is not configured on the server`,
       },
       503
     );
@@ -831,7 +848,7 @@ async function handleProviderProxy(request: Request, env: Env, action: string): 
   } catch {
     return jsonResponse(
       {
-        error: `Upstream ${isPrimeSmm ? 'Server 2' : 'Server 1'} returned non-JSON response (HTTP ${upstreamRes.status})`,
+        error: `Upstream ${serverLabel} returned non-JSON response (HTTP ${upstreamRes.status})`,
         detail: rawText.slice(0, 200),
       },
       upstreamRes.status >= 400 ? upstreamRes.status : 502
@@ -861,6 +878,8 @@ async function handleAdminOrderDispatch(request: Request, env: Env): Promise<Res
       providerApiKey: env.PROVIDER_API_KEY || '',
       provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
       provider2ApiKey: env.PROVIDER2_API_KEY || '',
+      provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+      provider3ApiKey: env.PROVIDER3_API_KEY || '',
     },
     String(body.orderId)
   );
@@ -889,6 +908,8 @@ async function handleAdminOrderSyncStatus(request: Request, env: Env): Promise<R
       providerApiKey: env.PROVIDER_API_KEY || '',
       provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
       provider2ApiKey: env.PROVIDER2_API_KEY || '',
+      provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+      provider3ApiKey: env.PROVIDER3_API_KEY || '',
     },
     String(body.orderId)
   );
@@ -914,6 +935,8 @@ async function handleAdminOrderSyncAll(request: Request, env: Env): Promise<Resp
       providerApiKey: env.PROVIDER_API_KEY || '',
       provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
       provider2ApiKey: env.PROVIDER2_API_KEY || '',
+      provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+      provider3ApiKey: env.PROVIDER3_API_KEY || '',
     },
     { force: Boolean(body?.force), limit: body?.limit }
   );
@@ -1045,7 +1068,8 @@ async function handleCatalogSync(request: Request, env: Env): Promise<Response> 
 
   const apiKey = env.PROVIDER_API_KEY;
   const api2Key = env.PROVIDER2_API_KEY;
-  if (!apiKey && !api2Key) {
+  const api3Key = env.PROVIDER3_API_KEY;
+  if (!apiKey && !api2Key && !api3Key) {
     return jsonResponse({ error: 'No upstream provider API key secret is configured on the server' }, 503);
   }
 
@@ -1070,9 +1094,16 @@ async function handleCatalogSync(request: Request, env: Env): Promise<Response> 
           providerApiKey: apiKey || '',
           provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
           provider2ApiKey: api2Key || '',
+          provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+          provider3ApiKey: api3Key || '',
           supabaseUrl,
           supabaseKey,
-          onlyProvider: targetProvider === 'primesmm' ? 'primesmm' : undefined,
+          onlyProvider:
+            targetProvider === 'primesmm'
+              ? 'primesmm'
+              : targetProvider === 'smmvault'
+              ? 'smmvault'
+              : undefined,
         });
 
   return jsonResponse({
@@ -1106,12 +1137,14 @@ async function handlePricingSync(request: Request, env: Env): Promise<Response> 
   await verifyAdminCaller(request, env);
 
   // If Supabase is configured on Worker, run full catalog sync first
-  if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
+  if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY || env.PROVIDER3_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
     const syncRes = await syncAllProviderCatalogs({
       providerApiUrl: env.PROVIDER_API_URL || 'https://notpanel.com/api/v3',
       providerApiKey: env.PROVIDER_API_KEY || '',
       provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
       provider2ApiKey: env.PROVIDER2_API_KEY || '',
+      provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+      provider3ApiKey: env.PROVIDER3_API_KEY || '',
       supabaseUrl: env.SUPABASE_URL,
       supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '',
     });
@@ -1706,7 +1739,7 @@ export default {
         method: 'POST',
         headers: { 'X-Scheduled-Worker': 'true' },
       });
-      if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
+      if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY || env.PROVIDER3_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
         ctx.waitUntil(handleCatalogSync(mockReq, env).catch((err) => console.error('[Cron] Catalog sync error:', err)));
         ctx.waitUntil(
           syncAllDispatchedOrdersStatus({
@@ -1716,6 +1749,8 @@ export default {
             providerApiKey: env.PROVIDER_API_KEY || '',
             provider2ApiUrl: env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2',
             provider2ApiKey: env.PROVIDER2_API_KEY || '',
+            provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
+            provider3ApiKey: env.PROVIDER3_API_KEY || '',
           }).catch((err) => console.error('[Cron] Order status sync error:', err))
         );
       } else if (env.FIREBASE_SERVICE_ACCOUNT_JSON && env.PROVIDER_API_KEY) {

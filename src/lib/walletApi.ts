@@ -1245,7 +1245,7 @@ export async function dispatchOrderToProviderApi(orderId: string): Promise<{
   alreadyDispatched?: boolean;
   orderId: string;
   providerOrderId?: string;
-  providerKey?: 'notpanel' | 'primesmm' | 'manual';
+  providerKey?: 'notpanel' | 'primesmm' | 'smmvault' | 'manual';
   providerName?: string;
   providerStatus?: string;
   status?: OrderStatus;

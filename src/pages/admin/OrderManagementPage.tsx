@@ -490,10 +490,11 @@ export const OrderManagementPage: React.FC = () => {
   });
 
   const getOrderServerInfo = (o: AdminOrderDoc) => {
-    const isS2 = o.serviceId?.startsWith('primesmm-') || o.markupPercent === 30;
+    const isS3 = o.serviceId?.startsWith('smmvault-') || o.markupPercent === 45;
+    const isS2 = !isS3 && (o.serviceId?.startsWith('primesmm-') || o.markupPercent === 30);
     const isApi =
-      isS2 || o.serviceId?.startsWith('notpanel-') || o.serviceId?.startsWith('np_');
-    const mult = isS2 ? 1.3 : 1.25;
+      isS3 || isS2 || o.serviceId?.startsWith('notpanel-') || o.serviceId?.startsWith('np_');
+    const mult = isS3 ? 1.45 : isS2 ? 1.3 : 1.25;
     const pCost =
       typeof o.providerCost === 'number' && o.providerCost > 0
         ? o.providerCost
@@ -503,13 +504,22 @@ export const OrderManagementPage: React.FC = () => {
         ? o.expectedProfit
         : Math.round((o.totalAmount - pCost) * 100) / 100;
     return {
+      isS3,
       isS2,
       isApi,
-      serverLabel: isS2 ? 'Server 2 (PrimeSMM)' : isApi ? 'Server 1 (NotPanel)' : 'Manual Service',
-      extId: isS2
+      serverLabel: isS3
+        ? 'Server 3 (SMMVault)'
+        : isS2
+        ? 'Server 2 (PrimeSMM)'
+        : isApi
+        ? 'Server 1 (NotPanel)'
+        : 'Manual Service',
+      extId: isS3
+        ? o.serviceId.replace(/^smmvault-/, '')
+        : isS2
         ? o.serviceId.replace(/^primesmm-/, '')
         : o.serviceId.replace(/^(notpanel-|np_)/, ''),
-      markup: isS2 ? 30 : 25,
+      markup: isS3 ? 45 : isS2 ? 30 : 25,
       pCost,
       profit,
     };
@@ -521,7 +531,7 @@ export const OrderManagementPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Order Management</h1>
           <p className="text-sm text-slate-400">
-            Inspect full order details, copy targets/IDs, send to Server 1/2 API, and manually mark Completed once API finishes
+            Inspect full order details, copy targets/IDs, send to Server 1/2/3 API, and manually mark Completed once API finishes
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -731,12 +741,14 @@ export const OrderManagementPage: React.FC = () => {
                         </div>
                         <span
                           className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                            info.isS2
+                            info.isS3
+                              ? 'bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30'
+                              : info.isS2
                               ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                               : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
                           }`}
                         >
-                          {info.isS2 ? 'Server 2' : 'Server 1'} #{info.extId}
+                          {info.isS3 ? 'Server 3' : info.isS2 ? 'Server 2' : 'Server 1'} #{info.extId}
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-xs">
@@ -1137,7 +1149,11 @@ export const OrderManagementPage: React.FC = () => {
               {(selectedOrder.providerRateUSD || selectedOrder.exchangeRate) && (
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] font-mono text-slate-400 flex items-center justify-between flex-wrap gap-2">
                   <span>
-                    {info.isS2 ? 'PrimeSMM Rate (INR)' : 'NotPanel Rate (USD)'}:{' '}
+                    {info.isS3
+                      ? 'SMMVault Rate (INR)'
+                      : info.isS2
+                      ? 'PrimeSMM Rate (INR)'
+                      : 'NotPanel Rate (USD)'}:{' '}
                     {selectedOrder.providerRateUSD
                       ? `$${selectedOrder.providerRateUSD.toFixed(3)} / 1K`
                       : 'INR Native'}

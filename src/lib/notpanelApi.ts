@@ -8,7 +8,7 @@
 
 import { getApiBase } from './walletApi';
 
-export type ProviderKey = 'notpanel' | 'primesmm';
+export type ProviderKey = 'notpanel' | 'primesmm' | 'smmvault';
 
 export interface NotPanelService {
   service: string;
@@ -167,7 +167,9 @@ export async function testNotPanelConnection(
         connected: true,
         latencyMs,
         balance: res.balance,
-        currency: res.currency || (provider === 'primesmm' ? 'INR' : 'USD'),
+        currency:
+          res.currency ||
+          (provider === 'primesmm' || provider === 'smmvault' ? 'INR' : 'USD'),
       };
     }
     return {

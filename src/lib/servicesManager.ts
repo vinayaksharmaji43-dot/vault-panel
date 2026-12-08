@@ -12,6 +12,8 @@ import {
   MARKUP_PERCENT,
   SERVER2_MARKUP_PERCENT,
   SERVER2_MARKUP_MULTIPLIER,
+  SERVER3_MARKUP_PERCENT,
+  SERVER3_MARKUP_MULTIPLIER,
 } from './pricing';
 import type { ServiceDoc } from '../types/dashboard';
 import type { NotPanelSyncDiagnostics } from '../types/admin';
@@ -196,6 +198,7 @@ let cachedApprovedServices: ServiceDoc[] | null = null;
 let cachedAllServices: ServiceDoc[] | null = null;
 let cachedMetaMap: Record<string, ServiceMetaTuple> | null = null;
 let cachedPrimeSmmMetaMap: Record<string, ServiceMetaTuple> | null = null;
+let cachedSmmVaultMetaMap: Record<string, ServiceMetaTuple> | null = null;
 let cachedFeaturedIds: string[] | null = null;
 let lastFeaturedFetchTime = 0;
 let lastServicesFetchTime = 0;
@@ -306,6 +309,7 @@ function extractExternalId(id: string, explicitExtId?: string): string {
   if (explicitExtId && explicitExtId.trim()) return explicitExtId.trim();
   if (id.startsWith('notpanel-')) return id.slice('notpanel-'.length);
   if (id.startsWith('primesmm-')) return id.slice('primesmm-'.length);
+  if (id.startsWith('smmvault-')) return id.slice('smmvault-'.length);
   return '';
 }
 
@@ -332,34 +336,49 @@ function normalizeServicePricing(
   },
   exchangeRate: number,
   metaMap?: Record<string, ServiceMetaTuple> | null,
-  primeSmmMetaMap?: Record<string, ServiceMetaTuple> | null
+  primeSmmMetaMap?: Record<string, ServiceMetaTuple> | null,
+  smmVaultMetaMap?: Record<string, ServiceMetaTuple> | null
 ): ServiceDoc {
+  const isSmmVault =
+    raw.id.startsWith('smmvault-') || raw.providerId === 'prov_smmvault_v2';
   const isPrimeSmm =
-    raw.id.startsWith('primesmm-') || raw.providerId === 'prov_primesmm_v2';
+    !isSmmVault &&
+    (raw.id.startsWith('primesmm-') || raw.providerId === 'prov_primesmm_v2');
+  const isInrProvider = isSmmVault || isPrimeSmm;
   const extId = extractExternalId(raw.id, raw.externalServiceId);
-  const meta = isPrimeSmm
+  const meta = isSmmVault
+    ? extId && smmVaultMetaMap
+      ? smmVaultMetaMap[extId]
+      : undefined
+    : isPrimeSmm
     ? extId && primeSmmMetaMap
       ? primeSmmMetaMap[extId]
       : undefined
     : extId && metaMap
     ? metaMap[extId]
     : undefined;
-  const coreItem = !isPrimeSmm && extId ? NOTPANEL_CORE_MAP.get(extId) : null;
+  const coreItem = !isInrProvider && extId ? NOTPANEL_CORE_MAP.get(extId) : null;
 
   let providerCost = Number(raw.providerCost || 0);
   let sellingPrice = Number(raw.pricePer1000 || 0);
   let rateUSD = 0;
 
-  if (isPrimeSmm) {
+  if (isInrProvider) {
+    const activeMarkupPercent = isSmmVault
+      ? SERVER3_MARKUP_PERCENT
+      : SERVER2_MARKUP_PERCENT;
+    const activeMultiplier = isSmmVault
+      ? SERVER3_MARKUP_MULTIPLIER
+      : SERVER2_MARKUP_MULTIPLIER;
     const rateINR = Number(meta ? meta[0] : 0);
     if (rateINR > 0) {
-      const pricing = calculateServicePricingFromINR(rateINR, SERVER2_MARKUP_PERCENT);
+      const pricing = calculateServicePricingFromINR(rateINR, activeMarkupPercent);
       providerCost = pricing.providerCostPer1000INR;
       sellingPrice = pricing.sellingPricePer1000INR;
     } else if (providerCost > 0) {
-      sellingPrice = ceilTo2Decimals(providerCost * SERVER2_MARKUP_MULTIPLIER);
+      sellingPrice = ceilTo2Decimals(providerCost * activeMultiplier);
     } else if (sellingPrice > 0) {
-      providerCost = Math.round((sellingPrice / SERVER2_MARKUP_MULTIPLIER) * 100) / 100;
+      providerCost = Math.round((sellingPrice / activeMultiplier) * 100) / 100;
     }
   } else {
     rateUSD = Number(
@@ -389,12 +408,20 @@ function normalizeServicePricing(
     maxQuantity: parseQuantityValue(raw.maxQuantity, 100000),
     approved: raw.approved !== undefined ? Boolean(raw.approved) : true,
     active: raw.active !== undefined ? Boolean(raw.active) : true,
-    providerId: isPrimeSmm ? 'prov_primesmm_v2' : raw.providerId || 'prov_notpanel_v3',
+    providerId: isSmmVault
+      ? 'prov_smmvault_v2'
+      : isPrimeSmm
+      ? 'prov_primesmm_v2'
+      : raw.providerId || 'prov_notpanel_v3',
     providerCost,
     providerRateUSD: rateUSD > 0 ? rateUSD : undefined,
-    providerCurrency: isPrimeSmm ? 'INR' : 'USD',
+    providerCurrency: isInrProvider ? 'INR' : 'USD',
     externalServiceId: extId || undefined,
-    markupPercent: isPrimeSmm ? SERVER2_MARKUP_PERCENT : MARKUP_PERCENT,
+    markupPercent: isSmmVault
+      ? SERVER3_MARKUP_PERCENT
+      : isPrimeSmm
+      ? SERVER2_MARKUP_PERCENT
+      : MARKUP_PERCENT,
     refill: meta ? meta[3] === 1 : undefined,
     cancel: meta ? meta[4] === 1 : undefined,
     dripfeed: meta ? meta[5] === 1 : undefined,
@@ -410,6 +437,7 @@ async function fetchAllSupabaseServices(onlyApprovedAndActive: boolean): Promise
   rows: any[];
   metaMap: Record<string, ServiceMetaTuple> | null;
   primeSmmMetaMap: Record<string, ServiceMetaTuple> | null;
+  smmVaultMetaMap: Record<string, ServiceMetaTuple> | null;
 }> {
   const buildQuery = (from: number, to: number, withCount: boolean) => {
     let q = supabase
@@ -432,7 +460,7 @@ async function fetchAllSupabaseServices(onlyApprovedAndActive: boolean): Promise
       supabase
         .from('admin_settings')
         .select('key,value')
-        .in('key', ['notpanel_service_meta', 'primesmm_service_meta'])
+        .in('key', ['notpanel_service_meta', 'primesmm_service_meta', 'smmvault_service_meta'])
     ).then(({ data }) => {
       const rows = (data || []) as Array<{
         key: string;
@@ -443,12 +471,15 @@ async function fetchAllSupabaseServices(onlyApprovedAndActive: boolean): Promise
           rows.find((r) => r.key === 'notpanel_service_meta')?.value || null,
         primesmm:
           rows.find((r) => r.key === 'primesmm_service_meta')?.value || null,
+        smmvault:
+          rows.find((r) => r.key === 'smmvault_service_meta')?.value || null,
       };
     }),
     3500
   ).catch(() => ({
     notpanel: cachedMetaMap,
     primesmm: cachedPrimeSmmMetaMap,
+    smmvault: cachedSmmVaultMetaMap,
   }));
 
   const firstPagePromise = withTimeout(
@@ -459,6 +490,7 @@ async function fetchAllSupabaseServices(onlyApprovedAndActive: boolean): Promise
   const [metaBundle, firstRes] = await Promise.all([metaPromise, firstPagePromise]);
   if (metaBundle.notpanel) cachedMetaMap = metaBundle.notpanel;
   if (metaBundle.primesmm) cachedPrimeSmmMetaMap = metaBundle.primesmm;
+  if (metaBundle.smmvault) cachedSmmVaultMetaMap = metaBundle.smmvault;
 
   if (firstRes.error || !Array.isArray(firstRes.data) || firstRes.data.length === 0) {
     throw new Error(firstRes.error?.message || 'No Supabase services found');
@@ -508,6 +540,7 @@ async function fetchAllSupabaseServices(onlyApprovedAndActive: boolean): Promise
     rows: allRows,
     metaMap: metaBundle.notpanel || cachedMetaMap,
     primeSmmMetaMap: metaBundle.primesmm || cachedPrimeSmmMetaMap,
+    smmVaultMetaMap: metaBundle.smmvault || cachedSmmVaultMetaMap,
   };
 }
 
@@ -543,7 +576,7 @@ export async function fetchApprovedServices(options?: {
       const featuredSet = new Set(featuredIds);
       const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
 
-      // Authoritative catalog lives in Supabase (synced from Server 1 & Server 2 APIs).
+      // Authoritative catalog lives in Supabase (synced from Server 1, Server 2 & Server 3 APIs).
       // Never race stale Firestore docs against Supabase via Promise.any.
       let result: ServiceDoc[] | null = null;
       try {
@@ -564,7 +597,8 @@ export async function fetchApprovedServices(options?: {
             },
             exchangeRate,
             supabaseData.metaMap,
-            supabaseData.primeSmmMetaMap
+            supabaseData.primeSmmMetaMap,
+            supabaseData.smmVaultMetaMap
           )
         );
       } catch {
@@ -601,7 +635,8 @@ export async function fetchApprovedServices(options?: {
               },
               exchangeRate,
               cachedMetaMap,
-              cachedPrimeSmmMetaMap
+              cachedPrimeSmmMetaMap,
+              cachedSmmVaultMetaMap
             );
           });
         }
@@ -652,7 +687,7 @@ export async function fetchAllAdminServices(options?: {
   const exchangeRate = config.usdInrRate || DEFAULT_USD_INR_RATE;
 
   try {
-    const { rows, metaMap, primeSmmMetaMap } = await fetchAllSupabaseServices(false);
+    const { rows, metaMap, primeSmmMetaMap, smmVaultMetaMap } = await fetchAllSupabaseServices(false);
     const list = rows.map((d: any) => {
       const normalized = normalizeServicePricing(
         {
@@ -669,7 +704,8 @@ export async function fetchAllAdminServices(options?: {
         },
         exchangeRate,
         metaMap,
-        primeSmmMetaMap
+        primeSmmMetaMap,
+        smmVaultMetaMap
       );
       return {
         ...normalized,
@@ -691,7 +727,7 @@ export async function fetchAllAdminServices(options?: {
  */
 export async function triggerServerCatalogSync(
   idToken?: string,
-  provider: 'all' | 'notpanel' | 'primesmm' = 'all'
+  provider: 'all' | 'notpanel' | 'primesmm' | 'smmvault' = 'all'
 ): Promise<{
   serverSupported: boolean;
   success: boolean;

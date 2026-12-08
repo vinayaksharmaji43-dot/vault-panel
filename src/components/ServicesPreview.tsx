@@ -77,9 +77,9 @@ export const ServicesPreview: React.FC<ServicesPreviewProps> = ({
     },
     {
       id: 'other',
-      title: 'Dual-Server SMM & More',
-      description: 'Automated Server 1 & Server 2 routing for TikTok, X, Discord & SEO.',
-      tags: ['Server 1 & 2', 'TikTok & X', 'Discord & SEO'],
+      title: 'Multi-Server SMM & More',
+      description: 'Automated Server 1, 2 & 3 routing for TikTok, X, Discord & SEO.',
+      tags: ['Server 1, 2 & 3', 'TikTok & X', 'Discord & SEO'],
       icon: <Globe className="w-7 h-7 text-emerald-300 drop-shadow-sm" strokeWidth={2.4} />,
       topAccent: 'from-emerald-400 via-cyan-400 to-transparent',
       hoverClass: 'hover:border-emerald-500/50 hover:shadow-emerald-500/15',

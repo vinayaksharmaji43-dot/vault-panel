@@ -104,6 +104,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     ).slice(0, q ? 6 : 4);
 
     for (const s of matchingServices) {
+      const isS3 = s.id.startsWith('smmvault-') || s.providerId === 'prov_smmvault_v2';
+      const isS2 = !isS3 && (s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2');
       items.push({
         id: `svc-${s.id}`,
         kind: 'service',
@@ -111,8 +113,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${s.category}${s.subCategory ? ` • ${s.subCategory}` : ''} • ${formatCurrency(
           s.pricePer1000
         )}/1K`,
-        badge: s.id.startsWith('primesmm-') ? 'Server 2' : 'Server 1',
-        badgeClass: s.id.startsWith('primesmm-')
+        badge: isS3 ? 'Server 3' : isS2 ? 'Server 2' : 'Server 1',
+        badgeClass: isS3
+          ? 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30'
+          : isS2
           ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
         to: `/dashboard/new-order?serviceId=${encodeURIComponent(s.id)}`,

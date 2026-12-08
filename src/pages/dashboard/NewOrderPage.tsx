@@ -29,11 +29,10 @@ import {
   calculateOrderPricing,
   calculateOrderPricingFromINR,
   getPricingConfig,
+  getServerMarkupConfig,
+  getServiceServerKey,
   DEFAULT_USD_INR_RATE,
-  MARKUP_MULTIPLIER,
-  MARKUP_PERCENT,
-  SERVER2_MARKUP_MULTIPLIER,
-  SERVER2_MARKUP_PERCENT,
+  type ServiceServerKey,
 } from '../../lib/pricing';
 import type { ServiceDoc } from '../../types/dashboard';
 
@@ -42,13 +41,12 @@ export const NewOrderPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const preselectedId = searchParams.get('serviceId') || '';
 
-  const initialIsServer2 = preselectedId.startsWith('primesmm-');
+  const initialTargetServer = getServiceServerKey(preselectedId);
   const initialCached = getCachedApprovedServices();
   const initialPool = initialCached
-    ? initialCached.filter((s) => {
-        const isS2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-        return initialIsServer2 ? isS2 : !isS2;
-      })
+    ? initialCached.filter(
+        (s) => getServiceServerKey(s.id, s.providerId) === initialTargetServer
+      )
     : [];
   const initialPre =
     initialPool.length > 0
@@ -60,9 +58,8 @@ export const NewOrderPage: React.FC = () => {
   const [loading, setLoading] = useState(!initialCached);
   const [submitting, setSubmitting] = useState(false);
 
-  const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>(
-    initialIsServer2 ? 'server2' : 'server1'
-  );
+  const [selectedServer, setSelectedServer] =
+    useState<ServiceServerKey>(initialTargetServer);
   const [selectedCategory, setSelectedCategory] = useState(initialPre?.category || '');
   const [selectedServiceId, setSelectedServiceId] = useState(initialPre?.id || '');
   const [target, setTarget] = useState('');
@@ -135,19 +132,13 @@ export const NewOrderPage: React.FC = () => {
           const explicitPre = preselectedId
             ? loadedServices.find((s) => s.id === preselectedId)
             : undefined;
-          const targetServer: 'server1' | 'server2' = explicitPre
-            ? explicitPre.id.startsWith('primesmm-') ||
-              explicitPre.providerId === 'prov_primesmm_v2'
-              ? 'server2'
-              : 'server1'
-            : preselectedId.startsWith('primesmm-')
-            ? 'server2'
-            : 'server1';
+          const targetServer: ServiceServerKey = explicitPre
+            ? getServiceServerKey(explicitPre.id, explicitPre.providerId)
+            : getServiceServerKey(preselectedId);
           setSelectedServer(targetServer);
-          const pool = loadedServices.filter((s) => {
-            const isS2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-            return targetServer === 'server2' ? isS2 : !isS2;
-          });
+          const pool = loadedServices.filter(
+            (s) => getServiceServerKey(s.id, s.providerId) === targetServer
+          );
           const pre = explicitPre || pool[0] || loadedServices[0];
           setSelectedCategory(pre.category);
           setSelectedServiceId(pre.id);
@@ -169,11 +160,9 @@ export const NewOrderPage: React.FC = () => {
   }, [user, preselectedId]);
 
   const serverScopedServices = useMemo(() => {
-    return services.filter((s) => {
-      const isServer2 =
-        s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-      return selectedServer === 'server2' ? isServer2 : !isServer2;
-    });
+    return services.filter(
+      (s) => getServiceServerKey(s.id, s.providerId) === selectedServer
+    );
   }, [services, selectedServer]);
 
   const categoryStats = useMemo(() => {
@@ -218,17 +207,13 @@ export const NewOrderPage: React.FC = () => {
 
   const qtyNum = Number(quantity) || 0;
 
-  const isCurrentServer2 = Boolean(
-    currentService &&
-      (currentService.id.startsWith('primesmm-') ||
-        currentService.providerId === 'prov_primesmm_v2')
-  );
-  const currentMarkupPercent = isCurrentServer2 ? SERVER2_MARKUP_PERCENT : MARKUP_PERCENT;
-  const currentMarkupMultiplier = isCurrentServer2
-    ? SERVER2_MARKUP_MULTIPLIER
-    : MARKUP_MULTIPLIER;
+  const currentServerKey: ServiceServerKey = currentService
+    ? getServiceServerKey(currentService.id, currentService.providerId)
+    : selectedServer;
+  const { markupPercent: currentMarkupPercent, multiplier: currentMarkupMultiplier } =
+    getServerMarkupConfig(currentServerKey);
 
-  // Server 1: Cost × 1.25 (+25%), Server 2: Cost × 1.30 (+30%)
+  // Server 1: Cost × 1.25 (+25%), Server 2: Cost × 1.30 (+30%), Server 3: Cost × 1.45 (+45%)
   const orderPricing = currentService
     ? currentService.providerRateUSD
       ? calculateOrderPricing(currentService.providerRateUSD, qtyNum, exchangeRate)
@@ -244,16 +229,15 @@ export const NewOrderPage: React.FC = () => {
 
   const estimatedTotal = orderPricing ? orderPricing.sellingPrice : 0;
 
-  const handleServerChange = (srv: 'server1' | 'server2') => {
+  const handleServerChange = (srv: ServiceServerKey) => {
     setSelectedServer(srv);
     setPlatformOpen(false);
     setServiceOpen(false);
     setPlatformSearch('');
     setServiceSearch('');
-    const pool = services.filter((s) => {
-      const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-      return srv === 'server2' ? isServer2 : !isServer2;
-    });
+    const pool = services.filter(
+      (s) => getServiceServerKey(s.id, s.providerId) === srv
+    );
     const first = pool.find((s) => s.category === selectedCategory) || pool[0];
     if (first) {
       setSelectedCategory(first.category);
@@ -367,7 +351,12 @@ export const NewOrderPage: React.FC = () => {
       setOrderPopup({
         orderId: createdId,
         serviceName: currentService.name,
-        serverLabel: selectedServer === 'server2' ? 'Server 2 (PrimeSMM)' : 'Server 1 (NotPanel)',
+        serverLabel:
+          selectedServer === 'server3'
+            ? 'Server 3 (SMMVault)'
+            : selectedServer === 'server2'
+            ? 'Server 2 (PrimeSMM)'
+            : 'Server 1 (NotPanel)',
         target: trimmedTarget,
         quantity: qtyNum,
         totalAmount: deducted,
@@ -451,13 +440,11 @@ export const NewOrderPage: React.FC = () => {
           <label className="block text-xs font-semibold text-slate-300">
             Select Server
           </label>
-          <div className="grid grid-cols-2 gap-2.5">
-            {(['server1', 'server2'] as const).map((srv) => {
-              const count = services.filter((s) => {
-                const isServer2 =
-                  s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-                return srv === 'server2' ? isServer2 : !isServer2;
-              }).length;
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {(['server1', 'server2', 'server3'] as const).map((srv) => {
+              const count = services.filter(
+                (s) => getServiceServerKey(s.id, s.providerId) === srv
+              ).length;
               return (
                 <button
                   key={srv}
@@ -465,13 +452,21 @@ export const NewOrderPage: React.FC = () => {
                   onClick={() => handleServerChange(srv)}
                   className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer flex items-center justify-between ${
                     selectedServer === srv
-                      ? srv === 'server2'
+                      ? srv === 'server3'
+                        ? 'bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white border-fuchsia-400/50 shadow-md shadow-fuchsia-600/20'
+                        : srv === 'server2'
                         ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white border-cyan-400/50 shadow-md shadow-emerald-600/20'
                         : 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white border-cyan-400/50 shadow-md shadow-indigo-600/20'
                       : 'bg-slate-950/80 text-slate-300 hover:text-white border-slate-800'
                   }`}
                 >
-                  <span>{srv === 'server1' ? 'Server 1' : 'Server 2'}</span>
+                  <span>
+                    {srv === 'server1'
+                      ? 'Server 1'
+                      : srv === 'server2'
+                      ? 'Server 2'
+                      : 'Server 3'}
+                  </span>
                   <span className="text-[11px] font-mono opacity-85">
                     {count.toLocaleString()} services
                   </span>

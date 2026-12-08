@@ -11,9 +11,60 @@ export const MARKUP_PERCENT = 25; // 25% profit markup (Server 1)
 export const MARKUP_MULTIPLIER = 1.25; // Selling Price = Provider Cost * 1.25
 export const SERVER2_MARKUP_PERCENT = 30; // 30% commission markup (Server 2)
 export const SERVER2_MARKUP_MULTIPLIER = 1.30; // Selling Price = Provider Cost * 1.30
+export const SERVER3_MARKUP_PERCENT = 45; // 45% commission markup (Server 3)
+export const SERVER3_MARKUP_MULTIPLIER = 1.45; // Selling Price = Provider Cost * 1.45
 export const SASTASMS_MARKUP_PERCENT = 45; // 45% commission markup (APPs OTP / SastaSMS)
 export const SASTASMS_MARKUP_MULTIPLIER = 1.45; // Selling Price = Provider Cost * 1.45
 export const DEFAULT_SYNC_INTERVAL_MINUTES = 60;
+
+export type ServiceServerKey = 'server1' | 'server2' | 'server3';
+
+/**
+ * Determine which upstream server a service belongs to from its ID or provider ID.
+ */
+export function getServiceServerKey(
+  serviceId?: string,
+  providerId?: string
+): ServiceServerKey {
+  if (
+    serviceId?.startsWith('smmvault-') ||
+    providerId === 'prov_smmvault_v2'
+  ) {
+    return 'server3';
+  }
+  if (
+    serviceId?.startsWith('primesmm-') ||
+    providerId === 'prov_primesmm_v2'
+  ) {
+    return 'server2';
+  }
+  return 'server1';
+}
+
+/**
+ * Return the markup percentage and multiplier configured for each server.
+ */
+export function getServerMarkupConfig(serverKey: ServiceServerKey): {
+  markupPercent: number;
+  multiplier: number;
+} {
+  if (serverKey === 'server3') {
+    return {
+      markupPercent: SERVER3_MARKUP_PERCENT,
+      multiplier: SERVER3_MARKUP_MULTIPLIER,
+    };
+  }
+  if (serverKey === 'server2') {
+    return {
+      markupPercent: SERVER2_MARKUP_PERCENT,
+      multiplier: SERVER2_MARKUP_MULTIPLIER,
+    };
+  }
+  return {
+    markupPercent: MARKUP_PERCENT,
+    multiplier: MARKUP_MULTIPLIER,
+  };
+}
 
 export interface PricingConfig {
   usdInrRate: number;

@@ -11,8 +11,12 @@ import {
   SlidersHorizontal,
   RotateCcw,
   X,
+  Server,
+  Zap,
+  Sparkles,
 } from 'lucide-react';
 import { formatCurrency } from '../../lib/formatters';
+import { getServiceServerKey } from '../../lib/pricingCore';
 import { CardsSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import { PlatformLogo } from '../../components/PlatformLogo';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
@@ -33,7 +37,9 @@ export const AllServicesPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState(initialCategoryParam);
   const [selectedSubCategory, setSelectedSubCategory] = useState('All');
-  const [selectedServer, setSelectedServer] = useState<'server1' | 'server2'>('server1');
+  const [selectedServer, setSelectedServer] = useState<
+    'all' | 'server1' | 'server2' | 'server3'
+  >('all');
   const [showAllPlatforms, setShowAllPlatforms] = useState(initialCategoriesView);
 
   useEffect(() => {
@@ -79,28 +85,74 @@ export const AllServicesPage: React.FC = () => {
     };
   }, []);
 
-  const server1Count = useMemo(
-    () =>
-      services.filter(
-        (s) => !(s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2')
-      ).length,
-    [services]
-  );
-
-  const server2Count = useMemo(
-    () =>
-      services.filter(
-        (s) => s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2'
-      ).length,
-    [services]
-  );
+  const serverCounts = useMemo(() => {
+    let server1 = 0;
+    let server2 = 0;
+    let server3 = 0;
+    for (const s of services) {
+      const key = getServiceServerKey(s.id, s.providerId);
+      if (key === 'server3') server3++;
+      else if (key === 'server2') server2++;
+      else server1++;
+    }
+    return { server1, server2, server3 };
+  }, [services]);
 
   const serverScopedServices = useMemo(() => {
-    return services.filter((s) => {
-      const isServer2 = s.id.startsWith('primesmm-') || s.providerId === 'prov_primesmm_v2';
-      return selectedServer === 'server2' ? isServer2 : !isServer2;
-    });
+    if (selectedServer === 'all') return services;
+    return services.filter(
+      (s) => getServiceServerKey(s.id, s.providerId) === selectedServer
+    );
   }, [services, selectedServer]);
+
+  const handleSelectServer = (srv: 'all' | 'server1' | 'server2' | 'server3') => {
+    setSelectedServer((prev) => (srv !== 'all' && prev === srv ? 'all' : srv));
+    setSelectedCategory('All');
+    setSelectedSubCategory('All');
+    setCurrentPage(1);
+  };
+
+  const serverShowcaseCards = useMemo(
+    () => [
+      {
+        key: 'server1' as const,
+        title: 'SERVER 1',
+        subtitle: 'Global Automated Network',
+        count: serverCounts.server1,
+        borderGrad: 'from-indigo-500 via-cyan-400 to-blue-500',
+        titleGrad: 'from-white via-cyan-200 to-indigo-300',
+        orbClass: 'bg-indigo-500/25',
+        badgeClass: 'bg-indigo-500/15 text-indigo-200 border-indigo-400/40',
+        activeRing: 'ring-2 ring-cyan-400/80 shadow-[0_0_35px_-8px_rgba(34,211,238,0.65)]',
+        icon: Server,
+      },
+      {
+        key: 'server2' as const,
+        title: 'SERVER 2',
+        subtitle: 'Express High-Speed Grid',
+        count: serverCounts.server2,
+        borderGrad: 'from-emerald-400 via-teal-400 to-cyan-400',
+        titleGrad: 'from-white via-emerald-200 to-teal-300',
+        orbClass: 'bg-emerald-500/25',
+        badgeClass: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40',
+        activeRing: 'ring-2 ring-emerald-400/80 shadow-[0_0_35px_-8px_rgba(16,185,129,0.65)]',
+        icon: Zap,
+      },
+      {
+        key: 'server3' as const,
+        title: 'SERVER 3',
+        subtitle: 'Ultra All-Service Core',
+        count: serverCounts.server3,
+        borderGrad: 'from-fuchsia-500 via-amber-400 to-cyan-400',
+        titleGrad: 'from-white via-amber-200 to-fuchsia-300',
+        orbClass: 'bg-fuchsia-500/25',
+        badgeClass: 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/40',
+        activeRing: 'ring-2 ring-fuchsia-400/80 shadow-[0_0_35px_-8px_rgba(217,70,239,0.65)]',
+        icon: Sparkles,
+      },
+    ],
+    [serverCounts]
+  );
 
   // Dynamically derive all platforms from actual services sorted by count descending
   const platformStats = useMemo(() => {
@@ -183,19 +235,91 @@ export const AllServicesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Top 3-Server Motion Showcase */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {serverShowcaseCards.map((srv, idx) => {
+          const Icon = srv.icon;
+          const isSelected = selectedServer === srv.key;
+          return (
+            <button
+              key={srv.key}
+              type="button"
+              onClick={() => handleSelectServer(srv.key)}
+              className={`group relative rounded-2xl p-[1.5px] bg-gradient-to-r ${srv.borderGrad} animate-server-card text-left transition-all duration-300 hover:-translate-y-1 cursor-pointer ${
+                isSelected ? srv.activeRing : 'opacity-95 hover:opacity-100'
+              }`}
+              style={{ animationDelay: `${idx * 0.45}s` }}
+            >
+              <div className="btn-shimmer relative h-full rounded-[14.5px] bg-slate-950/95 backdrop-blur-xl px-5 py-4 sm:py-5 overflow-hidden flex flex-col justify-between gap-3">
+                {/* Ambient animated orb */}
+                <div
+                  className={`pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full blur-2xl animate-aurora ${srv.orbClass}`}
+                  style={{ animationDelay: `${idx * 0.7}s` }}
+                />
+
+                <div className="relative z-10 flex items-start justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-300 mb-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>ONLINE</span>
+                    </div>
+                    <div
+                      className={`text-2xl sm:text-3xl font-black tracking-[0.08em] uppercase bg-gradient-to-r ${srv.titleGrad} bg-clip-text text-transparent animate-text-shimmer leading-none`}
+                    >
+                      {srv.title}
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1.5 font-medium">
+                      {srv.subtitle}
+                    </p>
+                  </div>
+
+                  <div
+                    className={`w-11 h-11 rounded-xl border flex items-center justify-center flex-shrink-0 animate-float ${srv.badgeClass}`}
+                    style={{ animationDelay: `${idx * 0.5}s` }}
+                  >
+                    <Icon className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <div className="relative z-10 flex items-center justify-between gap-2 pt-2.5 border-t border-slate-800/80">
+                  <span className="text-xs sm:text-sm font-extrabold font-mono text-white tracking-wide">
+                    {srv.count.toLocaleString()} SERVICES
+                  </span>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-colors ${
+                      isSelected
+                        ? srv.badgeClass
+                        : 'bg-slate-900/90 text-slate-300 border-slate-800 group-hover:border-slate-700'
+                    }`}
+                  >
+                    {isSelected ? 'Selected' : 'View All'}
+                  </span>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-xl font-bold text-white">All Approved Services</h2>
             {!loading && services.length > 0 && (
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
-                {selectedServer === 'server1' ? 'Server 1' : 'Server 2'} ·{' '}
-                {serverScopedServices.length.toLocaleString()} Services · {platformStats.length} Platforms
+                {selectedServer === 'all'
+                  ? 'All 3 Servers'
+                  : selectedServer === 'server1'
+                  ? 'Server 1'
+                  : selectedServer === 'server2'
+                  ? 'Server 2'
+                  : 'Server 3'}{' '}
+                · {serverScopedServices.length.toLocaleString()} Services · {platformStats.length} Platforms
               </span>
             )}
           </div>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            Browse active, admin-approved digital services across all platforms available for ordering.
+            Browse active, admin-approved digital services across all servers and platforms available for ordering.
           </p>
         </div>
 
@@ -221,40 +345,17 @@ export const AllServicesPage: React.FC = () => {
             )}
           </div>
 
-          <div className="inline-flex items-center rounded-xl bg-slate-900 border border-slate-800 p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedServer('server1');
-                setSelectedCategory('All');
-                setSelectedSubCategory('All');
-                setCurrentPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                selectedServer === 'server1'
-                  ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Server 1 ({server1Count.toLocaleString()})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedServer('server2');
-                setSelectedCategory('All');
-                setSelectedSubCategory('All');
-                setCurrentPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                selectedServer === 'server2'
-                  ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Server 2 ({server2Count.toLocaleString()})
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectServer('all')}
+            className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+              selectedServer === 'all'
+                ? 'bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-cyan-600 text-white border-cyan-400/50 shadow-sm'
+                : 'bg-slate-900 text-slate-300 hover:text-white border-slate-800'
+            }`}
+          >
+            All Servers ({services.length.toLocaleString()})
+          </button>
 
           {platformStats.length > 0 && (
             <select
@@ -450,7 +551,9 @@ export const AllServicesPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {paginatedServices.map((service) => (
+            {paginatedServices.map((service) => {
+              const srvKey = getServiceServerKey(service.id, service.providerId);
+              return (
               <div
                 key={service.id}
                 className="rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-indigo-500/40 p-6 flex flex-col justify-between transition-all"
@@ -463,14 +566,16 @@ export const AllServicesPage: React.FC = () => {
                       </span>
                       <span
                         className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                          service.id.startsWith('primesmm-') ||
-                          service.providerId === 'prov_primesmm_v2'
+                          srvKey === 'server3'
+                            ? 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/25'
+                            : srvKey === 'server2'
                             ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
                             : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/25'
                         }`}
                       >
-                        {service.id.startsWith('primesmm-') ||
-                        service.providerId === 'prov_primesmm_v2'
+                        {srvKey === 'server3'
+                          ? 'Server 3'
+                          : srvKey === 'server2'
                           ? 'Server 2'
                           : 'Server 1'}
                       </span>
@@ -521,7 +626,8 @@ export const AllServicesPage: React.FC = () => {
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Pagination Controls */}

@@ -75,6 +75,8 @@ const PROVIDER_API_URL = process.env.PROVIDER_API_URL || 'https://notpanel.com/a
 const PROVIDER_API_KEY = process.env.PROVIDER_API_KEY || '';
 const PROVIDER2_API_URL = process.env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2';
 const PROVIDER2_API_KEY = process.env.PROVIDER2_API_KEY || '';
+const PROVIDER3_API_URL = process.env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2';
+const PROVIDER3_API_KEY = process.env.PROVIDER3_API_KEY || '';
 const SASTASMS_API_URL =
   process.env.SASTASMS_API_URL || 'https://sastasms.pro/stubs/handler_api.php';
 const SASTASMS_API_KEY = process.env.SASTASMS_API_KEY || '';
@@ -211,6 +213,14 @@ function resolveUpstreamProvider(reqUrl, parsedBody) {
   )
     .trim()
     .toLowerCase();
+  if (raw === 'smmvault' || raw === 'prov_smmvault_v2' || raw === 'provider3' || raw === 'server3') {
+    return {
+      key: 'smmvault',
+      apiUrl: PROVIDER3_API_URL,
+      apiKey: PROVIDER3_API_KEY,
+      envVarName: 'PROVIDER3_API_KEY',
+    };
+  }
   if (raw === 'primesmm' || raw === 'prov_primesmm_v2' || raw === 'provider2') {
     return {
       key: 'primesmm',
@@ -379,6 +389,8 @@ const server = http.createServer(async (req, res) => {
           providerApiKey: PROVIDER_API_KEY,
           provider2ApiUrl: PROVIDER2_API_URL,
           provider2ApiKey: PROVIDER2_API_KEY,
+          provider3ApiUrl: PROVIDER3_API_URL,
+          provider3ApiKey: PROVIDER3_API_KEY,
         },
         {
           userId: verified.uid,
@@ -411,6 +423,8 @@ const server = http.createServer(async (req, res) => {
         providerApiKey: PROVIDER_API_KEY,
         provider2ApiUrl: PROVIDER2_API_URL,
         provider2ApiKey: PROVIDER2_API_KEY,
+        provider3ApiUrl: PROVIDER3_API_URL,
+        provider3ApiKey: PROVIDER3_API_KEY,
       };
       const result =
         pathname === '/api/admin/orders/dispatch'
@@ -622,9 +636,16 @@ const server = http.createServer(async (req, res) => {
               providerApiKey: PROVIDER_API_KEY,
               provider2ApiUrl: PROVIDER2_API_URL,
               provider2ApiKey: PROVIDER2_API_KEY,
+              provider3ApiUrl: PROVIDER3_API_URL,
+              provider3ApiKey: PROVIDER3_API_KEY,
               supabaseUrl: SUPABASE_URL,
               supabaseKey: SUPABASE_KEY,
-              onlyProvider: targetProvider === 'primesmm' ? 'primesmm' : undefined,
+              onlyProvider:
+                targetProvider === 'primesmm'
+                  ? 'primesmm'
+                  : targetProvider === 'smmvault'
+                  ? 'smmvault'
+                  : undefined,
             });
       return sendJson(res, 200, {
         ...syncRes,
@@ -672,13 +693,15 @@ server.listen(PORT, () => {
 });
 
 // Automatic periodic catalog & rate sync (every 60 minutes) and active order status sync (every 2 minutes)
-if ((PROVIDER_API_KEY || PROVIDER2_API_KEY) && SUPABASE_URL && SUPABASE_KEY) {
+if ((PROVIDER_API_KEY || PROVIDER2_API_KEY || PROVIDER3_API_KEY) && SUPABASE_URL && SUPABASE_KEY) {
   setInterval(() => {
     syncAllProviderCatalogs({
       providerApiUrl: PROVIDER_API_URL,
       providerApiKey: PROVIDER_API_KEY,
       provider2ApiUrl: PROVIDER2_API_URL,
       provider2ApiKey: PROVIDER2_API_KEY,
+      provider3ApiUrl: PROVIDER3_API_URL,
+      provider3ApiKey: PROVIDER3_API_KEY,
       supabaseUrl: SUPABASE_URL,
       supabaseKey: SUPABASE_KEY,
     })
@@ -698,6 +721,8 @@ if ((PROVIDER_API_KEY || PROVIDER2_API_KEY) && SUPABASE_URL && SUPABASE_KEY) {
       providerApiKey: PROVIDER_API_KEY,
       provider2ApiUrl: PROVIDER2_API_URL,
       provider2ApiKey: PROVIDER2_API_KEY,
+      provider3ApiUrl: PROVIDER3_API_URL,
+      provider3ApiKey: PROVIDER3_API_KEY,
     })
       .then((res) => {
         const body = res.body;

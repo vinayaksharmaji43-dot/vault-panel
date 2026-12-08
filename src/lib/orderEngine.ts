@@ -14,11 +14,9 @@ import {
   calculateOrderPricingFromINR,
   ceilTo2Decimals,
   DEFAULT_USD_INR_RATE,
-  MARKUP_MULTIPLIER,
-  MARKUP_PERCENT,
+  getServerMarkupConfig,
+  getServiceServerKey,
   roundTo2Decimals,
-  SERVER2_MARKUP_MULTIPLIER,
-  SERVER2_MARKUP_PERCENT,
 } from './pricingCore.ts';
 
 export interface OrderEngineEnv {
@@ -28,6 +26,8 @@ export interface OrderEngineEnv {
   providerApiKey?: string;
   provider2ApiUrl?: string;
   provider2ApiKey?: string;
+  provider3ApiUrl?: string;
+  provider3ApiKey?: string;
 }
 
 export interface CreateOrderInput {
@@ -44,7 +44,7 @@ function round2(n: number): number {
 }
 
 export interface OrderProviderMeta {
-  providerKey: 'notpanel' | 'primesmm' | 'manual';
+  providerKey: 'notpanel' | 'primesmm' | 'smmvault' | 'manual';
   providerName: string;
   providerOrderId?: string;
   providerStatus?: string;
@@ -82,10 +82,13 @@ export function isProviderTerminalStatus(status?: string): boolean {
 }
 
 function resolveOrderProviderConfig(env: OrderEngineEnv, serviceId: string) {
+  const isSmmVaultService = serviceId.startsWith('smmvault-');
   const isPrimeSmmService = serviceId.startsWith('primesmm-');
   const isNotPanelService =
     serviceId.startsWith('notpanel-') || serviceId.startsWith('np_');
-  const extServiceId = isPrimeSmmService
+  const extServiceId = isSmmVaultService
+    ? serviceId.slice('smmvault-'.length)
+    : isPrimeSmmService
     ? serviceId.slice('primesmm-'.length)
     : serviceId.startsWith('notpanel-')
     ? serviceId.slice('notpanel-'.length)
@@ -93,24 +96,32 @@ function resolveOrderProviderConfig(env: OrderEngineEnv, serviceId: string) {
     ? serviceId.slice(3)
     : serviceId;
 
-  const providerKey: 'notpanel' | 'primesmm' | 'manual' = isPrimeSmmService
+  const providerKey: 'notpanel' | 'primesmm' | 'smmvault' | 'manual' = isSmmVaultService
+    ? 'smmvault'
+    : isPrimeSmmService
     ? 'primesmm'
     : isNotPanelService
     ? 'notpanel'
     : 'manual';
 
   const providerName =
-    providerKey === 'primesmm'
+    providerKey === 'smmvault'
+      ? 'Server 3 (SMMVault)'
+      : providerKey === 'primesmm'
       ? 'Server 2 (PrimeSMM)'
       : providerKey === 'notpanel'
       ? 'Server 1 (NotPanel)'
       : 'Manual / Internal';
 
-  const apiUrl = isPrimeSmmService
+  const apiUrl = isSmmVaultService
+    ? env.provider3ApiUrl || 'https://smmvault.in/api/v2'
+    : isPrimeSmmService
     ? env.provider2ApiUrl || 'https://primesmm.org/api/v2'
     : env.providerApiUrl || 'https://notpanel.com/api/v3';
 
-  const apiKey = isPrimeSmmService
+  const apiKey = isSmmVaultService
+    ? env.provider3ApiKey || ''
+    : isPrimeSmmService
     ? env.provider2ApiKey || ''
     : isNotPanelService
     ? env.providerApiKey || ''
@@ -122,6 +133,7 @@ function resolveOrderProviderConfig(env: OrderEngineEnv, serviceId: string) {
     apiUrl,
     apiKey,
     extServiceId,
+    isSmmVaultService,
     isPrimeSmmService,
     isNotPanelService,
   };
@@ -201,7 +213,7 @@ async function submitOrderToUpstreamProvider(
     params.set('service', cfg.extServiceId);
     params.set('link', target);
     params.set('quantity', String(quantity));
-    if (idempotencyKey && !cfg.isPrimeSmmService) {
+    if (idempotencyKey && cfg.providerKey === 'notpanel') {
       params.set('request_id', idempotencyKey);
     }
 
@@ -330,8 +342,12 @@ export async function createOrderWithSupabaseWallet(
   }
 
   // 3. Server-side authoritative pricing calculation
-  const isPrimeSmmService = serviceId.startsWith('primesmm-');
-  const extServiceId = isPrimeSmmService
+  const serverKey = getServiceServerKey(serviceId);
+  const isSmmVaultService = serverKey === 'server3';
+  const isPrimeSmmService = serverKey === 'server2';
+  const extServiceId = isSmmVaultService
+    ? serviceId.slice('smmvault-'.length)
+    : isPrimeSmmService
     ? serviceId.slice('primesmm-'.length)
     : serviceId.startsWith('notpanel-')
     ? serviceId.slice('notpanel-'.length)
@@ -346,7 +362,7 @@ export async function createOrderWithSupabaseWallet(
   try {
     const settingsRes = await supabaseRest(
       env,
-      `admin_settings?key=in.(pricing,pricing_config,notpanel_service_meta,primesmm_service_meta)&select=key,value`
+      `admin_settings?key=in.(pricing,pricing_config,notpanel_service_meta,primesmm_service_meta,smmvault_service_meta)&select=key,value`
     );
     if (settingsRes.ok) {
       const rows = (await settingsRes.json()) as Array<{ key: string; value: any }>;
@@ -355,12 +371,18 @@ export async function createOrderWithSupabaseWallet(
         rows.find((r) => r.key === 'pricing_config')?.value;
       const npMetaRow = rows.find((r) => r.key === 'notpanel_service_meta')?.value;
       const psMetaRow = rows.find((r) => r.key === 'primesmm_service_meta')?.value;
+      const svMetaRow = rows.find((r) => r.key === 'smmvault_service_meta')?.value;
 
       if (pricingRow?.usdInrRate > 0) {
         exchangeRate = Number(pricingRow.usdInrRate);
       }
 
-      if (isPrimeSmmService) {
+      if (isSmmVaultService) {
+        const metaTuple = svMetaRow?.[extServiceId];
+        if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
+          metaRateINR = Number(metaTuple[0]);
+        }
+      } else if (isPrimeSmmService) {
         const metaTuple = psMetaRow?.[extServiceId];
         if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
           metaRateINR = Number(metaTuple[0]);
@@ -376,6 +398,9 @@ export async function createOrderWithSupabaseWallet(
     // Fall back safely to stored service.price_per_1000
   }
 
+  const { markupPercent: activePercent, multiplier: activeMultiplier } =
+    getServerMarkupConfig(serverKey);
+
   const pricing =
     metaRateINR > 0
       ? calculateOrderPricingFromINR(
@@ -383,17 +408,11 @@ export async function createOrderWithSupabaseWallet(
           quantity,
           0,
           exchangeRate,
-          SERVER2_MARKUP_PERCENT
+          activePercent
         )
       : metaRateUSD > 0
       ? calculateOrderPricing(metaRateUSD, quantity, exchangeRate)
       : (() => {
-          const activeMultiplier = isPrimeSmmService
-            ? SERVER2_MARKUP_MULTIPLIER
-            : MARKUP_MULTIPLIER;
-          const activePercent = isPrimeSmmService
-            ? SERVER2_MARKUP_PERCENT
-            : MARKUP_PERCENT;
           const sellingPrice = ceilTo2Decimals(
             (Math.max(0, Number(service.price_per_1000 || 0)) / 1000) * quantity
           );

@@ -231,12 +231,13 @@ export function buildServiceDescription(service: {
   category?: string | null;
   type?: string;
   desc?: string | null;
+  description?: string | null;
   refill?: boolean;
   cancel?: boolean;
   dripfeed?: boolean;
   average_time_minutes?: number;
 }): string {
-  const rawDesc = (service.desc || '').replace(/\r\n/g, '\n').trim();
+  const rawDesc = (service.desc || service.description || '').replace(/\r\n/g, '\n').trim();
   if (rawDesc) {
     const compact = rawDesc
       .split('\n')

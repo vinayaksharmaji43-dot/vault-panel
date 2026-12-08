@@ -36,11 +36,13 @@ const providerApiUrl = process.env.PROVIDER_API_URL || 'https://notpanel.com/api
 const providerApiKey = process.env.PROVIDER_API_KEY || '';
 const provider2ApiUrl = process.env.PROVIDER2_API_URL || 'https://primesmm.org/api/v2';
 const provider2ApiKey = process.env.PROVIDER2_API_KEY || '';
+const provider3ApiUrl = process.env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2';
+const provider3ApiKey = process.env.PROVIDER3_API_KEY || '';
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
 
-if (!providerApiKey && !provider2ApiKey) {
-  console.error('ERROR: PROVIDER_API_KEY or PROVIDER2_API_KEY is missing in environment or .env');
+if (!providerApiKey && !provider2ApiKey && !provider3ApiKey) {
+  console.error('ERROR: PROVIDER_API_KEY, PROVIDER2_API_KEY, or PROVIDER3_API_KEY is missing in environment or .env');
   process.exit(1);
 }
 if (!supabaseUrl || !supabaseKey) {
@@ -55,6 +57,8 @@ const result = await syncAllProviderCatalogs({
   providerApiKey,
   provider2ApiUrl,
   provider2ApiKey,
+  provider3ApiUrl,
+  provider3ApiKey,
   supabaseUrl,
   supabaseKey,
 });

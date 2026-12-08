@@ -15,13 +15,13 @@ interface LatestUpdatesSectionProps {
 
 const LATEST_UPDATES = [
   {
-    title: 'Dual-Server SMM Dispatch',
+    title: 'Triple-Server SMM Dispatch',
     badge: '< 45s',
     badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
     borderClass: 'border-cyan-500/30 hover:border-cyan-400/60',
     iconBg: 'from-cyan-500/20 to-indigo-500/20 text-cyan-300 border-cyan-400/30',
     icon: Zap,
-    text: 'Automated Server 1 & 2 routing for IG, YouTube, Telegram & more.',
+    text: 'Automated Server 1, 2 & 3 routing for IG, YouTube, Telegram & more.',
   },
   {
     title: 'Complete SMM Catalog',
