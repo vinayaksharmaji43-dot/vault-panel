@@ -139,41 +139,63 @@ async function supabaseFetch(
   });
 }
 
+async function fetchUpstreamWithRetry(
+  url: string,
+  init: RequestInit,
+  attempts = 3
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'VaultPanel-Edge/1.2',
+          ...(init.headers || {}),
+        },
+      });
+      if (res.ok || (res.status < 500 && res.status !== 429)) {
+        return res;
+      }
+      lastErr = new Error(`HTTP ${res.status}: ${res.statusText}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    if (i < attempts - 1) {
+      await new Promise((r) => setTimeout(r, 350 * (i + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Upstream fetch failed');
+}
+
+type ExistingServiceSnapshot = {
+  category?: string;
+  description?: string;
+  approved?: boolean;
+  active?: boolean;
+  created_at?: string;
+};
+
 async function fetchExistingServicesMap(
   supabaseUrl: string,
-  supabaseKey: string
-): Promise<
-  Map<
-    string,
-    {
-      category?: string;
-      description?: string;
-      approved?: boolean;
-      active?: boolean;
-      created_at?: string;
-    }
-  >
-> {
-  const existing = new Map<
-    string,
-    {
-      category?: string;
-      description?: string;
-      approved?: boolean;
-      active?: boolean;
-      created_at?: string;
-    }
-  >();
+  supabaseKey: string,
+  idPrefix?: string
+): Promise<Map<string, ExistingServiceSnapshot>> {
+  const existing = new Map<string, ExistingServiceSnapshot>();
 
   let offset = 0;
   const pageSize = 1000;
   let totalCount: number | null = null;
+  const filterParam = idPrefix
+    ? `&id=like.${encodeURIComponent(`${idPrefix}*`)}`
+    : '';
 
   while (totalCount === null || offset < totalCount) {
     const res = await supabaseFetch(
       supabaseUrl,
       supabaseKey,
-      '/services?select=id,category,description,approved,active,created_at&order=id.asc',
+      `/services?select=id,category,description,approved,active,created_at${filterParam}&order=id.asc`,
       {
         headers: {
           Range: `${offset}-${offset + pageSize - 1}`,
@@ -216,15 +238,60 @@ async function fetchExistingServicesMap(
   return existing;
 }
 
-async function ensureProviderInSupabase(
+async function fetchServiceCountsFast(
+  supabaseUrl: string,
+  supabaseKey: string
+): Promise<{ totalSavedInDb: number; totalDisplayedOnWebsite: number } | null> {
+  try {
+    const [allRes, activeRes] = await Promise.all([
+      supabaseFetch(supabaseUrl, supabaseKey, '/services?select=id', {
+        headers: { Range: '0-0', Prefer: 'count=exact' },
+      }),
+      supabaseFetch(
+        supabaseUrl,
+        supabaseKey,
+        '/services?approved=eq.true&active=eq.true&select=id',
+        {
+          headers: { Range: '0-0', Prefer: 'count=exact' },
+        }
+      ),
+    ]);
+    const parseTotal = (res: Response) => {
+      const m = (res.headers.get('content-range') || '').match(/\/(\d+)$/);
+      return m ? Number(m[1]) : 0;
+    };
+    if (!allRes.ok || !activeRes.ok) return null;
+    return {
+      totalSavedInDb: parseTotal(allRes),
+      totalDisplayedOnWebsite: parseTotal(activeRes),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function ensureProvidersInSupabase(
   supabaseUrl: string,
   supabaseKey: string,
-  providerKey: SyncProviderKey,
-  apiUrl: string,
+  entries: Array<{ providerKey: SyncProviderKey; apiUrl: string }>,
   nowIso: string
 ): Promise<boolean> {
-  const meta = PROVIDER_METADATA[providerKey];
+  if (entries.length === 0) return false;
   try {
+    const payload = entries.map(({ providerKey, apiUrl }) => {
+      const meta = PROVIDER_METADATA[providerKey];
+      return {
+        id: meta.dbId,
+        name: meta.displayName,
+        api_url: apiUrl,
+        api_credentials_ref: 'Configured & Encrypted (Server-Side Secret)',
+        status: 'active',
+        connection_status: 'connected',
+        last_checked: nowIso,
+        error_message: null,
+        updated_at: nowIso,
+      };
+    });
     const res = await supabaseFetch(
       supabaseUrl,
       supabaseKey,
@@ -234,17 +301,7 @@ async function ensureProviderInSupabase(
         headers: {
           Prefer: 'resolution=merge-duplicates,return=minimal',
         },
-        body: JSON.stringify({
-          id: meta.dbId,
-          name: meta.displayName,
-          api_url: apiUrl,
-          api_credentials_ref: 'Configured & Encrypted (Server-Side Secret)',
-          status: 'active',
-          connection_status: 'connected',
-          last_checked: nowIso,
-          error_message: null,
-          updated_at: nowIso,
-        }),
+        body: JSON.stringify(payload),
       }
     );
     return res.ok;
@@ -259,14 +316,18 @@ async function detectProviderCurrency(
   fallback: 'USD' | 'INR'
 ): Promise<'USD' | 'INR'> {
   try {
-    const res = await fetch(apiUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        key: apiKey,
-        action: 'balance',
-      }).toString(),
-    });
+    const res = await fetchUpstreamWithRetry(
+      apiUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          key: apiKey,
+          action: 'balance',
+        }).toString(),
+      },
+      2
+    );
     if (!res.ok) return fallback;
     const data = (await res.json()) as { currency?: string };
     const cur = String(data?.currency || '').trim().toUpperCase();
@@ -283,7 +344,11 @@ async function detectProviderCurrency(
  */
 export async function syncProviderCatalog(
   env: SyncEnvironment,
-  options: { skipGlobalDiagnostics?: boolean } = {}
+  options: {
+    skipGlobalDiagnostics?: boolean;
+    existingMapOverride?: Map<string, ExistingServiceSnapshot>;
+    skipEnsureProvider?: boolean;
+  } = {}
 ): Promise<SyncResult> {
   const providerKey: SyncProviderKey = env.providerKey || 'notpanel';
   const meta = PROVIDER_METADATA[providerKey];
@@ -327,21 +392,32 @@ export async function syncProviderCatalog(
 
   // 2. Ensure provider row exists in public.api_providers & detect billing currency
   const [providerPersisted, detectedCurrency] = await Promise.all([
-    ensureProviderInSupabase(env.supabaseUrl, env.supabaseKey, providerKey, apiUrl, nowIso),
+    options.skipEnsureProvider
+      ? Promise.resolve(true)
+      : ensureProvidersInSupabase(
+          env.supabaseUrl,
+          env.supabaseKey,
+          [{ providerKey, apiUrl }],
+          nowIso
+        ),
     env.providerCurrency
       ? Promise.resolve(env.providerCurrency)
       : detectProviderCurrency(apiUrl, env.providerApiKey, meta.defaultCurrency),
   ]);
 
-  // 3. Fetch ALL services from upstream API
-  const npRes = await fetch(apiUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      key: env.providerApiKey,
-      action: 'services',
-    }).toString(),
-  });
+  // 3. Fetch ALL services from upstream API (with retry on transient network errors)
+  const npRes = await fetchUpstreamWithRetry(
+    apiUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        key: env.providerApiKey,
+        action: 'services',
+      }).toString(),
+    },
+    3
+  );
 
   if (!npRes.ok) {
     throw new Error(`${meta.displayName} API HTTP ${npRes.status}: ${npRes.statusText}`);
@@ -355,8 +431,10 @@ export async function syncProviderCatalog(
     );
   }
 
-  // 4. Fetch existing DB services to preserve IDs, descriptions, and flags
-  const existingMap = await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey);
+  // 4. Fetch existing DB services (scoped to provider prefix) unless preloaded
+  const existingMap =
+    options.existingMapOverride ||
+    (await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey, meta.idPrefix));
 
   // 5. Transform all provider services using centralized 25% markup pricing
   const upsertRows: Array<Record<string, any>> = [];
@@ -433,8 +511,8 @@ export async function syncProviderCatalog(
     ];
   }
 
-  // 6. Upsert in chunks of 500 rows into Supabase `public.services`
-  const CHUNK_SIZE = 500;
+  // 6. Upsert in chunks of 1000 rows into Supabase `public.services` (subrequest-efficient for Edge)
+  const CHUNK_SIZE = 1000;
   for (let i = 0; i < upsertRows.length; i += CHUNK_SIZE) {
     const chunk = upsertRows.slice(i, i + CHUNK_SIZE);
     const upRes = await supabaseFetch(
@@ -477,26 +555,41 @@ export async function syncProviderCatalog(
     apiErrors.push(`${meta.displayName} meta save warning: ${errText}`);
   }
 
-  // 8. Verify post-sync DB counts
-  const afterMap = await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey);
+  // 8. Verify post-sync DB counts (skip full table rescan when orchestrated by syncAllProviderCatalogs)
+  let totalSavedInDb = existingMap.size;
   let totalDisplayedOnWebsite = 0;
-  afterMap.forEach((v) => {
-    if (v.approved && v.active) totalDisplayedOnWebsite++;
-  });
-
   const missingServiceIds: string[] = [];
   const missingCatSet = new Set<string>();
-  for (const row of upsertRows) {
-    if (!afterMap.has(row.id)) {
-      missingServiceIds.push(row.id);
-      missingCatSet.add(row.category);
+
+  if (options.skipGlobalDiagnostics) {
+    const counts = await fetchServiceCountsFast(env.supabaseUrl, env.supabaseKey);
+    if (counts) {
+      totalSavedInDb = counts.totalSavedInDb;
+      totalDisplayedOnWebsite = counts.totalDisplayedOnWebsite;
+    }
+  } else {
+    const afterMap = await fetchExistingServicesMap(
+      env.supabaseUrl,
+      env.supabaseKey,
+      meta.idPrefix
+    );
+    totalSavedInDb = afterMap.size;
+    afterMap.forEach((v) => {
+      if (v.approved && v.active) totalDisplayedOnWebsite++;
+    });
+
+    for (const row of upsertRows) {
+      if (!afterMap.has(row.id)) {
+        missingServiceIds.push(row.id);
+        missingCatSet.add(row.category);
+      }
     }
   }
 
   const diagnostics: SyncResult = {
     success: apiErrors.length === 0 && missingServiceIds.length === 0,
     totalFromProvider: rawData.length,
-    totalSavedInDb: afterMap.size,
+    totalSavedInDb,
     totalDisplayedOnWebsite,
     totalPlatformsDetected: Object.keys(platformCounts).length,
     totalSubCategoriesDetected: subCategoriesSet.size,
@@ -558,72 +651,90 @@ export async function syncFullNotPanelCatalog(
 
 /**
  * Synchronize all configured upstream API providers (NotPanel + PrimeSMM + SMMVault).
+ * Runs sequentially with a single shared existing-services snapshot to stay safely within
+ * Cloudflare Workers subrequest and concurrent connection limits.
  */
 export async function syncAllProviderCatalogs(
   env: MultiSyncEnvironment
 ): Promise<SyncResult> {
   const nowIso = new Date().toISOString();
-  const tasks: Array<{ key: SyncProviderKey; promise: Promise<SyncResult> }> = [];
+  const configs: SyncEnvironment[] = [];
 
   if ((!env.onlyProvider || env.onlyProvider === 'notpanel') && env.providerApiKey) {
-    tasks.push({
-      key: 'notpanel',
-      promise: syncProviderCatalog(
-        {
-          providerKey: 'notpanel',
-          providerApiUrl: env.providerApiUrl || PROVIDER_METADATA.notpanel.defaultUrl,
-          providerApiKey: env.providerApiKey,
-          supabaseUrl: env.supabaseUrl,
-          supabaseKey: env.supabaseKey,
-          exchangeRateOverride: env.exchangeRateOverride,
-          providerCurrency: 'USD',
-        },
-        { skipGlobalDiagnostics: true }
-      ),
+    configs.push({
+      providerKey: 'notpanel',
+      providerApiUrl: env.providerApiUrl || PROVIDER_METADATA.notpanel.defaultUrl,
+      providerApiKey: env.providerApiKey,
+      supabaseUrl: env.supabaseUrl,
+      supabaseKey: env.supabaseKey,
+      providerCurrency: 'USD',
     });
   }
 
   if ((!env.onlyProvider || env.onlyProvider === 'primesmm') && env.provider2ApiKey) {
-    tasks.push({
-      key: 'primesmm',
-      promise: syncProviderCatalog(
-        {
-          providerKey: 'primesmm',
-          providerApiUrl: env.provider2ApiUrl || PROVIDER_METADATA.primesmm.defaultUrl,
-          providerApiKey: env.provider2ApiKey,
-          supabaseUrl: env.supabaseUrl,
-          supabaseKey: env.supabaseKey,
-          exchangeRateOverride: env.exchangeRateOverride,
-          providerCurrency: 'INR',
-        },
-        { skipGlobalDiagnostics: true }
-      ),
+    configs.push({
+      providerKey: 'primesmm',
+      providerApiUrl: env.provider2ApiUrl || PROVIDER_METADATA.primesmm.defaultUrl,
+      providerApiKey: env.provider2ApiKey,
+      supabaseUrl: env.supabaseUrl,
+      supabaseKey: env.supabaseKey,
+      providerCurrency: 'INR',
     });
   }
 
   if ((!env.onlyProvider || env.onlyProvider === 'smmvault') && env.provider3ApiKey) {
-    tasks.push({
-      key: 'smmvault',
-      promise: syncProviderCatalog(
-        {
-          providerKey: 'smmvault',
-          providerApiUrl: env.provider3ApiUrl || PROVIDER_METADATA.smmvault.defaultUrl,
-          providerApiKey: env.provider3ApiKey,
-          supabaseUrl: env.supabaseUrl,
-          supabaseKey: env.supabaseKey,
-          exchangeRateOverride: env.exchangeRateOverride,
-          providerCurrency: 'INR',
-        },
-        { skipGlobalDiagnostics: true }
-      ),
+    configs.push({
+      providerKey: 'smmvault',
+      providerApiUrl: env.provider3ApiUrl || PROVIDER_METADATA.smmvault.defaultUrl,
+      providerApiKey: env.provider3ApiKey,
+      supabaseUrl: env.supabaseUrl,
+      supabaseKey: env.supabaseKey,
+      providerCurrency: 'INR',
     });
   }
 
-  if (tasks.length === 0) {
+  if (configs.length === 0) {
     throw new Error('No upstream provider API key is configured on the server.');
   }
 
-  const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+  // Read exchange rate, ensure provider rows, and preload existing services map ONCE
+  let exchangeRate = Number(env.exchangeRateOverride) || 0;
+  if (exchangeRate <= 0) {
+    try {
+      const pRes = await supabaseFetch(
+        env.supabaseUrl,
+        env.supabaseKey,
+        '/admin_settings?key=eq.pricing&select=value'
+      );
+      if (pRes.ok) {
+        const pRows = (await pRes.json()) as Array<{ value?: Record<string, any> }>;
+        const r = Number(pRows[0]?.value?.usdInrRate);
+        if (r > 0) exchangeRate = r;
+      }
+    } catch {
+      // fall back below
+    }
+  }
+  if (exchangeRate <= 0) exchangeRate = DEFAULT_USD_INR_RATE;
+
+  const singlePrefix =
+    configs.length === 1 && configs[0].providerKey
+      ? PROVIDER_METADATA[configs[0].providerKey].idPrefix
+      : undefined;
+
+  const [, sharedExistingMap] = await Promise.all([
+    ensureProvidersInSupabase(
+      env.supabaseUrl,
+      env.supabaseKey,
+      configs.map((c) => ({
+        providerKey: c.providerKey || 'notpanel',
+        apiUrl: c.providerApiUrl,
+      })),
+      nowIso
+    ),
+    fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey, singlePrefix),
+  ]);
+
   const combinedPlatformCounts: Record<string, number> = {};
   const combinedErrors: string[] = [];
   const combinedMissingIds: string[] = [];
@@ -631,14 +742,21 @@ export async function syncAllProviderCatalogs(
 
   let totalFromProvider = 0;
   let totalSubCategoriesDetected = 0;
-  let totalSavedInDb = 0;
+  let totalSavedInDb = sharedExistingMap.size;
   let totalDisplayedOnWebsite = 0;
-  let exchangeRateUsed = env.exchangeRateOverride || DEFAULT_USD_INR_RATE;
+  let exchangeRateUsed = exchangeRate;
 
-  settled.forEach((res, idx) => {
-    const key = tasks[idx].key;
-    if (res.status === 'fulfilled') {
-      const r = res.value;
+  for (const cfg of configs) {
+    const key = cfg.providerKey || 'notpanel';
+    try {
+      const r = await syncProviderCatalog(
+        { ...cfg, exchangeRateOverride: exchangeRateUsed },
+        {
+          skipGlobalDiagnostics: true,
+          existingMapOverride: sharedExistingMap,
+          skipEnsureProvider: true,
+        }
+      );
       totalFromProvider += r.totalFromProvider;
       totalSubCategoriesDetected += r.totalSubCategoriesDetected;
       totalSavedInDb = Math.max(totalSavedInDb, r.totalSavedInDb);
@@ -650,27 +768,18 @@ export async function syncAllProviderCatalogs(
       combinedErrors.push(...r.apiErrors);
       combinedMissingIds.push(...r.missingServiceIds);
       r.missingCategories.forEach((c) => combinedMissingCats.add(c));
-    } else {
-      combinedErrors.push(`${PROVIDER_METADATA[key].displayName}: ${res.reason?.message || 'Sync failed'}`);
+    } catch (err: any) {
+      combinedErrors.push(
+        `${PROVIDER_METADATA[key].displayName}: ${err?.message || 'Sync failed'}`
+      );
     }
-  });
+  }
 
-  // Refresh authoritative total DB counts after all providers complete
-  const afterMap = await fetchExistingServicesMap(env.supabaseUrl, env.supabaseKey);
-  if (afterMap.size > 0) {
-    totalSavedInDb = afterMap.size;
-    let activeCount = 0;
-    const allPlatforms = new Set<string>();
-    afterMap.forEach((v) => {
-      if (v.approved && v.active) activeCount++;
-      if (v.category) allPlatforms.add(v.category);
-    });
-    totalDisplayedOnWebsite = activeCount;
-    if (Object.keys(combinedPlatformCounts).length === 0) {
-      allPlatforms.forEach((p) => {
-        combinedPlatformCounts[p] = 0;
-      });
-    }
+  // Refresh authoritative total DB counts via 2 lightweight count-only queries
+  const fastCounts = await fetchServiceCountsFast(env.supabaseUrl, env.supabaseKey);
+  if (fastCounts) {
+    totalSavedInDb = fastCounts.totalSavedInDb;
+    totalDisplayedOnWebsite = fastCounts.totalDisplayedOnWebsite;
   }
 
   const diagnostics: SyncResult = {

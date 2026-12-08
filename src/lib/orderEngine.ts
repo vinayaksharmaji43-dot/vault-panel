@@ -219,7 +219,11 @@ async function submitOrderToUpstreamProvider(
 
     const upstreamRes = await fetch(cfg.apiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'VaultPanel-Edge/1.2',
+      },
       body: params.toString(),
     });
     const rawText = await upstreamRes.text();
@@ -772,7 +776,11 @@ async function fetchUpstreamOrderStatus(
   try {
     const upRes = await fetch(cfg.apiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'VaultPanel-Edge/1.2',
+      },
       body: params.toString(),
     });
     const rawText = await upRes.text();
