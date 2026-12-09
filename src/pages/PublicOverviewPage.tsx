@@ -148,7 +148,7 @@ export const PublicOverviewPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 selection:text-indigo-200 overflow-x-hidden">
+    <div className="min-h-screen bg-[#05060F] text-white flex flex-col font-sans selection:bg-[#2B3BFF]/35 selection:text-white overflow-x-hidden">
       {/* Website Top Announcement Slider */}
       <div className="fixed top-0 left-0 right-0 z-50">
         <AnnouncementTopSlider

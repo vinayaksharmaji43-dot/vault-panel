@@ -597,3 +597,190 @@
 .scrollbar-none::-webkit-scrollbar {
   display: none;
 }
+
+/* =========================================================
+   Landing Page — Black (#05060F) + Electric Indigo (#2B3BFF)
+   ========================================================= */
+.lp-grid-bg {
+  background-color: #05060f;
+  background-size: 44px 44px;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(113, 133, 255, 0.14) 1px, transparent 0),
+    linear-gradient(to right, rgba(43, 59, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(43, 59, 255, 0.05) 1px, transparent 1px);
+}
+
+.lp-hero-glow {
+  background: radial-gradient(
+    ellipse 78% 58% at 50% 0%,
+    rgba(43, 59, 255, 0.36) 0%,
+    rgba(82, 101, 255, 0.16) 42%,
+    transparent 74%
+  );
+}
+
+.lp-card {
+  background: linear-gradient(155deg, rgba(11, 13, 26, 0.94), rgba(5, 6, 15, 0.97));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(43, 59, 255, 0.25);
+  transition:
+    transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 280ms ease,
+    box-shadow 320ms ease;
+}
+
+.lp-card:hover {
+  border-color: rgba(113, 133, 255, 0.58);
+  box-shadow:
+    0 22px 46px -16px rgba(43, 59, 255, 0.35),
+    0 0 24px -6px rgba(82, 101, 255, 0.22);
+  transform: translateY(-4px);
+}
+
+/* Liquid Fill Button (Primary & Secondary) */
+.lp-liquid-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transform: translateZ(0);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms ease,
+    border-color 240ms ease,
+    color 220ms ease;
+}
+
+.lp-liquid-btn:hover {
+  transform: translateY(-2px);
+}
+
+.lp-liquid-btn:active,
+.lp-liquid-btn[data-pressed='true'] {
+  transform: translateY(0px) scale(0.985);
+}
+
+.lp-liquid-btn-primary {
+  background: linear-gradient(135deg, #2b3bff 0%, #5265ff 100%);
+  border: 1px solid rgba(113, 133, 255, 0.48);
+  color: #ffffff;
+  box-shadow:
+    0 10px 28px -8px rgba(43, 59, 255, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.lp-liquid-btn-primary:hover,
+.lp-liquid-btn-primary:focus-visible {
+  border-color: rgba(165, 180, 255, 0.78);
+  box-shadow:
+    0 14px 36px -8px rgba(82, 101, 255, 0.78),
+    0 0 22px -4px rgba(113, 133, 255, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.lp-liquid-btn-secondary {
+  background: rgba(11, 13, 26, 0.92);
+  border: 1px solid rgba(43, 59, 255, 0.32);
+  color: #ffffff;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 8px 22px -10px rgba(43, 59, 255, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.lp-liquid-btn-secondary:hover,
+.lp-liquid-btn-secondary:focus-visible {
+  border-color: rgba(113, 133, 255, 0.65);
+  box-shadow:
+    0 12px 30px -10px rgba(43, 59, 255, 0.52),
+    0 0 18px -6px rgba(82, 101, 255, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.lp-liquid-wave-wrap {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  isolation: isolate;
+  transform: translateZ(0);
+}
+
+.lp-liquid-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  transform: translate3d(0, calc(100% + 22px), 0);
+  transition: transform 520ms cubic-bezier(0.32, 0, 0.25, 1), opacity 260ms ease;
+  opacity: 0.94;
+  will-change: transform;
+}
+
+.lp-liquid-btn-primary .lp-liquid-wave {
+  background:
+    radial-gradient(120% 45% at 50% 0%, rgba(224, 231, 255, 0.72) 0%, transparent 58%),
+    linear-gradient(180deg, rgba(113, 133, 255, 0.92) 0%, rgba(82, 101, 255, 0.94) 52%, rgba(43, 59, 255, 0.98) 100%);
+}
+
+.lp-liquid-btn-secondary .lp-liquid-wave {
+  background:
+    radial-gradient(120% 45% at 50% 0%, rgba(165, 180, 255, 0.65) 0%, transparent 58%),
+    linear-gradient(180deg, rgba(82, 101, 255, 0.8) 0%, rgba(43, 59, 255, 0.88) 55%, rgba(28, 39, 186, 0.94) 100%);
+}
+
+.lp-liquid-btn[data-filling='true'] .lp-liquid-wave,
+.lp-liquid-btn:active .lp-liquid-wave {
+  transform: translate3d(0, 6%, 0);
+  transition: transform 580ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+.lp-liquid-wave::before,
+.lp-liquid-wave::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: calc(100% - 1px);
+  width: 200%;
+  pointer-events: none;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 20' preserveAspectRatio='none'%3E%3Cpath d='M0 10 Q 100 0 200 10 T 400 10 L 400 20 L 0 20 Z' fill='black'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 20' preserveAspectRatio='none'%3E%3Cpath d='M0 10 Q 100 0 200 10 T 400 10 L 400 20 L 0 20 Z' fill='black'/%3E%3C/svg%3E");
+  -webkit-mask-size: 50% 100%;
+  mask-size: 50% 100%;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  will-change: transform;
+}
+
+.lp-liquid-wave::before {
+  height: 16px;
+  background: rgba(165, 180, 255, 0.5);
+  animation: server-wave-back 3.2s linear infinite;
+}
+
+.lp-liquid-wave::after {
+  height: 14px;
+  background: linear-gradient(180deg, rgba(224, 231, 255, 0.82) 0%, rgba(113, 133, 255, 0.92) 55%, rgba(82, 101, 255, 0.96) 100%);
+  animation: server-wave-front 2.0s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-liquid-wave::before,
+  .lp-liquid-wave::after,
+  .animate-hero-reveal,
+  .animate-underline-sweep {
+    animation: none !important;
+  }
+
+  .lp-liquid-btn,
+  .lp-liquid-wave,
+  .lp-card {
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -21,9 +21,9 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
       description:
         'Navigate effortlessly through hundreds of categorized services. Filter, configure quantities, and submit requests within seconds from an uncluttered, modern interface.',
       icon: Sliders,
-      topAccent: 'from-blue-500 via-indigo-500 to-transparent',
-      iconColor: 'text-indigo-400',
-      iconBg: 'bg-indigo-500/15 border-indigo-500/30',
+      topAccent: 'from-[#2B3BFF] via-[#5265FF] to-transparent',
+      iconColor: 'text-[#7185FF]',
+      iconBg: 'bg-[#2B3BFF]/15 border-[#2B3BFF]/35',
       highlights: [
         'One-click category filtering',
         'Custom order sizes & scheduling',
@@ -31,15 +31,15 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
         'Transparent package specifications',
       ],
       miniUi: (
-        <div className="mb-5 p-3 rounded-xl bg-slate-950/90 border border-slate-800/80 space-y-2">
+        <div className="mb-5 p-3 rounded-xl bg-[#05060F]/90 border border-[#2B3BFF]/25 space-y-2">
           <div className="flex items-center gap-1.5 text-[10px] font-semibold">
-            <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">YouTube</span>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">Instagram</span>
-            <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">Telegram</span>
+            <span className="px-2 py-0.5 rounded bg-[#2B3BFF]/20 text-[#7185FF] border border-[#2B3BFF]/35">YouTube</span>
+            <span className="px-2 py-0.5 rounded bg-[#0B0D1A] text-[#A1A1B5] border border-[#2B3BFF]/20">Instagram</span>
+            <span className="px-2 py-0.5 rounded bg-[#0B0D1A] text-[#A1A1B5] border border-[#2B3BFF]/20">Telegram</span>
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono text-slate-300 pt-1">
+          <div className="flex items-center justify-between text-[11px] font-mono text-[#A1A1B5] pt-1">
             <span>Selected Qty:</span>
-            <span className="text-cyan-400 font-bold">10,000 Units</span>
+            <span className="text-[#7185FF] font-bold">10,000 Units</span>
           </div>
         </div>
       ),
@@ -50,9 +50,9 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
       description:
         'Engineered with Cloudflare Workers Edge security and Google Firebase database protection. No passwords or account credentials are ever required for digital services.',
       icon: ShieldCheck,
-      topAccent: 'from-cyan-400 via-sky-500 to-transparent',
-      iconColor: 'text-cyan-400',
-      iconBg: 'bg-cyan-500/15 border-cyan-500/30',
+      topAccent: 'from-[#5265FF] via-[#7185FF] to-transparent',
+      iconColor: 'text-[#7185FF]',
+      iconBg: 'bg-[#2B3BFF]/15 border-[#5265FF]/35',
       highlights: [
         'Zero credential sharing needed',
         'Encrypted database transactions',
@@ -60,17 +60,17 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
         'High-uptime automated architecture',
       ],
       miniUi: (
-        <div className="mb-5 p-3 rounded-xl bg-slate-950/90 border border-slate-800/80 flex items-center justify-between">
+        <div className="mb-5 p-3 rounded-xl bg-[#05060F]/90 border border-[#2B3BFF]/25 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+            <div className="w-7 h-7 rounded-lg bg-[#2B3BFF]/20 border border-[#5265FF]/35 flex items-center justify-center text-[#7185FF]">
               <Lock className="w-3.5 h-3.5" />
             </div>
             <div>
               <div className="text-[11px] font-bold text-white">Zero-Trust Edge</div>
-              <div className="text-[10px] text-emerald-400 font-mono">TLS 1.3 Verified</div>
+              <div className="text-[10px] text-[#7185FF] font-mono">TLS 1.3 Verified</div>
             </div>
           </div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#2B3BFF]/15 text-[#7185FF] border border-[#2B3BFF]/30">
             Protected
           </span>
         </div>
@@ -82,9 +82,9 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
       description:
         'Watch your orders progress continuously with live status updates, start counts, remaining tallies, and instant completion records directly from your panel.',
       icon: Zap,
-      topAccent: 'from-amber-400 via-orange-500 to-transparent',
-      iconColor: 'text-amber-400',
-      iconBg: 'bg-amber-500/15 border-amber-500/30',
+      topAccent: 'from-[#7185FF] via-[#2B3BFF] to-transparent',
+      iconColor: 'text-[#7185FF]',
+      iconBg: 'bg-[#2B3BFF]/15 border-[#2B3BFF]/35',
       highlights: [
         'Live percentage progress indicators',
         'Detailed start & current count audits',
@@ -92,13 +92,13 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
         'Searchable historical order logs',
       ],
       miniUi: (
-        <div className="mb-5 p-3 rounded-xl bg-slate-950/90 border border-slate-800/80 space-y-2">
+        <div className="mb-5 p-3 rounded-xl bg-[#05060F]/90 border border-[#2B3BFF]/25 space-y-2">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-mono text-slate-300">#VP-90412</span>
-            <span className="text-amber-400 font-semibold">88% Dispatched</span>
+            <span className="font-mono text-[#A1A1B5]">#VP-90412</span>
+            <span className="text-[#7185FF] font-semibold">88% Dispatched</span>
           </div>
-          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-            <div className="h-full w-[88%] rounded-full bg-gradient-to-r from-amber-400 to-cyan-400 animate-pulse" />
+          <div className="w-full h-1.5 rounded-full bg-[#0B0D1A] overflow-hidden border border-[#2B3BFF]/20">
+            <div className="h-full w-[88%] rounded-full bg-gradient-to-r from-[#2B3BFF] to-[#7185FF] animate-pulse" />
           </div>
         </div>
       ),
@@ -106,43 +106,43 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
   ];
 
   return (
-    <section id="features" className="py-14 sm:py-16 relative overflow-hidden bg-slate-950">
-      {/* Decorative Glow */}
-      <div className="absolute top-1/2 left-0 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none -z-10" />
-      <div className="absolute bottom-0 right-0 w-96 h-96 bg-cyan-600/10 rounded-full blur-3xl pointer-events-none -z-10" />
+    <section id="features" className="py-16 sm:py-20 relative overflow-hidden bg-[#05060F]">
+      {/* Decorative Electric Indigo Glows */}
+      <div className="absolute top-1/2 left-0 w-96 h-96 bg-[#2B3BFF]/12 rounded-full blur-3xl pointer-events-none -z-10" />
+      <div className="absolute bottom-0 right-0 w-96 h-96 bg-[#5265FF]/12 rounded-full blur-3xl pointer-events-none -z-10" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-semibold text-indigo-400 mb-3">
+        <div className="text-center max-w-3xl mx-auto mb-12">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0B0D1A] border border-[#2B3BFF]/30 text-xs font-semibold text-[#7185FF] mb-3">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Built For Speed &amp; Trust</span>
           </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-[-0.02em]">
             Fast, Secure &amp;{' '}
-            <span className="bg-gradient-to-r from-indigo-400 via-sky-400 to-cyan-300 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-[#5265FF] via-[#7185FF] to-white bg-clip-text text-transparent">
               Effortless Delivery
             </span>
           </h2>
-          <p className="mt-3 text-sm sm:text-base text-slate-300">
+          <p className="mt-3 text-sm sm:text-base text-[#A1A1B5]">
             Simple ordering, automated wallet protection, and live progress tracking.
           </p>
         </div>
 
         {/* 3 Main Feature Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
           {mainFeatures.map((feat, idx) => {
             const Icon = feat.icon;
             return (
               <div
                 key={feat.title}
-                className="glass-card group relative rounded-2xl p-8 flex flex-col justify-between overflow-hidden"
+                className="lp-card group relative rounded-2xl p-8 flex flex-col justify-between overflow-hidden"
               >
                 {/* Top Edge Gradient Line */}
-                <div className={`absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r ${feat.topAccent} opacity-70 group-hover:opacity-100 transition-opacity`} />
+                <div className={`absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r ${feat.topAccent} opacity-75 group-hover:opacity-100 transition-opacity`} />
 
                 {/* Top Corner Glow on hover */}
-                <div className="absolute top-0 right-0 w-36 h-36 bg-gradient-to-bl from-indigo-500/15 via-transparent to-transparent rounded-tr-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
+                <div className="absolute top-0 right-0 w-36 h-36 bg-gradient-to-bl from-[#2B3BFF]/20 via-transparent to-transparent rounded-tr-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
 
                 <div>
                   {/* Icon & Tag */}
@@ -152,21 +152,21 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
                     >
                       <Icon className="w-7 h-7" />
                     </div>
-                    <span className="text-xs font-mono font-medium px-2.5 py-1 rounded-full bg-slate-900 text-slate-400 border border-slate-800">
+                    <span className="text-xs font-mono font-medium px-2.5 py-1 rounded-full bg-[#05060F] text-[#A1A1B5] border border-[#2B3BFF]/25">
                       0{idx + 1}
                     </span>
                   </div>
 
                   {/* Title & Tagline */}
-                  <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400 mb-1">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#7185FF] mb-1">
                     {feat.tagline}
                   </div>
-                  <h3 className="text-2xl font-bold text-white mb-3 tracking-tight group-hover:text-cyan-300 transition-colors">
+                  <h3 className="text-2xl font-bold text-white mb-3 tracking-tight group-hover:text-[#7185FF] transition-colors">
                     {feat.title}
                   </h3>
 
                   {/* Description */}
-                  <p className="text-slate-300 text-sm leading-relaxed mb-5">
+                  <p className="text-[#A1A1B5] text-sm leading-relaxed mb-5">
                     {feat.description}
                   </p>
 
@@ -174,10 +174,10 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
                   {feat.miniUi}
 
                   {/* Highlights Bullet List */}
-                  <div className="space-y-2.5 pt-4 border-t border-slate-800/80">
+                  <div className="space-y-2.5 pt-4 border-t border-[#2B3BFF]/20">
                     {feat.highlights.map((highlight) => (
-                      <div key={highlight} className="flex items-center gap-2.5 text-xs text-slate-300">
-                        <div className="w-4 h-4 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center flex-shrink-0">
+                      <div key={highlight} className="flex items-center gap-2.5 text-xs text-white/90">
+                        <div className="w-4 h-4 rounded-full bg-[#2B3BFF]/20 text-[#7185FF] flex items-center justify-center flex-shrink-0 border border-[#2B3BFF]/30">
                           <Check className="w-3 h-3" />
                         </div>
                         <span>{highlight}</span>
@@ -187,11 +187,12 @@ export const Features: React.FC<FeaturesProps> = ({ onLearnMore }) => {
                 </div>
 
                 {/* Bottom Status / Footer */}
-                <div className="mt-8 pt-4 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400">
-                  <span className="font-medium text-slate-400">Production Ready</span>
+                <div className="mt-8 pt-4 border-t border-[#2B3BFF]/20 flex items-center justify-between text-xs text-[#A1A1B5]">
+                  <span className="font-medium text-[#A1A1B5]">Production Ready</span>
                   <button
+                    type="button"
                     onClick={onLearnMore}
-                    className="text-cyan-400 font-semibold flex items-center gap-1 group-hover:translate-x-1 transition-transform cursor-pointer bg-transparent border-0 p-0"
+                    className="text-[#7185FF] hover:text-white font-semibold flex items-center gap-1 group-hover:translate-x-1 transition-all cursor-pointer bg-transparent border-0 p-0"
                   >
                     <span>Explore Details</span>
                     <ArrowRight className="w-3.5 h-3.5" />
