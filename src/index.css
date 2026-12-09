@@ -283,20 +283,216 @@
   }
 }
 
-@keyframes server-card-glow {
+@keyframes server-border-drift {
   0%, 100% {
     background-position: 0% 50%;
-    box-shadow: 0 10px 30px -12px rgba(34, 211, 238, 0.25);
   }
   50% {
     background-position: 100% 50%;
-    box-shadow: 0 14px 36px -10px rgba(99, 102, 241, 0.35);
   }
 }
 
-.animate-server-card {
+@keyframes server-wave-front {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes server-wave-back {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.server-card-shell {
   background-size: 200% 200%;
-  animation: server-card-glow 5s ease-in-out infinite;
+  animation: server-border-drift 6s ease-in-out infinite;
+  box-shadow: 0 10px 28px -12px var(--srv-glow-rest, rgba(59, 130, 246, 0.24));
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms ease,
+    opacity 240ms ease;
+}
+
+.server-card-shell:hover,
+.server-card-shell:focus-visible {
+  box-shadow:
+    0 14px 34px -10px var(--srv-glow-hover, rgba(59, 130, 246, 0.52)),
+    0 0 18px -4px var(--srv-glow-ring, rgba(96, 165, 250, 0.38));
+}
+
+.server-card-shell:active,
+.server-card-shell[data-pressed='true'] {
+  transform: translateY(0px) scale(0.992);
+}
+
+.server-card-theme-1 {
+  --srv-glow-rest: rgba(59, 130, 246, 0.26);
+  --srv-glow-hover: rgba(59, 130, 246, 0.55);
+  --srv-glow-ring: rgba(96, 165, 250, 0.42);
+  --srv-liquid-top: rgba(96, 165, 250, 0.52);
+  --srv-liquid-mid: rgba(37, 99, 235, 0.58);
+  --srv-liquid-bottom: rgba(29, 78, 216, 0.78);
+  --srv-wave-back: rgba(147, 197, 253, 0.42);
+  --srv-wave-front: rgba(59, 130, 246, 0.72);
+  --srv-meniscus: rgba(191, 219, 254, 0.68);
+}
+
+.server-card-theme-2 {
+  --srv-glow-rest: rgba(34, 211, 238, 0.26);
+  --srv-glow-hover: rgba(34, 211, 238, 0.55);
+  --srv-glow-ring: rgba(56, 189, 248, 0.42);
+  --srv-liquid-top: rgba(34, 211, 238, 0.50);
+  --srv-liquid-mid: rgba(6, 182, 212, 0.56);
+  --srv-liquid-bottom: rgba(2, 132, 199, 0.78);
+  --srv-wave-back: rgba(165, 243, 252, 0.42);
+  --srv-wave-front: rgba(14, 165, 233, 0.70);
+  --srv-meniscus: rgba(207, 250, 254, 0.68);
+}
+
+.server-card-theme-3 {
+  --srv-glow-rest: rgba(168, 85, 247, 0.26);
+  --srv-glow-hover: rgba(168, 85, 247, 0.55);
+  --srv-glow-ring: rgba(192, 132, 252, 0.42);
+  --srv-liquid-top: rgba(167, 139, 250, 0.52);
+  --srv-liquid-mid: rgba(139, 92, 246, 0.58);
+  --srv-liquid-bottom: rgba(109, 40, 217, 0.78);
+  --srv-wave-back: rgba(221, 214, 254, 0.42);
+  --srv-wave-front: rgba(147, 51, 234, 0.72);
+  --srv-meniscus: rgba(237, 233, 254, 0.68);
+}
+
+.server-card-inner {
+  isolation: isolate;
+  transform: translateZ(0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: box-shadow 280ms ease;
+}
+
+.server-card-shell:hover .server-card-inner,
+.server-card-shell:focus-visible .server-card-inner {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.server-liquid-stage {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  isolation: isolate;
+  transform: translateZ(0);
+}
+
+.server-liquid-rise {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  background:
+    radial-gradient(120% 45% at 50% 0%, var(--srv-meniscus) 0%, transparent 58%),
+    linear-gradient(108deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 34%, transparent 58%),
+    linear-gradient(180deg, var(--srv-liquid-top) 0%, var(--srv-liquid-mid) 50%, var(--srv-liquid-bottom) 100%);
+  transform: translate3d(0, calc(100% + 26px), 0);
+  opacity: 0.9;
+  transition:
+    transform 580ms cubic-bezier(0.32, 0, 0.25, 1),
+    opacity 320ms ease;
+  will-change: transform;
+}
+
+.server-card-shell[data-filling='true'] .server-liquid-rise,
+.server-card-shell:active .server-liquid-rise {
+  transform: translate3d(0, 9%, 0);
+  opacity: 1;
+  transition:
+    transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+
+.server-liquid-rise::before,
+.server-liquid-rise::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: calc(100% - 1px);
+  width: 200%;
+  pointer-events: none;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 24' preserveAspectRatio='none'%3E%3Cpath d='M0 12 Q 100 0 200 12 T 400 12 L 400 24 L 0 24 Z' fill='black'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 24' preserveAspectRatio='none'%3E%3Cpath d='M0 12 Q 100 0 200 12 T 400 12 L 400 24 L 0 24 Z' fill='black'/%3E%3C/svg%3E");
+  -webkit-mask-size: 50% 100%;
+  mask-size: 50% 100%;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  will-change: transform;
+}
+
+.server-liquid-rise::before {
+  height: 24px;
+  background: var(--srv-wave-back);
+  animation: server-wave-back 3.8s linear infinite;
+}
+
+.server-liquid-rise::after {
+  height: 20px;
+  background: linear-gradient(
+    180deg,
+    var(--srv-meniscus) 0%,
+    var(--srv-wave-front) 48%,
+    var(--srv-liquid-top) 100%
+  );
+  animation: server-wave-front 2.3s linear infinite;
+}
+
+.server-card-glass-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    130deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.02) 28%,
+    transparent 56%
+  );
+  opacity: 0.65;
+  transition: opacity 280ms ease;
+}
+
+.server-card-shell:hover .server-card-glass-sheen,
+.server-card-shell[data-filling='true'] .server-card-glass-sheen {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .server-card-shell,
+  .server-liquid-rise::before,
+  .server-liquid-rise::after,
+  .animate-aurora,
+  .animate-float,
+  .animate-text-shimmer {
+    animation: none !important;
+  }
+
+  .server-card-shell,
+  .server-card-inner,
+  .server-liquid-rise,
+  .server-card-glass-sheen {
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .animate-fade-in {

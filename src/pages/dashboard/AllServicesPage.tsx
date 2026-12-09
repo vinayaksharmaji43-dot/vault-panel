@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -40,7 +40,24 @@ export const AllServicesPage: React.FC = () => {
   const [selectedServer, setSelectedServer] = useState<
     'all' | 'server1' | 'server2' | 'server3'
   >('all');
+  const [pressedServer, setPressedServer] = useState<'server1' | 'server2' | 'server3' | null>(
+    null
+  );
+  const [pulsingServer, setPulsingServer] = useState<'server1' | 'server2' | 'server3' | null>(
+    null
+  );
+  const pressStartRef = useRef<Partial<Record<'server1' | 'server2' | 'server3', number>>>({});
+  const pulseTimerRef = useRef<number | null>(null);
+  const suppressClickPulseRef = useRef(false);
   const [showAllPlatforms, setShowAllPlatforms] = useState(initialCategoriesView);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const viewParam = searchParams.get('view');
@@ -112,6 +129,43 @@ export const AllServicesPage: React.FC = () => {
     setCurrentPage(1);
   };
 
+  const triggerLiquidPulse = (srv: 'server1' | 'server2' | 'server3', durationMs = 560) => {
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    setPulsingServer(srv);
+    pulseTimerRef.current = window.setTimeout(() => {
+      setPulsingServer((cur) => (cur === srv ? null : cur));
+      pulseTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const handleCardPressStart = (srv: 'server1' | 'server2' | 'server3') => {
+    pressStartRef.current[srv] = Date.now();
+    suppressClickPulseRef.current = false;
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = null;
+    }
+    setPulsingServer(null);
+    setPressedServer(srv);
+  };
+
+  const handleCardPressEnd = (
+    srv: 'server1' | 'server2' | 'server3',
+    shouldPulseIfQuick: boolean
+  ) => {
+    const startedAt = pressStartRef.current[srv] ?? Date.now();
+    const elapsed = Date.now() - startedAt;
+    setPressedServer((cur) => (cur === srv ? null : cur));
+    if (elapsed >= 540) {
+      suppressClickPulseRef.current = true;
+    } else if (shouldPulseIfQuick) {
+      suppressClickPulseRef.current = true;
+      triggerLiquidPulse(srv, Math.max(240, 560 - elapsed));
+    }
+  };
+
   const serverShowcaseCards = useMemo(
     () => [
       {
@@ -119,11 +173,12 @@ export const AllServicesPage: React.FC = () => {
         title: 'SERVER 1',
         subtitle: 'Global Automated Network',
         count: serverCounts.server1,
-        borderGrad: 'from-indigo-500 via-cyan-400 to-blue-500',
-        titleGrad: 'from-white via-cyan-200 to-indigo-300',
-        orbClass: 'bg-indigo-500/25',
-        badgeClass: 'bg-indigo-500/15 text-indigo-200 border-indigo-400/40',
-        activeRing: 'ring-2 ring-cyan-400/80 shadow-[0_0_35px_-8px_rgba(34,211,238,0.65)]',
+        themeClass: 'server-card-theme-1',
+        borderGrad: 'from-blue-600 via-blue-400 to-sky-400',
+        titleGrad: 'from-white via-sky-100 to-blue-300',
+        orbClass: 'bg-blue-500/25',
+        badgeClass: 'bg-blue-500/15 text-blue-200 border-blue-400/40',
+        activeRing: 'ring-2 ring-blue-400/85 shadow-[0_0_34px_-6px_rgba(59,130,246,0.72)]',
         icon: Server,
       },
       {
@@ -131,11 +186,12 @@ export const AllServicesPage: React.FC = () => {
         title: 'SERVER 2',
         subtitle: 'Express High-Speed Grid',
         count: serverCounts.server2,
-        borderGrad: 'from-emerald-400 via-teal-400 to-cyan-400',
-        titleGrad: 'from-white via-emerald-200 to-teal-300',
-        orbClass: 'bg-emerald-500/25',
-        badgeClass: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40',
-        activeRing: 'ring-2 ring-emerald-400/80 shadow-[0_0_35px_-8px_rgba(16,185,129,0.65)]',
+        themeClass: 'server-card-theme-2',
+        borderGrad: 'from-cyan-400 via-sky-400 to-blue-500',
+        titleGrad: 'from-white via-cyan-100 to-sky-300',
+        orbClass: 'bg-cyan-500/25',
+        badgeClass: 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40',
+        activeRing: 'ring-2 ring-cyan-400/85 shadow-[0_0_34px_-6px_rgba(34,211,238,0.72)]',
         icon: Zap,
       },
       {
@@ -143,11 +199,12 @@ export const AllServicesPage: React.FC = () => {
         title: 'SERVER 3',
         subtitle: 'Ultra All-Service Core',
         count: serverCounts.server3,
-        borderGrad: 'from-fuchsia-500 via-amber-400 to-cyan-400',
-        titleGrad: 'from-white via-amber-200 to-fuchsia-300',
-        orbClass: 'bg-fuchsia-500/25',
-        badgeClass: 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-400/40',
-        activeRing: 'ring-2 ring-fuchsia-400/80 shadow-[0_0_35px_-8px_rgba(217,70,239,0.65)]',
+        themeClass: 'server-card-theme-3',
+        borderGrad: 'from-violet-600 via-purple-500 to-fuchsia-400',
+        titleGrad: 'from-white via-purple-100 to-violet-300',
+        orbClass: 'bg-violet-500/25',
+        badgeClass: 'bg-violet-500/15 text-violet-200 border-violet-400/40',
+        activeRing: 'ring-2 ring-violet-400/85 shadow-[0_0_34px_-6px_rgba(168,85,247,0.72)]',
         icon: Sparkles,
       },
     ],
@@ -240,56 +297,109 @@ export const AllServicesPage: React.FC = () => {
         {serverShowcaseCards.map((srv, idx) => {
           const Icon = srv.icon;
           const isSelected = selectedServer === srv.key;
+          const isPressed = pressedServer === srv.key;
+          const isFilling = isPressed || pulsingServer === srv.key;
           return (
             <button
               key={srv.key}
               type="button"
-              onClick={() => handleSelectServer(srv.key)}
-              className={`group relative rounded-2xl p-[1.5px] bg-gradient-to-r ${srv.borderGrad} animate-server-card text-left transition-all duration-300 hover:-translate-y-1 cursor-pointer ${
+              aria-pressed={isSelected}
+              data-pressed={isPressed ? 'true' : 'false'}
+              data-filling={isFilling ? 'true' : 'false'}
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                handleCardPressStart(srv.key);
+              }}
+              onPointerUp={() => handleCardPressEnd(srv.key, true)}
+              onPointerCancel={() => {
+                setPressedServer((cur) => (cur === srv.key ? null : cur));
+              }}
+              onPointerLeave={() => {
+                if (pressedServer === srv.key) {
+                  setPressedServer(null);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) {
+                  handleCardPressStart(srv.key);
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  handleCardPressEnd(srv.key, true);
+                }
+              }}
+              onBlur={() => {
+                setPressedServer((cur) => (cur === srv.key ? null : cur));
+              }}
+              onClick={() => {
+                if (!suppressClickPulseRef.current) {
+                  triggerLiquidPulse(srv.key, 560);
+                }
+                suppressClickPulseRef.current = false;
+                handleSelectServer(srv.key);
+              }}
+              className={`group relative rounded-2xl p-[1.5px] bg-gradient-to-r ${srv.borderGrad} server-card-shell ${srv.themeClass} text-left hover:-translate-y-1 cursor-pointer focus-visible:outline-none ${
                 isSelected ? srv.activeRing : 'opacity-95 hover:opacity-100'
               }`}
               style={{ animationDelay: `${idx * 0.45}s` }}
             >
-              <div className="btn-shimmer relative h-full rounded-[14.5px] bg-slate-950/95 backdrop-blur-xl px-5 py-4 sm:py-5 overflow-hidden flex flex-col justify-between gap-3">
+              <div className="server-card-inner relative h-full rounded-[14.5px] bg-slate-950/95 backdrop-blur-xl px-5 py-4 sm:py-5 overflow-hidden flex flex-col justify-between gap-3">
                 {/* Ambient animated orb */}
                 <div
                   className={`pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full blur-2xl animate-aurora ${srv.orbClass}`}
                   style={{ animationDelay: `${idx * 0.7}s` }}
                 />
 
+                {/* Liquid Fill Layer (clipped inside rounded card borders) */}
+                <div className="server-liquid-stage" aria-hidden="true">
+                  <div className="server-liquid-rise" />
+                </div>
+
+                {/* Subtle Glossy Glass Reflection */}
+                <div className="server-card-glass-sheen" aria-hidden="true" />
+
                 <div className="relative z-10 flex items-start justify-between gap-3">
                   <div>
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-300 mb-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-200 mb-1.5 drop-shadow-[0_1px_2px_rgba(2,6,23,0.75)]">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] animate-pulse" />
                       <span>ONLINE</span>
                     </div>
                     <div
-                      className={`text-2xl sm:text-3xl font-black tracking-[0.08em] uppercase bg-gradient-to-r ${srv.titleGrad} bg-clip-text text-transparent animate-text-shimmer leading-none`}
+                      className={`text-2xl sm:text-3xl font-black tracking-[0.08em] uppercase bg-gradient-to-r ${srv.titleGrad} bg-clip-text text-transparent animate-text-shimmer leading-none drop-shadow-[0_1px_6px_rgba(2,6,23,0.65)]`}
                     >
                       {srv.title}
                     </div>
-                    <p className="text-xs text-slate-400 mt-1.5 font-medium">
+                    <p
+                      className={`text-xs mt-1.5 font-medium transition-colors duration-200 drop-shadow-[0_1px_2px_rgba(2,6,23,0.75)] ${
+                        isFilling ? 'text-slate-100' : 'text-slate-300/90'
+                      }`}
+                    >
                       {srv.subtitle}
                     </p>
                   </div>
 
                   <div
-                    className={`w-11 h-11 rounded-xl border flex items-center justify-center flex-shrink-0 animate-float ${srv.badgeClass}`}
+                    className={`w-11 h-11 rounded-xl border flex items-center justify-center flex-shrink-0 animate-float backdrop-blur-md ${srv.badgeClass}`}
                     style={{ animationDelay: `${idx * 0.5}s` }}
                   >
                     <Icon className="w-5 h-5" />
                   </div>
                 </div>
 
-                <div className="relative z-10 flex items-center justify-between gap-2 pt-2.5 border-t border-slate-800/80">
-                  <span className="text-xs sm:text-sm font-extrabold font-mono text-white tracking-wide">
+                <div
+                  className={`relative z-10 flex items-center justify-between gap-2 pt-2.5 border-t transition-colors duration-200 ${
+                    isFilling ? 'border-white/20' : 'border-slate-800/80'
+                  }`}
+                >
+                  <span className="text-xs sm:text-sm font-extrabold font-mono text-white tracking-wide drop-shadow-[0_1px_2px_rgba(2,6,23,0.8)]">
                     {srv.count.toLocaleString()} SERVICES
                   </span>
                   <span
                     className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition-colors ${
                       isSelected
                         ? srv.badgeClass
-                        : 'bg-slate-900/90 text-slate-300 border-slate-800 group-hover:border-slate-700'
+                        : 'bg-slate-900/90 text-slate-200 border-slate-700/80 group-hover:border-slate-500/80'
                     }`}
                   >
                     {isSelected ? 'Selected' : 'View All'}
