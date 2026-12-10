@@ -24,6 +24,141 @@ import type { ServiceDoc } from '../../types/dashboard';
 
 const PAGE_SIZE = 24;
 
+// Crisp top-right cracked-glass / frost-speckle corner overlay for Server 1–3 cards
+const CORNER_FRACTURE_LINES: Array<[number, number, number, number, number, number]> = [
+  // [x1, y1, x2, y2, strokeWidth, opacity]
+  // Primary corner shatter web
+  [239, 1, 208, 34, 0.8, 0.65],
+  [236, 4, 192, 22, 0.7, 0.55],
+  [239, 8, 218, 52, 0.75, 0.6],
+  [233, 2, 226, 42, 0.55, 0.5],
+  [226, 2, 174, 15, 0.65, 0.45],
+  [238, 16, 198, 44, 0.6, 0.48],
+  [239, 24, 210, 68, 0.55, 0.42],
+  [222, 10, 238, 36, 0.5, 0.52],
+  [214, 4, 236, 28, 0.5, 0.48],
+  [202, 2, 230, 38, 0.45, 0.42],
+  // Secondary criss-cross branches along top edge
+  [208, 0, 188, 26, 0.5, 0.42],
+  [192, 0, 206, 24, 0.45, 0.36],
+  [176, 0, 164, 28, 0.5, 0.38],
+  [168, 0, 182, 20, 0.4, 0.32],
+  [152, 0, 138, 24, 0.45, 0.34],
+  [142, 0, 158, 18, 0.38, 0.28],
+  [124, 0, 112, 22, 0.45, 0.3],
+  [114, 0, 128, 16, 0.35, 0.25],
+  [96, 0, 86, 18, 0.4, 0.24],
+  [72, 0, 64, 14, 0.35, 0.18],
+  // Secondary branches along right edge
+  [240, 34, 214, 50, 0.5, 0.42],
+  [240, 46, 204, 38, 0.42, 0.36],
+  [240, 58, 216, 76, 0.45, 0.34],
+  [240, 70, 220, 64, 0.4, 0.3],
+  [240, 86, 218, 102, 0.4, 0.26],
+  [240, 104, 224, 118, 0.35, 0.2],
+  // Fine inner cross-fractures
+  [212, 18, 194, 42, 0.45, 0.38],
+  [224, 24, 202, 56, 0.4, 0.35],
+  [230, 14, 184, 34, 0.4, 0.32],
+  [198, 12, 222, 48, 0.38, 0.34],
+  [184, 8, 210, 36, 0.38, 0.3],
+  [162, 6, 188, 28, 0.35, 0.24],
+];
+
+const CORNER_FROST_SPECKLES: Array<[number, number, number, number]> = [
+  // [cx, cy, r, opacity]
+  [232, 8, 0.9, 0.85], [226, 14, 0.75, 0.75], [235, 18, 0.8, 0.8],
+  [220, 9, 0.7, 0.7], [228, 22, 0.65, 0.72], [214, 16, 0.8, 0.68],
+  [234, 29, 0.7, 0.72], [222, 30, 0.6, 0.65], [208, 12, 0.65, 0.6],
+  [216, 25, 0.55, 0.62], [204, 22, 0.7, 0.58], [229, 38, 0.65, 0.6],
+  [218, 41, 0.55, 0.55], [198, 15, 0.6, 0.55], [192, 28, 0.55, 0.5],
+  [236, 44, 0.6, 0.58], [224, 52, 0.55, 0.5], [210, 36, 0.5, 0.52],
+  [186, 12, 0.6, 0.48], [178, 22, 0.55, 0.45], [200, 34, 0.5, 0.46],
+  [232, 58, 0.55, 0.48], [220, 66, 0.5, 0.42], [212, 54, 0.45, 0.44],
+  [170, 10, 0.55, 0.42], [162, 20, 0.5, 0.38], [188, 38, 0.45, 0.4],
+  [196, 48, 0.5, 0.38], [228, 74, 0.5, 0.4], [236, 68, 0.45, 0.42],
+  [152, 12, 0.5, 0.36], [144, 24, 0.45, 0.32], [174, 34, 0.45, 0.35],
+  [214, 78, 0.45, 0.34], [226, 88, 0.45, 0.32], [235, 84, 0.4, 0.35],
+  [132, 14, 0.45, 0.3], [122, 22, 0.4, 0.26], [158, 30, 0.4, 0.28],
+  [182, 46, 0.45, 0.28], [202, 62, 0.4, 0.3], [222, 98, 0.4, 0.26],
+  [108, 12, 0.45, 0.24], [94, 18, 0.4, 0.2], [138, 32, 0.4, 0.22],
+  [168, 48, 0.4, 0.22], [190, 68, 0.4, 0.22], [232, 110, 0.4, 0.22],
+  [80, 10, 0.4, 0.16], [118, 30, 0.35, 0.18], [150, 44, 0.35, 0.18],
+  [208, 92, 0.35, 0.2], [228, 124, 0.35, 0.16],
+];
+
+const ServerCardCornerFrost: React.FC<{ idSuffix: string }> = ({ idSuffix }) => {
+  const maskId = `corner-frost-mask-${idSuffix}`;
+  const gradId = `corner-frost-grad-${idSuffix}`;
+  const glowId = `corner-frost-glow-${idSuffix}`;
+
+  return (
+    <svg
+      className="server-card-corner-frost"
+      viewBox="0 0 240 160"
+      preserveAspectRatio="xMaxYMin slice"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id={gradId} cx="232" cy="8" r="185" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="white" stopOpacity="1" />
+          <stop offset="45%" stopColor="white" stopOpacity="0.65" />
+          <stop offset="80%" stopColor="white" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="white" stopOpacity="0" />
+        </radialGradient>
+        <mask id={maskId}>
+          <rect x="0" y="0" width="240" height="160" fill={`url(#${gradId})`} />
+        </mask>
+        <radialGradient id={glowId} cx="236" cy="4" r="90" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.18" />
+          <stop offset="45%" stopColor="#e2e8f0" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+
+      <g mask={`url(#${maskId})`}>
+        {/* Subtle frosted corner sheen */}
+        <rect x="0" y="0" width="240" height="160" fill={`url(#${glowId})`} />
+
+        {/* Crisp top-right rim highlight */}
+        <path
+          d="M 110 0.75 L 225 0.75 Q 239.25 0.75 239.25 15 L 239.25 110"
+          stroke="rgba(255,255,255,0.42)"
+          strokeWidth="0.9"
+        />
+
+        {/* Cracked-glass / crystalline fracture lines */}
+        {CORNER_FRACTURE_LINES.map(([x1, y1, x2, y2, sw, op], i) => (
+          <line
+            key={i}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            stroke="#f8fafc"
+            strokeWidth={sw}
+            strokeOpacity={op}
+            strokeLinecap="round"
+          />
+        ))}
+
+        {/* Frosted micro-dust speckles */}
+        {CORNER_FROST_SPECKLES.map(([cx, cy, r, op], i) => (
+          <circle
+            key={i}
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="#f8fafc"
+            fillOpacity={op}
+          />
+        ))}
+      </g>
+    </svg>
+  );
+};
+
 export const AllServicesPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -358,6 +493,9 @@ export const AllServicesPage: React.FC = () => {
 
                 {/* Subtle Glossy Glass Reflection */}
                 <div className="server-card-glass-sheen" aria-hidden="true" />
+
+                {/* Top-right Cracked-Glass / Frost Corner Effect */}
+                <ServerCardCornerFrost idSuffix={srv.key} />
 
                 <div className="relative z-10 flex items-start justify-between gap-3">
                   <div>

@@ -477,6 +477,24 @@
   opacity: 1;
 }
 
+.server-card-corner-frost {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 230px;
+  height: 155px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.88;
+  mix-blend-mode: screen;
+  transition: opacity 280ms ease;
+}
+
+.server-card-shell:hover .server-card-corner-frost,
+.server-card-shell[data-filling='true'] .server-card-corner-frost {
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .server-card-shell,
   .server-liquid-rise::before,
@@ -490,7 +508,8 @@
   .server-card-shell,
   .server-card-inner,
   .server-liquid-rise,
-  .server-card-glass-sheen {
+  .server-card-glass-sheen,
+  .server-card-corner-frost {
     transition-duration: 0.01ms !important;
   }
 }
