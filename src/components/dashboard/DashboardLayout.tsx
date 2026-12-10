@@ -134,6 +134,21 @@ export const DashboardLayout: React.FC = () => {
   const [telegramPopupOpen, setTelegramPopupOpen] = useState(false);
   const [checkingTelegramPopup, setCheckingTelegramPopup] = useState(true);
 
+  const spawnSidebarRipple = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    const target = e.currentTarget;
+    const rect = target.getBoundingClientRect();
+    const x = e.clientX ? e.clientX - rect.left : rect.width / 2;
+    const y = e.clientY ? e.clientY - rect.top : rect.height / 2;
+    const ripple = document.createElement('span');
+    ripple.className = 'sidebar-click-ripple';
+    ripple.style.left = `${x}px`;
+    ripple.style.top = `${y}px`;
+    target.appendChild(ripple);
+    window.setTimeout(() => {
+      ripple.remove();
+    }, 550);
+  }, []);
+
   const prevSnapshotRef = useRef<{
     initialized: boolean;
     balance: number | null;
@@ -339,27 +354,37 @@ export const DashboardLayout: React.FC = () => {
               key={group.id}
               to={group.to}
               end={group.end}
-              onClick={onItemClick}
+              onClick={(e) => {
+                spawnSidebarRipple(e);
+                onItemClick?.();
+              }}
               title={compact ? group.label : undefined}
               className={({ isActive }) =>
-                `relative flex items-center ${
+                `sidebar-nav-item relative flex items-center ${
                   compact ? 'justify-center px-2.5' : 'gap-3 px-3.5'
-                } py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
+                } py-2.5 rounded-xl text-sm font-medium ${
                   isActive
                     ? 'bg-gradient-to-r from-blue-600/90 via-indigo-600/85 to-cyan-600/80 text-white shadow-lg shadow-blue-600/20 border border-blue-400/30'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-900/90'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-900/90 border border-transparent hover:border-cyan-500/25'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
                   {isActive && !compact && (
-                    <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-cyan-300" />
+                    <span className="relative z-10 absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-cyan-300" />
                   )}
-                  <span aria-hidden="true" className="text-base leading-none shrink-0 select-none">
+                  <span
+                    aria-hidden="true"
+                    className="sidebar-nav-icon relative z-10 text-base leading-none shrink-0 select-none"
+                  >
                     {group.emoji}
                   </span>
-                  {!compact && <span className="flex-1 truncate">{group.label}</span>}
+                  {!compact && (
+                    <span className="sidebar-nav-label relative z-10 flex-1 truncate">
+                      {group.label}
+                    </span>
+                  )}
                 </>
               )}
             </NavLink>
@@ -375,25 +400,31 @@ export const DashboardLayout: React.FC = () => {
           <div key={group.id} className="space-y-1">
             <button
               type="button"
-              onClick={() => toggleGroup(group.id)}
+              onClick={(e) => {
+                spawnSidebarRipple(e);
+                toggleGroup(group.id);
+              }}
               title={compact ? group.label : undefined}
-              className={`w-full flex items-center ${
+              className={`sidebar-nav-item w-full flex items-center ${
                 compact ? 'justify-center px-2.5' : 'justify-between px-3.5'
-              } py-2.5 rounded-xl text-xs font-semibold uppercase tracking-wider transition-all duration-200 cursor-pointer ${
+              } py-2.5 rounded-xl text-xs font-semibold uppercase tracking-wider cursor-pointer ${
                 isGroupActive
                   ? 'text-blue-300 bg-blue-500/10 border border-blue-500/20'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/70 border border-transparent'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/70 border border-transparent hover:border-cyan-500/20'
               }`}
             >
-              <span className="flex items-center gap-3 min-w-0">
-                <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+              <span className="relative z-10 flex items-center gap-3 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="sidebar-nav-icon text-sm leading-none shrink-0 select-none"
+                >
                   {group.emoji}
                 </span>
-                {!compact && <span className="truncate">{group.label}</span>}
+                {!compact && <span className="sidebar-nav-label truncate">{group.label}</span>}
               </span>
               {!compact && (
                 <ChevronDown
-                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                  className={`relative z-10 w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
                     isExpanded ? 'rotate-180 text-blue-300' : 'text-slate-500'
                   }`}
                 />
@@ -407,19 +438,25 @@ export const DashboardLayout: React.FC = () => {
                     key={item.to}
                     to={item.to}
                     end={item.end}
-                    onClick={onItemClick}
+                    onClick={(e) => {
+                      spawnSidebarRipple(e);
+                      onItemClick?.();
+                    }}
                     className={({ isActive }) =>
-                      `relative flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 ${
+                      `sidebar-nav-item relative flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium ${
                         isActive
                           ? 'bg-gradient-to-r from-blue-600/85 to-indigo-600/80 text-white shadow-md shadow-blue-600/20 border border-blue-400/30'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-900/80'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-900/80 border border-transparent hover:border-cyan-500/25'
                       }`
                     }
                   >
-                    <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+                    <span
+                      aria-hidden="true"
+                      className="sidebar-nav-icon relative z-10 text-sm leading-none shrink-0 select-none"
+                    >
                       {item.emoji}
                     </span>
-                    <span className="truncate">{item.label}</span>
+                    <span className="sidebar-nav-label relative z-10 truncate">{item.label}</span>
                   </NavLink>
                 ))}
               </div>
@@ -537,42 +574,56 @@ export const DashboardLayout: React.FC = () => {
             <Link
               to="/admin"
               title="Admin Panel"
-              className={`flex items-center ${
+              onClick={spawnSidebarRipple}
+              className={`sidebar-nav-item flex items-center ${
                 sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'
-              } py-2 rounded-xl text-xs font-bold text-blue-200 bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 transition-all`}
+              } py-2 rounded-xl text-xs font-bold text-blue-200 bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30`}
             >
-              <div className="flex items-center gap-2">
-                <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+              <div className="relative z-10 flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="sidebar-nav-icon text-sm leading-none shrink-0 select-none"
+                >
                   🛡️
                 </span>
-                {!sidebarCollapsed && <span>Admin Panel</span>}
+                {!sidebarCollapsed && <span className="sidebar-nav-label">Admin Panel</span>}
               </div>
-              {!sidebarCollapsed && <ExternalLink className="w-3.5 h-3.5" />}
+              {!sidebarCollapsed && <ExternalLink className="relative z-10 w-3.5 h-3.5" />}
             </Link>
           )}
           {!sidebarCollapsed && (
             <Link
               to="/"
-              className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900 transition-colors"
+              onClick={spawnSidebarRipple}
+              className="sidebar-nav-item flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent hover:border-cyan-500/20"
             >
-              <span className="flex items-center gap-2">
-                <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+              <span className="relative z-10 flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="sidebar-nav-icon text-sm leading-none shrink-0 select-none"
+                >
                   🌐
                 </span>
-                <span>Public Website</span>
+                <span className="sidebar-nav-label">Public Website</span>
               </span>
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="relative z-10 w-3.5 h-3.5" />
             </Link>
           )}
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={(e) => {
+              spawnSidebarRipple(e);
+              void handleLogout();
+            }}
             title="Logout"
-            className={`w-full flex items-center ${
+            className={`sidebar-nav-item w-full flex items-center ${
               sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-3.5'
-            } py-2.5 rounded-xl text-sm font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-all cursor-pointer active:scale-[0.98]`}
+            } py-2.5 rounded-xl text-sm font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 cursor-pointer`}
           >
-            <span aria-hidden="true" className="text-sm leading-none shrink-0 select-none">
+            <span
+              aria-hidden="true"
+              className="sidebar-nav-icon relative z-10 text-sm leading-none shrink-0 select-none"
+            >
               🚪
             </span>
             {!sidebarCollapsed && <span>Logout</span>}

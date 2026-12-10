@@ -90,6 +90,9 @@ export const OverviewPage: React.FC = () => {
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   const categoriesScrollRef = useRef<HTMLDivElement>(null);
+  const categoriesScrollAccRef = useRef(0);
+  const categoriesDraggingRef = useRef(false);
+  const categoriesManualPauseUntilRef = useRef(0);
   const featuredScrollRef = useRef<HTMLDivElement>(null);
 
   const loadOverviewData = useCallback(async () => {
@@ -178,6 +181,69 @@ export const OverviewPage: React.FC = () => {
       return b.count - a.count || a.name.localeCompare(b.name);
     });
   }, [services]);
+
+  const marqueeCategories = useMemo(
+    () =>
+      popularCategories.length > 1
+        ? [...popularCategories, ...popularCategories]
+        : popularCategories,
+    [popularCategories]
+  );
+
+  // Continuous non-stop smooth auto-slide for Popular Categories
+  useEffect(() => {
+    if (popularCategories.length <= 1) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    const SPEED_PX_PER_SEC = 44;
+
+    const tick = (now: number) => {
+      const dt = Math.min(64, Math.max(0, now - lastTime));
+      lastTime = now;
+
+      const el = categoriesScrollRef.current;
+      if (
+        el &&
+        !categoriesDraggingRef.current &&
+        now >= categoriesManualPauseUntilRef.current &&
+        el.scrollWidth > el.clientWidth + 4
+      ) {
+        const halfWidth = el.scrollWidth / 2;
+        categoriesScrollAccRef.current += (SPEED_PX_PER_SEC * dt) / 1000;
+        if (categoriesScrollAccRef.current >= 1) {
+          const step = Math.trunc(categoriesScrollAccRef.current);
+          categoriesScrollAccRef.current -= step;
+          el.scrollLeft += step;
+          if (el.scrollLeft >= halfWidth) {
+            el.scrollLeft -= halfWidth;
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [popularCategories.length]);
+
+  const scrollCategories = (direction: 'left' | 'right') => {
+    const el = categoriesScrollRef.current;
+    if (!el) return;
+    categoriesManualPauseUntilRef.current = performance.now() + 550;
+    const halfWidth = el.scrollWidth / 2;
+    if (direction === 'left' && el.scrollLeft <= 12 && halfWidth > 0) {
+      el.scrollLeft += halfWidth;
+    }
+    el.scrollBy({ left: direction === 'left' ? -280 : 280, behavior: 'smooth' });
+  };
 
   // 2. Admin-marked Featured Services ONLY (never hardcoded)
   const featuredServices = useMemo(
@@ -554,7 +620,7 @@ export const OverviewPage: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => scrollContainer(categoriesScrollRef, 'left')}
+              onClick={() => scrollCategories('left')}
               aria-label="Scroll categories left"
               className="hidden sm:inline-flex p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
             >
@@ -562,7 +628,7 @@ export const OverviewPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => scrollContainer(categoriesScrollRef, 'right')}
+              onClick={() => scrollCategories('right')}
               aria-label="Scroll categories right"
               className="hidden sm:inline-flex p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
             >
@@ -593,16 +659,33 @@ export const OverviewPage: React.FC = () => {
         ) : (
           <div
             ref={categoriesScrollRef}
-            className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none"
+            onPointerDown={() => {
+              categoriesDraggingRef.current = true;
+            }}
+            onPointerUp={() => {
+              categoriesDraggingRef.current = false;
+            }}
+            onPointerCancel={() => {
+              categoriesDraggingRef.current = false;
+            }}
+            onTouchStart={() => {
+              categoriesDraggingRef.current = true;
+            }}
+            onTouchEnd={() => {
+              categoriesDraggingRef.current = false;
+            }}
+            className="flex gap-3 overflow-x-auto pb-2 scrollbar-none"
           >
-            {popularCategories.map((cat) => (
+            {marqueeCategories.map((cat, idx) => (
               <button
-                key={cat.name}
+                key={`${cat.name}-${idx}`}
                 type="button"
+                aria-hidden={idx >= popularCategories.length ? true : undefined}
+                tabIndex={idx >= popularCategories.length ? -1 : undefined}
                 onClick={() =>
                   navigate(`/dashboard/services?category=${encodeURIComponent(cat.name)}`)
                 }
-                className="snap-start min-w-[148px] sm:min-w-[168px] shrink-0 rounded-2xl bg-slate-900/75 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/45 p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer group"
+                className="min-w-[148px] sm:min-w-[168px] shrink-0 rounded-2xl bg-slate-900/75 hover:bg-slate-900 border border-slate-800 hover:border-cyan-400/45 p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer group"
               >
                 <div className="flex items-center justify-between mb-2.5">
                   <PlatformLogo platform={cat.name} size="md" />
