@@ -10,6 +10,7 @@
     "start": "node server.mjs",
     "sync:notpanel": "node scripts/sync-notpanel.mjs",
     "lint": "oxlint",
+    "test": "node --test tests/*.test.ts",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler deploy",
     "worker:dev": "npm run build && wrangler dev"
@@ -20,7 +21,8 @@
     "lucide-react": "^1.82.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261127.1",

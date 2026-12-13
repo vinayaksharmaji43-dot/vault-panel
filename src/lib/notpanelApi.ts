@@ -7,6 +7,7 @@
  */
 
 import { getApiBase } from './walletApi';
+import { auth } from './firebase';
 
 export type ProviderKey = 'notpanel' | 'primesmm' | 'smmvault';
 
@@ -64,7 +65,17 @@ async function callServerProviderProxy<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const url = `${getApiBase()}${path}`;
-  const response = await fetch(url, options);
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  const headers: Record<string, string> = {
+    ...((options.headers as Record<string, string> | undefined) || {}),
+  };
+  if (idToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
+  const response = await fetch(url, {
+    ...options,
+    headers,
+  });
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {

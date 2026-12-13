@@ -44,6 +44,49 @@ import {
   setOtpServicesApproval,
   syncSastaSmsCatalog,
 } from './src/lib/sastaSmsEngine.ts';
+import {
+  RateLimiter,
+  buildRateLimitHeaders,
+  extractClientIp,
+  resolveRateLimitStore,
+} from './src/lib/rateLimiter.ts';
+import {
+  AdminAnnouncementDeleteSchema,
+  AdminAnnouncementSchema,
+  AdminCatalogSyncQuerySchema,
+  AdminOrderIdSchema,
+  AdminOrderSyncAllSchema,
+  AdminOtpApproveSchema,
+  AdminPaymentSettingsSchema,
+  CreateOrderSchema,
+  CreatePaymentSchema,
+  DismissAnnouncementSchema,
+  OtpActionSchema,
+  OtpBuySchema,
+  OtpPricesQuerySchema,
+  OtpStatusSchema,
+  PaymentListQuerySchema,
+  PaymentStatusQuerySchema,
+  PaymentWebhookPayloadSchema,
+  ProviderOrderSchema,
+  ProviderQuerySchema,
+  VerifyPaymentSchema,
+  parseSafeJson,
+  queryParamsToObject,
+  sanitizePublicError,
+  validateUploadedFileContent,
+  validateWithSchema,
+  verifyWebhookSignature,
+} from './src/lib/validation.ts';
+import {
+  getAuthorizedUserWallet,
+  listAdminAllOrders,
+  listAdminAllWallets,
+  listAuthorizedUserNotifications,
+  listAuthorizedUserOrders,
+  listAuthorizedUserTickets,
+  listAuthorizedUserTransactions,
+} from './src/lib/authzEngine.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -87,6 +130,23 @@ const FIREBASE_PROJECT_ID =
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '';
 const SUPABASE_JWT_SECRET = process.env.SUPABASE_JWT_SECRET || '';
+const UPSTASH_REDIS_REST_URL = process.env.UPSTASH_REDIS_REST_URL || '';
+const UPSTASH_REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const TRUST_PROXY_HOPS = Number(
+  process.env.TRUST_PROXY_HOPS ??
+    (process.env.RENDER === 'true' || process.env.TRUST_PROXY === 'true' ? 1 : 0)
+);
+
+const rateLimitStore = resolveRateLimitStore({
+  nodeEnv: process.env.NODE_ENV,
+  isRender: process.env.RENDER === 'true',
+  trustProxyHops: TRUST_PROXY_HOPS,
+  upstashRedisRestUrl: UPSTASH_REDIS_REST_URL,
+  upstashRedisRestToken: UPSTASH_REDIS_REST_TOKEN,
+  supabaseUrl: SUPABASE_URL,
+  supabaseKey: SUPABASE_KEY,
+});
+const rateLimiter = new RateLimiter(rateLimitStore);
 
 const JWK_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -157,6 +217,10 @@ async function verifyNodeAdminCaller(req) {
   }).catch(() => null);
   if (userRes && userRes.ok) {
     const docData = await userRes.json();
+    const status = docData?.fields?.status?.stringValue || 'active';
+    if (status === 'suspended') {
+      throw new Error('Account is suspended');
+    }
     const role = docData?.fields?.role?.stringValue || 'user';
     if (['admin', 'super_admin', 'support'].includes(role)) {
       return verified;
@@ -188,23 +252,152 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+function resolveCorsOrigin(originHeader) {
+  if (!originHeader) return '';
+  const raw = String(originHeader).trim();
+  const explicit = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (explicit.includes(raw)) return raw;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    if (
+      (u.protocol === 'https:' &&
+        (host.endsWith('.onrender.com') ||
+          host.endsWith('.pages.dev') ||
+          host.endsWith('.workers.dev'))) ||
+      (process.env.NODE_ENV !== 'production' &&
+        (host === 'localhost' || host === '127.0.0.1'))
+    ) {
+      return raw;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function buildSecurityHeaders(req) {
+  const corsOrigin = resolveCorsOrigin(req?.headers?.origin);
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  const headers = {
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    vary: 'Origin',
+    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+    'access-control-allow-headers': 'Content-Type, Authorization',
+    'access-control-expose-headers':
+      'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, RateLimit-Policy, Retry-After',
+  };
+  if (corsOrigin) {
+    headers['access-control-allow-origin'] = corsOrigin;
+  }
+  if (proto === 'https' || process.env.RENDER === 'true') {
+    headers['strict-transport-security'] = 'max-age=31536000; includeSubDomains';
+  }
+  return headers;
+}
+
 function sendJson(res, status, data) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-    'access-control-allow-headers': 'Content-Type, Authorization',
+    ...buildSecurityHeaders(res.__req),
+    ...(res.__rateLimitHeaders || {}),
   });
   res.end(JSON.stringify(data));
 }
 
-async function readBody(req) {
+async function applyAuthRateLimit(req, res, pathname, clientIp, verified, isAdmin = false) {
+  const result = await rateLimiter.checkAuthorized({
+    pathname,
+    method: req.method || 'GET',
+    clientIp,
+    tier: isAdmin ? 'admin' : 'user',
+    uid: verified?.uid,
+  });
+  res.__rateLimitHeaders = buildRateLimitHeaders(result);
+  if (!result.allowed) {
+    sendJson(res, 429, {
+      status: 'error',
+      error: 'Too many requests. Please try again later.',
+      retryAfter: result.retryAfterSeconds,
+    });
+    return false;
+  }
+  return true;
+}
+
+async function isCallerAdmin(verified, req) {
+  if (verified.email && verified.email.toLowerCase() === 'vinayaksharmaji43@gmail.com') {
+    return true;
+  }
+  const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(
+    verified.uid
+  )}`;
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const userRes = await fetch(firestoreUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  }).catch(() => null);
+  if (userRes && userRes.ok) {
+    const docData = await userRes.json();
+    const status = docData?.fields?.status?.stringValue || 'active';
+    if (status === 'suspended') {
+      return false;
+    }
+    const role = docData?.fields?.role?.stringValue || 'user';
+    if (['admin', 'super_admin', 'support'].includes(role)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function readRawBody(req, maxBytes = 256 * 1024) {
   const chunks = [];
+  let total = 0;
   for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      throw new Error('Request payload exceeds maximum allowed size');
+    }
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req) {
+  const buf = await readRawBody(req, 256 * 1024);
+  return buf.toString('utf8');
+}
+
+async function readSafeJsonBody(req, res) {
+  let rawText = '';
+  try {
+    rawText = await readBody(req);
+  } catch (err) {
+    sendJson(res, 413, { status: 'error', error: sanitizePublicError(err, 'Payload too large') });
+    return null;
+  }
+  const parsed = parseSafeJson(rawText);
+  if (!parsed.ok) {
+    sendJson(res, 400, { status: 'error', error: parsed.error });
+    return null;
+  }
+  return parsed.data;
+}
+
+function validateInput(schema, input, res) {
+  const checked = validateWithSchema(schema, input);
+  if (!checked.ok) {
+    sendJson(res, checked.statusCode, checked.body);
+    return null;
+  }
+  return checked.data;
 }
 
 function resolveUpstreamProvider(reqUrl, parsedBody) {
@@ -275,21 +468,55 @@ async function proxyProvider(action, reqUrl, bodyText) {
     body: params.toString(),
   });
   const data = await upstreamRes.json();
+  if (!upstreamRes.ok || (data && typeof data === 'object' && 'error' in data && data.error)) {
+    const safeMsg = sanitizePublicError(
+      new Error(String((data && data.error) || 'Upstream provider error')),
+      'Upstream provider error'
+    );
+    return { status: upstreamRes.ok ? 200 : upstreamRes.status, data: { error: safeMsg } };
+  }
   return { status: upstreamRes.status, data };
 }
 
 const server = http.createServer(async (req, res) => {
+  res.__req = req;
   try {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = reqUrl.pathname;
 
     if (req.method === 'OPTIONS' && pathname.startsWith('/api/')) {
-      res.writeHead(204, {
-        'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-        'access-control-allow-headers': 'Content-Type, Authorization',
-      });
+      res.writeHead(204, buildSecurityHeaders(req));
       return res.end();
+    }
+
+    let clientIp = 'unknown';
+    if (pathname.startsWith('/api/')) {
+      clientIp = extractClientIp({
+        headers: req.headers,
+        remoteAddress: req.socket?.remoteAddress,
+        trustProxyHops: TRUST_PROXY_HOPS,
+      });
+      const hasAuthHeader = Boolean(req.headers.authorization?.startsWith('Bearer '));
+      const rlGate = hasAuthHeader
+        ? await rateLimiter.checkPreAuth({
+            pathname,
+            method: req.method || 'GET',
+            clientIp,
+          })
+        : await rateLimiter.checkAuthorized({
+            pathname,
+            method: req.method || 'GET',
+            clientIp,
+            tier: 'anon',
+          });
+      res.__rateLimitHeaders = buildRateLimitHeaders(rlGate);
+      if (!rlGate.allowed) {
+        return sendJson(res, 429, {
+          status: 'error',
+          error: 'Too many requests. Please try again later.',
+          retryAfter: rlGate.retryAfterSeconds,
+        });
+      }
     }
 
     if (pathname === '/api/health') {
@@ -313,6 +540,31 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { status: 'success', data: settings });
       }
 
+      if (pathname === '/api/payments/webhook' && req.method === 'POST') {
+        const rawBuf = await readRawBody(req, 64 * 1024).catch(() => null);
+        if (!rawBuf) {
+          return sendJson(res, 413, { status: 'error', error: 'Webhook payload too large' });
+        }
+        const rawText = rawBuf.toString('utf8');
+        const sigCheck = await verifyWebhookSignature({
+          rawBody: rawText,
+          signatureHeader:
+            req.headers['x-fampay-signature'] || req.headers['x-webhook-signature'],
+          secret: process.env.FAMPAY_WEBHOOK_SECRET || FAMPAY_API_KEY,
+          timestampHeader: req.headers['x-webhook-timestamp'],
+        });
+        if (!sigCheck.ok) {
+          return sendJson(res, 401, { status: 'error', error: sigCheck.error });
+        }
+        const parsedJson = parseSafeJson(rawText);
+        if (!parsedJson.ok) {
+          return sendJson(res, 400, { status: 'error', error: parsedJson.error });
+        }
+        const webhookData = validateInput(PaymentWebhookPayloadSchema, parsedJson.data, res);
+        if (!webhookData) return;
+        return sendJson(res, 200, { status: 'success', received: true });
+      }
+
       let verified;
       try {
         verified = await verifyNodeFirebaseToken(req);
@@ -322,55 +574,190 @@ const server = http.createServer(async (req, res) => {
           error: authErr?.message || 'Authentication required',
         });
       }
+      const isAdmin = await isCallerAdmin(verified, req);
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, isAdmin))) return;
 
       if (pathname === '/api/payments/settings' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
-        const saved = await savePaymentSettings(famEnv, parsed);
+        if (!isAdmin) {
+          return sendJson(res, 403, { status: 'error', error: 'Administrative privilege required' });
+        }
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminPaymentSettingsSchema, rawBody, res);
+        if (!validated) return;
+        const saved = await savePaymentSettings(famEnv, validated);
         return sendJson(res, 200, { status: 'success', data: saved });
       }
 
       if (pathname === '/api/payments/list' && req.method === 'GET') {
-        const scope = reqUrl.searchParams.get('scope');
+        const query = validateInput(
+          PaymentListQuerySchema,
+          queryParamsToObject(reqUrl.searchParams),
+          res
+        );
+        if (!query) return;
+        if (query.scope === 'all' && !isAdmin) {
+          return sendJson(res, 403, { status: 'error', error: 'Administrative privilege required' });
+        }
         const all = await getPaymentLedger(famEnv);
-        const list = scope === 'all' ? all : all.filter((p) => p.userId === verified.uid);
+        const list = query.scope === 'all' ? all : all.filter((p) => p.userId === verified.uid);
         return sendJson(res, 200, { status: 'success', data: list });
       }
 
       if (pathname === '/api/payments/create' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(CreatePaymentSchema, rawBody, res);
+        if (!validated) return;
         const result = await createFamPayDeposit(famEnv, {
           userId: verified.uid,
           userEmail: verified.email,
-          amount: Number(parsed.amount),
-          mode: parsed.mode,
-          customerName: parsed.customerName || verified.name,
+          amount: validated.amount,
+          mode: validated.mode,
+          customerName: validated.customerName || verified.name,
         });
         return sendJson(res, result.statusCode, result.body);
       }
 
       if (pathname === '/api/payments/verify' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(VerifyPaymentSchema, rawBody, res);
+        if (!validated) return;
         const result = await verifyFamPayDeposit(famEnv, {
           userId: verified.uid,
           userEmail: verified.email,
-          utr: parsed.utr,
-          transactionId: parsed.transactionId,
-          invoiceId: parsed.invoiceId,
+          utr: validated.utr,
+          transactionId: validated.transactionId,
+          invoiceId: validated.invoiceId,
         });
         return sendJson(res, result.statusCode, result.body);
       }
 
       if (pathname === '/api/payments/status' && req.method === 'GET') {
+        const query = validateInput(
+          PaymentStatusQuerySchema,
+          queryParamsToObject(reqUrl.searchParams),
+          res
+        );
+        if (!query) return;
         const result = await verifyFamPayDeposit(famEnv, {
           userId: verified.uid,
           userEmail: verified.email,
-          transactionId: reqUrl.searchParams.get('transactionId') || undefined,
-          invoiceId: reqUrl.searchParams.get('invoiceId') || undefined,
+          transactionId: query.transactionId,
+          invoiceId: query.invoiceId,
         });
         return sendJson(res, result.statusCode, result.body);
       }
 
       return sendJson(res, 404, { status: 'error', error: 'Payment route not found' });
+    }
+
+    if (pathname === '/api/uploads' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, false))) return;
+      if (!SUPABASE_URL || !SUPABASE_KEY) {
+        return sendJson(res, 503, { status: 'error', error: 'Storage service unavailable' });
+      }
+      const rawBuf = await readRawBody(req, 11 * 1024 * 1024).catch(() => null);
+      if (!rawBuf) {
+        return sendJson(res, 413, { status: 'error', error: 'Uploaded file exceeds maximum size' });
+      }
+      const formReq = new Request('http://internal/upload', {
+        method: 'POST',
+        headers: { 'content-type': req.headers['content-type'] || '' },
+        body: rawBuf,
+      });
+      const formData = await formReq.formData().catch(() => null);
+      const fileEntry = formData?.get('file');
+      if (!fileEntry || typeof fileEntry === 'string') {
+        return sendJson(res, 400, { status: 'error', error: 'Missing file in form data' });
+      }
+      const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+      const folderField = String(formData?.get('folder') || 'uploads');
+      const checked = validateUploadedFileContent({
+        bytes,
+        fileName: fileEntry.name || 'upload',
+        declaredMimeType: fileEntry.type || undefined,
+        folder: folderField,
+      });
+      if (!checked.ok) {
+        return sendJson(res, 400, { status: 'error', error: checked.error });
+      }
+      const objectPath = `${checked.safeFolder}/${verified.uid}/${globalThis.crypto.randomUUID()}_${checked.safeFileName}`;
+      const baseSupa = SUPABASE_URL.replace(/\/+$/, '');
+      const uploadRes = await fetch(
+        `${baseSupa}/storage/v1/object/vault-assets/${objectPath}`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+            'Content-Type': checked.detectedMime,
+            'x-upsert': 'false',
+          },
+          body: bytes,
+        }
+      );
+      if (!uploadRes.ok) {
+        return sendJson(res, 502, { status: 'error', error: 'Failed to store uploaded file' });
+      }
+      return sendJson(res, 200, {
+        status: 'success',
+        url: `${baseSupa}/storage/v1/object/public/vault-assets/${objectPath}`,
+        path: objectPath,
+        fileName: checked.safeFileName,
+        fileSize: bytes.byteLength,
+        mimeType: checked.detectedMime,
+      });
+    }
+
+    if (pathname === '/api/uploads/signed-url' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      const isAdmin = await isCallerAdmin(verified, req);
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, isAdmin))) return;
+      if (!SUPABASE_URL || !SUPABASE_KEY) {
+        return sendJson(res, 503, { status: 'error', error: 'Storage service unavailable' });
+      }
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const objectPath = String(rawBody?.path || '').trim().replace(/^\/+/, '');
+      if (!objectPath || objectPath.includes('..') || objectPath.length > 260) {
+        return sendJson(res, 400, { status: 'error', error: 'Invalid file path' });
+      }
+      if (!isAdmin && !objectPath.includes(`/${verified.uid}/`)) {
+        return sendJson(res, 403, { status: 'error', error: 'Forbidden: cannot access another user file' });
+      }
+      const baseSupa = SUPABASE_URL.replace(/\/+$/, '');
+      const signRes = await fetch(`${baseSupa}/storage/v1/object/sign/vault-assets/${objectPath}`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ expiresIn: 300 }),
+      });
+      if (!signRes.ok) {
+        return sendJson(res, 502, { status: 'error', error: 'Failed to generate signed URL' });
+      }
+      const signData = await signRes.json();
+      const signedPath = signData?.signedURL || '';
+      return sendJson(res, 200, {
+        status: 'success',
+        signedUrl: signedPath.startsWith('http') ? signedPath : `${baseSupa}/storage/v1${signedPath}`,
+        expiresIn: 300,
+      });
     }
 
     if (pathname === '/api/orders/create' && req.method === 'POST') {
@@ -380,7 +767,11 @@ const server = http.createServer(async (req, res) => {
       } catch (authErr) {
         return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
       }
-      const parsed = JSON.parse((await readBody(req)) || '{}');
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, false))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const validated = validateInput(CreateOrderSchema, rawBody, res);
+      if (!validated) return;
       const result = await createOrderWithSupabaseWallet(
         {
           supabaseUrl: SUPABASE_URL,
@@ -395,10 +786,10 @@ const server = http.createServer(async (req, res) => {
         {
           userId: verified.uid,
           userEmail: verified.email,
-          serviceId: String(parsed.serviceId || ''),
-          target: String(parsed.target || ''),
-          quantity: Number(parsed.quantity || 0),
-          idempotencyKey: String(parsed.idempotencyKey || ''),
+          serviceId: validated.serviceId,
+          target: validated.target,
+          quantity: validated.quantity,
+          idempotencyKey: validated.idempotencyKey || '',
         }
       );
       return sendJson(res, result.statusCode, result.body);
@@ -410,12 +801,15 @@ const server = http.createServer(async (req, res) => {
         pathname === '/api/admin/orders/sync-all') &&
       req.method === 'POST'
     ) {
+      let verified;
       try {
-        await verifyNodeFirebaseToken(req);
+        verified = await verifyNodeAdminCaller(req);
       } catch (authErr) {
-        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
       }
-      const parsed = JSON.parse((await readBody(req)) || '{}');
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
       const engineEnv = {
         supabaseUrl: SUPABASE_URL,
         supabaseKey: SUPABASE_KEY,
@@ -426,15 +820,21 @@ const server = http.createServer(async (req, res) => {
         provider3ApiUrl: PROVIDER3_API_URL,
         provider3ApiKey: PROVIDER3_API_KEY,
       };
+      if (pathname === '/api/admin/orders/sync-all') {
+        const validated = validateInput(AdminOrderSyncAllSchema, rawBody, res);
+        if (!validated) return;
+        const result = await syncAllDispatchedOrdersStatus(engineEnv, {
+          force: Boolean(validated.force),
+          limit: validated.limit,
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+      const validated = validateInput(AdminOrderIdSchema, rawBody, res);
+      if (!validated) return;
       const result =
         pathname === '/api/admin/orders/dispatch'
-          ? await dispatchExistingOrderToProvider(engineEnv, String(parsed.orderId || ''))
-          : pathname === '/api/admin/orders/sync-all'
-          ? await syncAllDispatchedOrdersStatus(engineEnv, {
-              force: Boolean(parsed.force),
-              limit: parsed.limit ? Number(parsed.limit) : undefined,
-            })
-          : await refreshOrderStatusFromProvider(engineEnv, String(parsed.orderId || ''));
+          ? await dispatchExistingOrderToProvider(engineEnv, validated.orderId)
+          : await refreshOrderStatusFromProvider(engineEnv, validated.orderId);
       return sendJson(res, result.statusCode, result.body);
     }
 
@@ -443,6 +843,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const verified = await verifyNodeFirebaseToken(req);
         uid = verified.uid;
+        if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, false))) return;
       } catch {
         uid = null;
       }
@@ -460,11 +861,15 @@ const server = http.createServer(async (req, res) => {
       } catch (authErr) {
         return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
       }
-      const parsed = JSON.parse((await readBody(req)) || '{}');
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, false))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const validated = validateInput(DismissAnnouncementSchema, rawBody, res);
+      if (!validated) return;
       const result = await dismissAnnouncementForUser(
         { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
         verified.uid,
-        String(parsed.announcementId || '')
+        validated.announcementId
       );
       return sendJson(res, result.statusCode, result.body);
     }
@@ -476,35 +881,44 @@ const server = http.createServer(async (req, res) => {
       } catch (authErr) {
         return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
       }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
       const annEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
       if (req.method === 'GET') {
         const result = await listAnnouncementsForAdmin(annEnv);
         return sendJson(res, result.statusCode, result.body);
       }
       if (req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminAnnouncementSchema, rawBody, res);
+        if (!validated) return;
         const result = await saveAnnouncementForAdmin(
           annEnv,
-          parsed,
+          validated,
           verified.email || verified.uid
         );
         return sendJson(res, result.statusCode, result.body);
       }
       if (req.method === 'DELETE') {
         const queryId = reqUrl.searchParams.get('id');
-        const body = queryId ? null : JSON.parse((await readBody(req)) || '{}');
-        const result = await deleteAnnouncementForAdmin(annEnv, String(queryId || body?.id || ''));
+        const rawBody = queryId ? { id: queryId } : await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminAnnouncementDeleteSchema, rawBody, res);
+        if (!validated) return;
+        const result = await deleteAnnouncementForAdmin(annEnv, validated.id);
         return sendJson(res, result.statusCode, result.body);
       }
       return sendJson(res, 405, { error: 'Method not allowed' });
     }
 
     if (pathname.startsWith('/api/admin/otp/')) {
+      let verified;
       try {
-        await verifyNodeAdminCaller(req);
+        verified = await verifyNodeAdminCaller(req);
       } catch (authErr) {
         return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
       }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
       const otpEnv = {
         sastaSmsApiUrl: SASTASMS_API_URL,
         sastaSmsApiKey: SASTASMS_API_KEY,
@@ -520,11 +934,14 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/admin/otp/approve' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminOtpApproveSchema, rawBody, res);
+        if (!validated) return;
         const result = await setOtpServicesApproval(otpEnv, {
-          code: parsed.code,
-          codes: parsed.codes,
-          approved: Boolean(parsed.approved),
+          code: validated.code,
+          codes: validated.codes,
+          approved: validated.approved,
         });
         return sendJson(res, result.statusCode, result.body);
       }
@@ -546,6 +963,7 @@ const server = http.createServer(async (req, res) => {
       } catch (authErr) {
         return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
       }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, false))) return;
       const otpEnv = {
         sastaSmsApiUrl: SASTASMS_API_URL,
         sastaSmsApiKey: SASTASMS_API_KEY,
@@ -557,8 +975,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/otp/prices' && req.method === 'GET') {
-        const serviceCode = reqUrl.searchParams.get('service') || '';
-        const result = await getOtpPricesForUserService(otpEnv, serviceCode);
+        const query = validateInput(
+          OtpPricesQuerySchema,
+          queryParamsToObject(reqUrl.searchParams),
+          res
+        );
+        if (!query) return;
+        const result = await getOtpPricesForUserService(otpEnv, query.service || '');
         return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/otp/orders' && req.method === 'GET') {
@@ -566,55 +989,150 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/otp/buy' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(OtpBuySchema, rawBody, res);
+        if (!validated) return;
         const result = await buyOtpNumber(otpEnv, {
           userId: verified.uid,
           userEmail: verified.email,
-          serviceCode: String(parsed.serviceCode || ''),
-          countryCode: String(parsed.countryCode || '22'),
+          serviceCode: validated.serviceCode,
+          countryCode: validated.countryCode,
         });
         return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/otp/status' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(OtpStatusSchema, rawBody, res);
+        if (!validated) return;
         const result = await checkOtpOrderStatus(
           otpEnv,
           verified.uid,
-          String(parsed.orderId || '')
+          validated.orderId
         );
         return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/otp/action' && req.method === 'POST') {
-        const parsed = JSON.parse((await readBody(req)) || '{}');
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(OtpActionSchema, rawBody, res);
+        if (!validated) return;
         const result = await performOtpOrderAction(
           otpEnv,
           verified.uid,
-          String(parsed.orderId || ''),
-          parsed.action
+          validated.orderId,
+          validated.action
         );
         return sendJson(res, result.statusCode, result.body);
       }
       return sendJson(res, 404, { error: 'OTP route not found' });
     }
 
+    if (pathname.startsWith('/api/me/') && req.method === 'GET') {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { status: 'error', error: authErr?.message || 'Authentication required' });
+      }
+      const isAdmin = await isCallerAdmin(verified, req);
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, isAdmin))) return;
+      const authzEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
+      if (pathname === '/api/me/wallet') {
+        const result = await getAuthorizedUserWallet(authzEnv, verified.uid);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/orders') {
+        const result = await listAuthorizedUserOrders(authzEnv, verified.uid);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/transactions') {
+        const result = await listAuthorizedUserTransactions(authzEnv, verified.uid);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/tickets') {
+        const result = await listAuthorizedUserTickets(authzEnv, verified.uid, isAdmin);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/notifications') {
+        const result = await listAuthorizedUserNotifications(authzEnv, verified.uid, isAdmin);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 404, { status: 'error', error: 'User data route not found' });
+    }
+
+    if ((pathname === '/api/admin/data/orders' || pathname === '/api/admin/data/wallets') && req.method === 'GET') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { status: 'error', error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const authzEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
+      const result =
+        pathname === '/api/admin/data/orders'
+          ? await listAdminAllOrders(authzEnv, true)
+          : await listAdminAllWallets(authzEnv, true);
+      return sendJson(res, result.statusCode, result.body);
+    }
+
     if (pathname === '/api/provider/balance') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const query = validateInput(ProviderQuerySchema, queryParamsToObject(reqUrl.searchParams), res);
+      if (!query) return;
       const result = await proxyProvider('balance', reqUrl, '');
       return sendJson(res, result.status, result.data);
     }
 
     if (pathname === '/api/provider/services') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const query = validateInput(ProviderQuerySchema, queryParamsToObject(reqUrl.searchParams), res);
+      if (!query) return;
       const result = await proxyProvider('services', reqUrl, '');
       return sendJson(res, result.status, result.data);
     }
 
     if (pathname === '/api/provider/status') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const query = validateInput(ProviderQuerySchema, queryParamsToObject(reqUrl.searchParams), res);
+      if (!query) return;
       const result = await proxyProvider('status', reqUrl, '');
       return sendJson(res, result.status, result.data);
     }
 
     if (pathname === '/api/provider/order' && req.method === 'POST') {
-      const bodyText = await readBody(req);
-      const result = await proxyProvider('add', reqUrl, bodyText);
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const validated = validateInput(ProviderOrderSchema, rawBody, res);
+      if (!validated) return;
+      const result = await proxyProvider('add', reqUrl, JSON.stringify(validated));
       return sendJson(res, result.status, result.data);
     }
 
@@ -622,7 +1140,20 @@ const server = http.createServer(async (req, res) => {
       (pathname === '/api/catalog/sync' || pathname === '/api/pricing/sync') &&
       req.method === 'POST'
     ) {
-      const targetProvider = reqUrl.searchParams.get('provider') || 'all';
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const query = validateInput(
+        AdminCatalogSyncQuerySchema,
+        queryParamsToObject(reqUrl.searchParams),
+        res
+      );
+      if (!query) return;
+      const targetProvider = query.provider || 'all';
       const syncRes =
         targetProvider === 'notpanel'
           ? await syncFullNotPanelCatalog({
@@ -654,6 +1185,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/catalog/diagnostics' && req.method === 'GET') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
       const diagRes = await fetch(
         `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/admin_settings?key=eq.notpanel_sync_diagnostics&select=value`,
         {
@@ -665,6 +1203,11 @@ const server = http.createServer(async (req, res) => {
       );
       const rows = await diagRes.json();
       return sendJson(res, 200, rows?.[0]?.value || { syncStatus: 'never_synced' });
+    }
+
+    // Catch-all for any unlisted /api/* route
+    if (pathname.startsWith('/api/')) {
+      return sendJson(res, 404, { error: 'API route not found' });
     }
 
     // Serve static assets from ./dist with SPA fallback
@@ -684,7 +1227,8 @@ const server = http.createServer(async (req, res) => {
     });
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {
-    sendJson(res, 500, { error: err?.message || 'Internal Server Error' });
+    console.error('[VaultPanel Server] Unhandled error:', err instanceof Error ? err.message : 'Unknown error');
+    sendJson(res, 500, { status: 'error', error: sanitizePublicError(err) });
   }
 });
 

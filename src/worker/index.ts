@@ -47,6 +47,47 @@ import {
   syncSastaSmsCatalog,
   type SastaSmsEnv,
 } from '../lib/sastaSmsEngine';
+import {
+  RateLimiter,
+  buildRateLimitHeaders,
+  extractClientIp,
+  resolveRateLimitStore,
+  type RateLimitCheckResult,
+} from '../lib/rateLimiter';
+import {
+  AdminAnnouncementDeleteSchema,
+  AdminAnnouncementSchema,
+  AdminOrderIdSchema,
+  AdminOrderSyncAllSchema,
+  AdminPaymentSettingsSchema,
+  AdminPricingRecalculateSchema,
+  CreateOrderSchema,
+  CreatePaymentSchema,
+  DismissAnnouncementSchema,
+  OtpActionSchema,
+  OtpBuySchema,
+  OtpPricesQuerySchema,
+  OtpStatusSchema,
+  PaymentListQuerySchema,
+  PaymentStatusQuerySchema,
+  PaymentWebhookPayloadSchema,
+  VerifyPaymentSchema,
+  parseSafeJson,
+  queryParamsToObject,
+  sanitizePublicError,
+  validateUploadedFileContent,
+  validateWithSchema,
+  verifyWebhookSignature,
+} from '../lib/validation';
+import {
+  getAuthorizedUserWallet,
+  listAdminAllOrders,
+  listAdminAllWallets,
+  listAuthorizedUserNotifications,
+  listAuthorizedUserOrders,
+  listAuthorizedUserTickets,
+  listAuthorizedUserTransactions,
+} from '../lib/authzEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -70,6 +111,9 @@ export interface Env {
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   SUPABASE_JWT_SECRET?: string;
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
+  FAMPAY_WEBHOOK_SECRET?: string;
 }
 
 const DEFAULT_PROJECT_ID = 'vault-panel-ca732';
@@ -347,6 +391,28 @@ async function firestoreRequest(
   });
 }
 
+async function parseWorkerJsonAndValidate<T>(
+  request: Request,
+  schema: import('zod').ZodType<T>
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  const rawText = await request.text().catch(() => '');
+  const parsed = parseSafeJson(rawText);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      response: jsonResponse({ status: 'error', error: parsed.error }, 400),
+    };
+  }
+  const checked = validateWithSchema(schema, parsed.data);
+  if (!checked.ok) {
+    return {
+      ok: false,
+      response: jsonResponse(checked.body, checked.statusCode),
+    };
+  }
+  return { ok: true, data: checked.data };
+}
+
 async function handleAuthVerify(request: Request, env: Env): Promise<Response> {
   const authHeader = request.headers.get('Authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -432,27 +498,12 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
     );
   }
 
-  const body = (await request.json().catch(() => null)) as {
-    serviceId?: string;
-    target?: string;
-    quantity?: number;
-    idempotencyKey?: string;
-  } | null;
-
-  if (!body || !body.serviceId || !body.target || !body.quantity || !body.idempotencyKey) {
-    return jsonResponse({ error: 'Missing required order fields' }, 400);
+  const validated = await parseWorkerJsonAndValidate(request, CreateOrderSchema);
+  if (!validated.ok) {
+    return validated.response;
   }
-
-  const target = String(body.target).trim();
-  const quantity = Number(body.quantity);
-  const idempotencyKey = String(body.idempotencyKey).trim();
-
-  if (target.length < 3 || target.length > 300) {
-    return jsonResponse({ error: 'Invalid target details' }, 400);
-  }
-  if (!Number.isInteger(quantity) || quantity <= 0) {
-    return jsonResponse({ error: 'Quantity must be a positive whole number' }, 400);
-  }
+  const { serviceId, target, quantity } = validated.data;
+  const idempotencyKey = validated.data.idempotencyKey || '';
 
   // Primary atomic wallet & order processing via Supabase PostgreSQL
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
@@ -471,7 +522,7 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
       {
         userId: verified.uid,
         userEmail: verified.email,
-        serviceId: String(body.serviceId),
+        serviceId,
         target,
         quantity,
         idempotencyKey,
@@ -541,7 +592,7 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
   }
 
   // 3. Fetch and verify Admin-approved & active service
-  const serviceRes = await firestoreRequest(projectId, saToken, `/services/${body.serviceId}`);
+  const serviceRes = await firestoreRequest(projectId, saToken, `/services/${serviceId}`);
   if (!serviceRes.ok) {
     return jsonResponse({ error: 'Selected service not found' }, 404);
   }
@@ -649,7 +700,7 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
       fields: {
         orderId: { stringValue: orderId },
         userId: { stringValue: verified.uid },
-        serviceId: { stringValue: body.serviceId },
+        serviceId: { stringValue: serviceId },
         serviceName: { stringValue: serviceName },
         category: { stringValue: category },
         target: { stringValue: target },
@@ -773,6 +824,11 @@ async function handleAdminVerify(request: Request, env: Env): Promise<Response> 
 }
 
 async function handleProviderProxy(request: Request, env: Env, action: string): Promise<Response> {
+  try {
+    await verifyAdminCaller(request, env);
+  } catch (err: any) {
+    return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
+  }
   const url = new URL(request.url);
   const body =
     action === 'add' ? ((await request.json().catch(() => null)) as any) : null;
@@ -843,13 +899,19 @@ async function handleProviderProxy(request: Request, env: Env, action: string): 
 
   const rawText = await upstreamRes.text();
   try {
-    const data = JSON.parse(rawText);
+    const data = JSON.parse(rawText) as Record<string, unknown>;
+    if (!upstreamRes.ok || (data && typeof data === 'object' && data.error)) {
+      const safeMsg = sanitizePublicError(
+        new Error(String(data?.error || 'Upstream provider error')),
+        'Upstream provider error'
+      );
+      return jsonResponse({ error: safeMsg }, upstreamRes.ok ? 200 : upstreamRes.status);
+    }
     return jsonResponse(data, upstreamRes.status);
   } catch {
     return jsonResponse(
       {
         error: `Upstream ${serverLabel} returned non-JSON response (HTTP ${upstreamRes.status})`,
-        detail: rawText.slice(0, 200),
       },
       upstreamRes.status >= 400 ? upstreamRes.status : 502
     );
@@ -862,10 +924,8 @@ async function handleAdminOrderDispatch(request: Request, env: Env): Promise<Res
   } catch (err: any) {
     return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
   }
-  const body = (await request.json().catch(() => null)) as { orderId?: string } | null;
-  if (!body?.orderId) {
-    return jsonResponse({ error: 'orderId is required' }, 400);
-  }
+  const validated = await parseWorkerJsonAndValidate(request, AdminOrderIdSchema);
+  if (!validated.ok) return validated.response;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
   if (!env.SUPABASE_URL || !supabaseKey) {
     return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
@@ -881,7 +941,7 @@ async function handleAdminOrderDispatch(request: Request, env: Env): Promise<Res
       provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
       provider3ApiKey: env.PROVIDER3_API_KEY || '',
     },
-    String(body.orderId)
+    validated.data.orderId
   );
   return jsonResponse(result.body, result.statusCode);
 }
@@ -892,10 +952,8 @@ async function handleAdminOrderSyncStatus(request: Request, env: Env): Promise<R
   } catch (err: any) {
     return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
   }
-  const body = (await request.json().catch(() => null)) as { orderId?: string } | null;
-  if (!body?.orderId) {
-    return jsonResponse({ error: 'orderId is required' }, 400);
-  }
+  const validated = await parseWorkerJsonAndValidate(request, AdminOrderIdSchema);
+  if (!validated.ok) return validated.response;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
   if (!env.SUPABASE_URL || !supabaseKey) {
     return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
@@ -911,7 +969,7 @@ async function handleAdminOrderSyncStatus(request: Request, env: Env): Promise<R
       provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
       provider3ApiKey: env.PROVIDER3_API_KEY || '',
     },
-    String(body.orderId)
+    validated.data.orderId
   );
   return jsonResponse(result.body, result.statusCode);
 }
@@ -922,7 +980,8 @@ async function handleAdminOrderSyncAll(request: Request, env: Env): Promise<Resp
   } catch (err: any) {
     return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
   }
-  const body = (await request.json().catch(() => ({}))) as { force?: boolean; limit?: number };
+  const validated = await parseWorkerJsonAndValidate(request, AdminOrderSyncAllSchema);
+  if (!validated.ok) return validated.response;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
   if (!env.SUPABASE_URL || !supabaseKey) {
     return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
@@ -938,7 +997,7 @@ async function handleAdminOrderSyncAll(request: Request, env: Env): Promise<Resp
       provider3ApiUrl: env.PROVIDER3_API_URL || 'https://smmvault.in/api/v2',
       provider3ApiKey: env.PROVIDER3_API_KEY || '',
     },
-    { force: Boolean(body?.force), limit: body?.limit }
+    { force: Boolean(validated.data.force), limit: validated.data.limit }
   );
   return jsonResponse(result.body, result.statusCode);
 }
@@ -976,7 +1035,8 @@ async function handleDismissAnnouncement(request: Request, env: Env): Promise<Re
   if (auth.errorResponse || !auth.user) {
     return auth.errorResponse!;
   }
-  const body = (await request.json().catch(() => ({}))) as { announcementId?: string };
+  const validated = await parseWorkerJsonAndValidate(request, DismissAnnouncementSchema);
+  if (!validated.ok) return validated.response;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
   if (!env.SUPABASE_URL || !supabaseKey) {
     return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
@@ -984,7 +1044,7 @@ async function handleDismissAnnouncement(request: Request, env: Env): Promise<Re
   const result = await dismissAnnouncementForUser(
     { supabaseUrl: env.SUPABASE_URL, supabaseKey },
     auth.user.uid,
-    String(body?.announcementId || '')
+    validated.data.announcementId
   );
   return jsonResponse(result.body, result.statusCode);
 }
@@ -1014,19 +1074,20 @@ async function handleAdminAnnouncements(
   }
 
   if (request.method === 'POST') {
-    const body = (await request.json().catch(() => null)) as SaveAnnouncementInput | null;
-    if (!body) {
-      return jsonResponse({ error: 'Invalid JSON payload' }, 400);
-    }
-    const result = await saveAnnouncementForAdmin(annEnv, body, callerEmail);
+    const validated = await parseWorkerJsonAndValidate(request, AdminAnnouncementSchema);
+    if (!validated.ok) return validated.response;
+    const result = await saveAnnouncementForAdmin(annEnv, validated.data as SaveAnnouncementInput, callerEmail);
     return jsonResponse(result.body, result.statusCode);
   }
 
   if (request.method === 'DELETE') {
     const queryId = url.searchParams.get('id');
-    const body = queryId ? null : ((await request.json().catch(() => null)) as { id?: string } | null);
-    const id = queryId || body?.id || '';
-    const result = await deleteAnnouncementForAdmin(annEnv, String(id));
+    const validated = queryId
+      ? validateWithSchema(AdminAnnouncementDeleteSchema, { id: queryId })
+      : await parseWorkerJsonAndValidate(request, AdminAnnouncementDeleteSchema);
+    if ('response' in validated) return validated.response;
+    if (!validated.ok) return jsonResponse(validated.body, validated.statusCode);
+    const result = await deleteAnnouncementForAdmin(annEnv, validated.data.id);
     return jsonResponse(result.body, result.statusCode);
   }
 
@@ -1061,11 +1122,7 @@ async function handleGetPricingConfig(_request: Request, env: Env): Promise<Resp
   });
 }
 
-async function handleCatalogSync(request: Request, env: Env): Promise<Response> {
-  if (!request.headers.get('X-Scheduled-Worker')) {
-    await verifyAdminCaller(request, env);
-  }
-
+async function executeCatalogSync(env: Env, targetProvider: string): Promise<Response> {
   const apiKey = env.PROVIDER_API_KEY;
   const api2Key = env.PROVIDER2_API_KEY;
   const api3Key = env.PROVIDER3_API_KEY;
@@ -1079,8 +1136,6 @@ async function handleCatalogSync(request: Request, env: Env): Promise<Response> 
     return jsonResponse({ error: 'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/ANON_KEY are required' }, 503);
   }
 
-  const url = new URL(request.url);
-  const targetProvider = url.searchParams.get('provider') || 'all';
   const result =
     targetProvider === 'notpanel'
       ? await syncFullNotPanelCatalog({
@@ -1110,6 +1165,17 @@ async function handleCatalogSync(request: Request, env: Env): Promise<Response> 
     ...result,
     message: `Synchronized ${result.totalSavedInDb} services across ${result.totalPlatformsDetected} platforms from upstream API servers.`,
   });
+}
+
+async function handleCatalogSync(request: Request, env: Env): Promise<Response> {
+  try {
+    await verifyAdminCaller(request, env);
+  } catch (err: any) {
+    return jsonResponse({ error: err?.message || 'Admin authorization required' }, 403);
+  }
+  const url = new URL(request.url);
+  const targetProvider = url.searchParams.get('provider') || 'all';
+  return executeCatalogSync(env, targetProvider);
 }
 
 async function handleCatalogDiagnostics(request: Request, env: Env): Promise<Response> {
@@ -1280,8 +1346,9 @@ async function handlePricingRecalculate(request: Request, env: Env): Promise<Res
   }
 
   const saToken = await getServiceAccountAccessToken(env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  const body = (await request.json().catch(() => ({}))) as { usdInrRate?: number };
-  let exchangeRate = Number(body.usdInrRate) || 0;
+  const validated = await parseWorkerJsonAndValidate(request, AdminPricingRecalculateSchema);
+  if (!validated.ok) return validated.response;
+  let exchangeRate = Number(validated.data.usdInrRate) || 0;
 
   if (exchangeRate <= 0) {
     const pRes = await firestoreRequest(projectId, saToken, '/settings/pricing');
@@ -1453,8 +1520,9 @@ async function handleOtpRoutes(
       return jsonResponse(res.body, res.statusCode);
     }
     if (pathname === '/api/otp/prices' && request.method === 'GET') {
-      const serviceCode = url.searchParams.get('service') || '';
-      const res = await getOtpPricesForUserService(otpEnv, serviceCode);
+      const q = validateWithSchema(OtpPricesQuerySchema, queryParamsToObject(url.searchParams));
+      if (!q.ok) return jsonResponse(q.body, q.statusCode);
+      const res = await getOtpPricesForUserService(otpEnv, q.data.service || '');
       return jsonResponse(res.body, res.statusCode);
     }
     if (pathname === '/api/otp/orders' && request.method === 'GET') {
@@ -1462,47 +1530,40 @@ async function handleOtpRoutes(
       return jsonResponse(res.body, res.statusCode);
     }
     if (pathname === '/api/otp/buy' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as {
-        serviceCode?: string;
-        countryCode?: string;
-      };
+      const validated = await parseWorkerJsonAndValidate(request, OtpBuySchema);
+      if (!validated.ok) return validated.response;
       const res = await buyOtpNumber(otpEnv, {
         userId: verified.uid,
         userEmail: verified.email,
-        serviceCode: String(body.serviceCode || ''),
-        countryCode: String(body.countryCode || '22'),
+        serviceCode: validated.data.serviceCode,
+        countryCode: validated.data.countryCode,
       });
       return jsonResponse(res.body, res.statusCode);
     }
     if (pathname === '/api/otp/status' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { orderId?: string };
+      const validated = await parseWorkerJsonAndValidate(request, OtpStatusSchema);
+      if (!validated.ok) return validated.response;
       const res = await checkOtpOrderStatus(
         otpEnv,
         verified.uid,
-        String(body.orderId || '')
+        validated.data.orderId
       );
       return jsonResponse(res.body, res.statusCode);
     }
     if (pathname === '/api/otp/action' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as {
-        orderId?: string;
-        action?: 'cancel' | 'finish' | 'retry';
-      };
-      const act = body.action;
-      if (!act || !['cancel', 'finish', 'retry'].includes(act)) {
-        return jsonResponse({ error: 'Invalid OTP action' }, 400);
-      }
+      const validated = await parseWorkerJsonAndValidate(request, OtpActionSchema);
+      if (!validated.ok) return validated.response;
       const res = await performOtpOrderAction(
         otpEnv,
         verified.uid,
-        String(body.orderId || ''),
-        act
+        validated.data.orderId,
+        validated.data.action
       );
       return jsonResponse(res.body, res.statusCode);
     }
     return jsonResponse({ error: 'OTP route not found' }, 404);
   } catch (err: any) {
-    return jsonResponse({ error: err?.message || 'APPs OTP request failed' }, 500);
+    return jsonResponse({ error: sanitizePublicError(err, 'APPs OTP request failed') }, 500);
   }
 }
 
@@ -1547,6 +1608,29 @@ async function handlePaymentsRoute(
     return jsonResponse({ status: 'success', data: settings });
   }
 
+  if (pathname === '/api/payments/webhook' && request.method === 'POST') {
+    const rawBody = await request.text().catch(() => '');
+    const sigCheck = await verifyWebhookSignature({
+      rawBody,
+      signatureHeader:
+        request.headers.get('x-fampay-signature') || request.headers.get('x-webhook-signature'),
+      secret: env.FAMPAY_WEBHOOK_SECRET || env.FAMPAY_API_KEY,
+      timestampHeader: request.headers.get('x-webhook-timestamp'),
+    });
+    if (!sigCheck.ok) {
+      return jsonResponse({ status: 'error', error: sigCheck.error }, 401);
+    }
+    const parsedJson = parseSafeJson(rawBody);
+    if (!parsedJson.ok) {
+      return jsonResponse({ status: 'error', error: parsedJson.error }, 400);
+    }
+    const checked = validateWithSchema(PaymentWebhookPayloadSchema, parsedJson.data);
+    if (!checked.ok) {
+      return jsonResponse(checked.body, checked.statusCode);
+    }
+    return jsonResponse({ status: 'success', received: true });
+  }
+
   const auth = await authenticateWorkerUser(request, env);
   if (auth.errorResponse || !auth.user) {
     return auth.errorResponse!;
@@ -1554,63 +1638,67 @@ async function handlePaymentsRoute(
   const verified = auth.user;
 
   if (pathname === '/api/payments/settings' && request.method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
-      addFundsEnabled?: boolean;
-      minDepositAmount?: number;
-      maxDepositAmount?: number;
-    };
-    const saved = await savePaymentSettings(famEnv, body);
+    try {
+      await verifyAdminCaller(request, env);
+    } catch (err: any) {
+      return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+    }
+    const validated = await parseWorkerJsonAndValidate(request, AdminPaymentSettingsSchema);
+    if (!validated.ok) return validated.response;
+    const saved = await savePaymentSettings(famEnv, validated.data);
     return jsonResponse({ status: 'success', data: saved });
   }
 
   if (pathname === '/api/payments/list' && request.method === 'GET') {
-    const scope = url.searchParams.get('scope');
+    const q = validateWithSchema(PaymentListQuerySchema, queryParamsToObject(url.searchParams));
+    if (!q.ok) return jsonResponse(q.body, q.statusCode);
+    if (q.data.scope === 'all') {
+      try {
+        await verifyAdminCaller(request, env);
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+    }
     const allRecords = await getPaymentLedger(famEnv);
     const records =
-      scope === 'all' ? allRecords : allRecords.filter((p) => p.userId === verified.uid);
+      q.data.scope === 'all' ? allRecords : allRecords.filter((p) => p.userId === verified.uid);
     return jsonResponse({ status: 'success', data: records });
   }
 
   if (pathname === '/api/payments/create' && request.method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
-      amount?: number;
-      mode?: 'qr' | 'invoice';
-      customerName?: string;
-    };
+    const validated = await parseWorkerJsonAndValidate(request, CreatePaymentSchema);
+    if (!validated.ok) return validated.response;
     const result = await createFamPayDeposit(famEnv, {
       userId: verified.uid,
       userEmail: verified.email,
-      amount: Number(body.amount),
-      mode: body.mode,
-      customerName: body.customerName || verified.name,
+      amount: validated.data.amount,
+      mode: validated.data.mode,
+      customerName: validated.data.customerName || verified.name,
     });
     return jsonResponse(result.body, result.statusCode);
   }
 
   if (pathname === '/api/payments/verify' && request.method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as {
-      utr?: string;
-      transactionId?: string;
-      invoiceId?: string;
-    };
+    const validated = await parseWorkerJsonAndValidate(request, VerifyPaymentSchema);
+    if (!validated.ok) return validated.response;
     const result = await verifyFamPayDeposit(famEnv, {
       userId: verified.uid,
       userEmail: verified.email,
-      utr: body.utr,
-      transactionId: body.transactionId,
-      invoiceId: body.invoiceId,
+      utr: validated.data.utr,
+      transactionId: validated.data.transactionId,
+      invoiceId: validated.data.invoiceId,
     });
     return jsonResponse(result.body, result.statusCode);
   }
 
   if (pathname === '/api/payments/status' && request.method === 'GET') {
-    const transactionId = url.searchParams.get('transactionId') || undefined;
-    const invoiceId = url.searchParams.get('invoiceId') || undefined;
+    const q = validateWithSchema(PaymentStatusQuerySchema, queryParamsToObject(url.searchParams));
+    if (!q.ok) return jsonResponse(q.body, q.statusCode);
     const result = await verifyFamPayDeposit(famEnv, {
       userId: verified.uid,
       userEmail: verified.email,
-      transactionId,
-      invoiceId,
+      transactionId: q.data.transactionId,
+      invoiceId: q.data.invoiceId,
     });
     return jsonResponse(result.body, result.statusCode);
   }
@@ -1618,27 +1706,192 @@ async function handlePaymentsRoute(
   return jsonResponse({ status: 'error', error: 'Payment route not found' }, 404);
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
+function attachWorkerRateLimitHeaders(
+  response: Response,
+  rlResult: RateLimitCheckResult | null
+): Response {
+  if (!rlResult) return response;
+  const headers = new Headers(response.headers);
+  const rlHeaders = buildRateLimitHeaders(rlResult);
+  for (const [k, v] of Object.entries(rlHeaders)) {
+    headers.set(k, v);
+  }
+  headers.set(
+    'access-control-expose-headers',
+    'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, RateLimit-Policy, Retry-After'
+  );
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
-    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
-      return new Response(null, {
-        status: 204,
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-          'access-control-allow-headers': 'Content-Type, Authorization',
-        },
-      });
-    }
-
+async function routeWorkerApi(
+  request: Request,
+  env: Env,
+  url: URL
+): Promise<Response> {
     if (url.pathname.startsWith('/api/payments/')) {
       return handlePaymentsRoute(request, env, url.pathname, url);
     }
 
     if (url.pathname.startsWith('/api/otp/') || url.pathname.startsWith('/api/admin/otp/')) {
       return handleOtpRoutes(request, env, url.pathname, url);
+    }
+
+    if (url.pathname === '/api/uploads' && request.method === 'POST') {
+      const auth = await authenticateWorkerUser(request, env);
+      if (auth.errorResponse || !auth.user) {
+        return auth.errorResponse!;
+      }
+      const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+      if (!env.SUPABASE_URL || !supabaseKey) {
+        return jsonResponse({ status: 'error', error: 'Storage service unavailable' }, 503);
+      }
+      const formData = await request.formData().catch(() => null);
+      const fileEntry = formData?.get('file');
+      if (!fileEntry || typeof fileEntry === 'string') {
+        return jsonResponse({ status: 'error', error: 'Missing file in form data' }, 400);
+      }
+      const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+      const folderField = String(formData?.get('folder') || 'uploads');
+      const checked = validateUploadedFileContent({
+        bytes,
+        fileName: fileEntry.name || 'upload',
+        declaredMimeType: fileEntry.type || undefined,
+        folder: folderField,
+      });
+      if (!checked.ok) {
+        return jsonResponse({ status: 'error', error: checked.error }, 400);
+      }
+      const objectPath = `${checked.safeFolder}/${auth.user.uid}/${crypto.randomUUID()}_${checked.safeFileName}`;
+      const baseSupa = env.SUPABASE_URL.replace(/\/+$/, '');
+      const uploadRes = await fetch(
+        `${baseSupa}/storage/v1/object/vault-assets/${objectPath}`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`,
+            'Content-Type': checked.detectedMime,
+            'x-upsert': 'false',
+          },
+          body: bytes,
+        }
+      );
+      if (!uploadRes.ok) {
+        return jsonResponse({ status: 'error', error: 'Failed to store uploaded file' }, 502);
+      }
+      return jsonResponse({
+        status: 'success',
+        url: `${baseSupa}/storage/v1/object/public/vault-assets/${objectPath}`,
+        path: objectPath,
+        fileName: checked.safeFileName,
+        fileSize: bytes.byteLength,
+        mimeType: checked.detectedMime,
+      });
+    }
+
+    if (url.pathname === '/api/uploads/signed-url' && request.method === 'POST') {
+      const auth = await authenticateWorkerUser(request, env);
+      if (auth.errorResponse || !auth.user) return auth.errorResponse!;
+      let isAdmin = false;
+      try {
+        await verifyAdminCaller(request, env);
+        isAdmin = true;
+      } catch {
+        isAdmin = false;
+      }
+      const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+      if (!env.SUPABASE_URL || !supabaseKey) {
+        return jsonResponse({ status: 'error', error: 'Storage service unavailable' }, 503);
+      }
+      const rawText = await request.text().catch(() => '');
+      const parsed = parseSafeJson(rawText);
+      if (!parsed.ok) return jsonResponse({ status: 'error', error: parsed.error }, 400);
+      const objectPath = String((parsed.data as Record<string, unknown>)?.path || '').trim().replace(/^\/+/, '');
+      if (!objectPath || objectPath.includes('..') || objectPath.length > 260) {
+        return jsonResponse({ status: 'error', error: 'Invalid file path' }, 400);
+      }
+      if (!isAdmin && !objectPath.includes(`/${auth.user.uid}/`)) {
+        return jsonResponse({ status: 'error', error: 'Forbidden: cannot access another user file' }, 403);
+      }
+      const baseSupa = env.SUPABASE_URL.replace(/\/+$/, '');
+      const signRes = await fetch(`${baseSupa}/storage/v1/object/sign/vault-assets/${objectPath}`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ expiresIn: 300 }),
+      });
+      if (!signRes.ok) {
+        return jsonResponse({ status: 'error', error: 'Failed to generate signed URL' }, 502);
+      }
+      const signData = (await signRes.json()) as { signedURL?: string };
+      const signedPath = signData?.signedURL || '';
+      return jsonResponse({
+        status: 'success',
+        signedUrl: signedPath.startsWith('http') ? signedPath : `${baseSupa}/storage/v1${signedPath}`,
+        expiresIn: 300,
+      });
+    }
+
+    if (url.pathname.startsWith('/api/me/') && request.method === 'GET') {
+      const auth = await authenticateWorkerUser(request, env);
+      if (auth.errorResponse || !auth.user) return auth.errorResponse!;
+      const verified = auth.user;
+      let isAdmin = false;
+      try {
+        await verifyAdminCaller(request, env);
+        isAdmin = true;
+      } catch {
+        isAdmin = false;
+      }
+      const authzEnv = {
+        supabaseUrl: env.SUPABASE_URL,
+        supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+      };
+      if (url.pathname === '/api/me/wallet') {
+        const r = await getAuthorizedUserWallet(authzEnv, verified.uid);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/orders') {
+        const r = await listAuthorizedUserOrders(authzEnv, verified.uid);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/transactions') {
+        const r = await listAuthorizedUserTransactions(authzEnv, verified.uid);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/tickets') {
+        const r = await listAuthorizedUserTickets(authzEnv, verified.uid, isAdmin);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/notifications') {
+        const r = await listAuthorizedUserNotifications(authzEnv, verified.uid, isAdmin);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      return jsonResponse({ status: 'error', error: 'User data route not found' }, 404);
+    }
+
+    if ((url.pathname === '/api/admin/data/orders' || url.pathname === '/api/admin/data/wallets') && request.method === 'GET') {
+      try {
+        await verifyAdminCaller(request, env);
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      const authzEnv = {
+        supabaseUrl: env.SUPABASE_URL,
+        supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+      };
+      const r =
+        url.pathname === '/api/admin/data/orders'
+          ? await listAdminAllOrders(authzEnv, true)
+          : await listAdminAllWallets(authzEnv, true);
+      return jsonResponse(r.body, r.statusCode);
     }
 
     if (url.pathname === '/api/health') {
@@ -1726,6 +1979,116 @@ export default {
       return handleProviderProxy(request, env, 'status');
     }
 
+    return jsonResponse({ error: 'API route not found' }, 404);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+          'access-control-allow-headers': 'Content-Type, Authorization',
+          'access-control-expose-headers':
+            'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, RateLimit-Policy, Retry-After',
+        },
+      });
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      const store = resolveRateLimitStore({
+        nodeEnv: 'production',
+        isCloudflare: true,
+        upstashRedisRestUrl: env.UPSTASH_REDIS_REST_URL,
+        upstashRedisRestToken: env.UPSTASH_REDIS_REST_TOKEN,
+        supabaseUrl: env.SUPABASE_URL,
+        supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+      });
+      const limiter = new RateLimiter(store);
+      const clientIp = extractClientIp({ headers: request.headers, isCloudflare: true });
+      const authHeader = request.headers.get('authorization') || '';
+      const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+      let rlResult: RateLimitCheckResult;
+      if (bearerToken) {
+        rlResult = await limiter.checkPreAuth({
+          pathname: url.pathname,
+          method: request.method,
+          clientIp,
+        });
+        if (!rlResult.allowed) {
+          return attachWorkerRateLimitHeaders(
+            jsonResponse(
+              {
+                status: 'error',
+                error: 'Too many requests. Please try again later.',
+                retryAfter: rlResult.retryAfterSeconds,
+              },
+              429
+            ),
+            rlResult
+          );
+        }
+
+        try {
+          const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+          const verified = await verifyFirebaseIdToken(bearerToken, projectId);
+          const isAdmin =
+            (verified.email && verified.email.toLowerCase() === 'vinayaksharmaji43@gmail.com') ||
+            url.pathname.startsWith('/api/admin/');
+          rlResult = await limiter.checkAuthorized({
+            pathname: url.pathname,
+            method: request.method,
+            clientIp,
+            tier: isAdmin ? 'admin' : 'user',
+            uid: verified.uid,
+          });
+          if (!rlResult.allowed) {
+            return attachWorkerRateLimitHeaders(
+              jsonResponse(
+                {
+                  status: 'error',
+                  error: 'Too many requests. Please try again later.',
+                  retryAfter: rlResult.retryAfterSeconds,
+                },
+                429
+              ),
+              rlResult
+            );
+          }
+        } catch {
+          // Invalid/expired token: let the downstream route handler return 401/403
+        }
+      } else {
+        rlResult = await limiter.checkAuthorized({
+          pathname: url.pathname,
+          method: request.method,
+          clientIp,
+          tier: 'anon',
+        });
+        if (!rlResult.allowed) {
+          return attachWorkerRateLimitHeaders(
+            jsonResponse(
+              {
+                status: 'error',
+                error: 'Too many requests. Please try again later.',
+                retryAfter: rlResult.retryAfterSeconds,
+              },
+              429
+            ),
+            rlResult
+          );
+        }
+      }
+
+      const apiResponse = await routeWorkerApi(request, env, url);
+      return attachWorkerRateLimitHeaders(apiResponse, rlResult);
+    }
+
     // Pass all other traffic to static assets handler (SPA routing)
     return env.ASSETS.fetch(request);
   },
@@ -1735,12 +2098,8 @@ export default {
    */
   async scheduled(_controller: any, env: Env, ctx: any): Promise<void> {
     try {
-      const mockReq = new Request('https://edge.internal/api/catalog/sync', {
-        method: 'POST',
-        headers: { 'X-Scheduled-Worker': 'true' },
-      });
       if ((env.PROVIDER_API_KEY || env.PROVIDER2_API_KEY || env.PROVIDER3_API_KEY) && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)) {
-        ctx.waitUntil(handleCatalogSync(mockReq, env).catch((err) => console.error('[Cron] Catalog sync error:', err)));
+        ctx.waitUntil(executeCatalogSync(env, 'all').catch((err) => console.error('[Cron] Catalog sync error:', err)));
         ctx.waitUntil(
           syncAllDispatchedOrdersStatus({
             supabaseUrl: env.SUPABASE_URL,
@@ -1753,8 +2112,6 @@ export default {
             provider3ApiKey: env.PROVIDER3_API_KEY || '',
           }).catch((err) => console.error('[Cron] Order status sync error:', err))
         );
-      } else if (env.FIREBASE_SERVICE_ACCOUNT_JSON && env.PROVIDER_API_KEY) {
-        ctx.waitUntil(handlePricingSync(mockReq, env).catch((err) => console.error('[Cron] Rate sync error:', err)));
       }
     } catch (err) {
       console.error('[Worker Cron] Scheduled event failure:', err);

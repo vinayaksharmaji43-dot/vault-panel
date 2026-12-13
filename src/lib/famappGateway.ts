@@ -235,7 +235,7 @@ export async function getSupabaseWallet(
   };
 }
 
-async function creditSupabaseWallet(
+export async function creditSupabaseWallet(
   env: FamPayEnv,
   params: {
     userId: string;
@@ -245,39 +245,124 @@ async function creditSupabaseWallet(
     description: string;
   }
 ): Promise<SupabaseWalletRow> {
-  const current = await getSupabaseWallet(env, params.userId);
   const nowIso = new Date().toISOString();
-  const nextWallet: SupabaseWalletRow = {
-    user_id: params.userId,
-    available_balance: round2(current.available_balance + params.amount),
-    total_deposits: round2(current.total_deposits + params.amount),
-    total_spending: round2(current.total_spending),
-    currency: 'INR',
-    updated_at: nowIso,
-  };
+  const txDescription = `${params.description} • Credited: ₹${round2(params.amount).toFixed(2)}`;
 
-  const walletRes = await supabaseRest(env, 'wallets?on_conflict=user_id', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-    body: JSON.stringify([nextWallet]),
-  });
-
-  if (!walletRes.ok) {
-    const errText = await walletRes.text();
-    throw new Error(`Failed updating wallet balance: ${errText}`);
+  // 1. Atomic idempotency claim on transactions row (prevents concurrent double-credit)
+  const claimPatchRes = await supabaseRest(
+    env,
+    `transactions?id=eq.${encodeURIComponent(params.transactionId)}&status=eq.Pending`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        status: 'Completed',
+        description: txDescription,
+      }),
+    }
+  );
+  if (!claimPatchRes.ok) {
+    const errText = await claimPatchRes.text();
+    throw new Error(`Failed claiming deposit transaction: ${errText}`);
+  }
+  const claimedRows = (await claimPatchRes.json()) as Array<{ id?: string }>;
+  if (!Array.isArray(claimedRows) || claimedRows.length === 0) {
+    // Check if already Completed by a concurrent request
+    const existingRes = await supabaseRest(
+      env,
+      `transactions?id=eq.${encodeURIComponent(params.transactionId)}&select=id,status`,
+      { method: 'GET' }
+    );
+    const existingRows = existingRes.ok
+      ? ((await existingRes.json()) as Array<{ id?: string; status?: string }>)
+      : [];
+    if (existingRows.length > 0 && existingRows[0]?.status === 'Completed') {
+      return getSupabaseWallet(env, params.userId);
+    }
+    // No prior Pending row existed (e.g. direct UTR verify): insert atomically with ignore-duplicates
+    const insertClaimRes = await supabaseRest(env, 'transactions', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+      body: JSON.stringify([
+        {
+          id: params.transactionId,
+          user_id: params.userId,
+          type: 'deposit',
+          amount: round2(params.amount),
+          status: 'Completed',
+          description: txDescription,
+          order_id: params.transactionId,
+          created_at: nowIso,
+        },
+      ]),
+    });
+    if (!insertClaimRes.ok) {
+      const errText = await insertClaimRes.text();
+      throw new Error(`Failed inserting deposit claim: ${errText}`);
+    }
+    const insertedRows = (await insertClaimRes.json()) as Array<{ id?: string }>;
+    if (!Array.isArray(insertedRows) || insertedRows.length === 0) {
+      return getSupabaseWallet(env, params.userId);
+    }
   }
 
-  await upsertSupabaseTransaction(env, {
-    id: params.transactionId,
-    userId: params.userId,
-    amount: params.amount,
-    status: 'Completed',
-    description: `${params.description} • Updated Balance: ₹${nextWallet.available_balance.toFixed(2)}`,
-    orderId: params.transactionId,
-    createdAt: nowIso,
-  });
+  // 2. Optimistic-locked wallet credit (retries if concurrent order/deposit modified balance)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const current = await getSupabaseWallet(env, params.userId);
+    const nextBalance = round2(current.available_balance + params.amount);
+    const nextDeposits = round2(current.total_deposits + params.amount);
 
-  return nextWallet;
+    const checkWalletRes = await supabaseRest(
+      env,
+      `wallets?user_id=eq.${encodeURIComponent(params.userId)}&select=user_id`,
+      { method: 'GET' }
+    );
+    const walletExists =
+      checkWalletRes.ok &&
+      ((await checkWalletRes.json()) as Array<{ user_id?: string }>).length > 0;
+
+    if (!walletExists) {
+      const createRes = await supabaseRest(env, 'wallets', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: JSON.stringify([
+          {
+            user_id: params.userId,
+            available_balance: nextBalance,
+            total_deposits: nextDeposits,
+            total_spending: round2(current.total_spending),
+            currency: 'INR',
+            updated_at: nowIso,
+          },
+        ]),
+      });
+      if (createRes.ok) {
+        const created = (await createRes.json()) as SupabaseWalletRow[];
+        if (created.length > 0) return created[0];
+      }
+      continue;
+    }
+
+    const patchWalletRes = await supabaseRest(
+      env,
+      `wallets?user_id=eq.${encodeURIComponent(params.userId)}&available_balance=eq.${current.available_balance}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          available_balance: nextBalance,
+          total_deposits: nextDeposits,
+          updated_at: nowIso,
+        }),
+      }
+    );
+    if (patchWalletRes.ok) {
+      const updated = (await patchWalletRes.json()) as SupabaseWalletRow[];
+      if (updated.length > 0) return updated[0];
+    }
+  }
+
+  throw new Error('Wallet balance update conflict after retries');
 }
 
 async function upsertSupabaseTransaction(

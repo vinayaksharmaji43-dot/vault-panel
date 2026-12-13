@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { auth } from './firebase';
 
 // Environment variables or defaults for Supabase
 const supabaseUrl =
@@ -187,7 +188,45 @@ export async function uploadFileToSupabase(
 
     onProgress?.(50);
 
-    // 6. Direct Supabase Storage Upload with timeout
+    // 5.5 Try server-validated upload endpoint (/api/uploads) for magic-byte verification
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (idToken) {
+      const formData = new FormData();
+      formData.append('file', uploadPayload, file.name);
+      formData.append('folder', folder);
+
+      const apiRes = await fetch('/api/uploads', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+        body: formData,
+      }).catch(() => null);
+
+      if (apiRes) {
+        const ct = apiRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const payload = (await apiRes.json()) as {
+            status?: string;
+            error?: string;
+            url?: string;
+            path?: string;
+          };
+          if (!apiRes.ok || !payload.url || !payload.path) {
+            throw new Error(payload.error || 'Server rejected uploaded file.');
+          }
+          const result: UploadResult = {
+            url: payload.url,
+            path: payload.path,
+            fileName: file.name,
+            fileSize: file.size,
+          };
+          uploadCache.set(cacheKey, { url: result.url, path: result.path });
+          onProgress?.(100);
+          return result;
+        }
+      }
+    }
+
+    // 6. Direct Supabase Storage Upload fallback (static hosting without API server)
     const uploadAction = async () => {
       const { data, error } = await supabase.storage
         .from(bucket)

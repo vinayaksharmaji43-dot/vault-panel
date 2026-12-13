@@ -11,6 +11,15 @@ lerna-debug.log*
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
+# Private keys & service accounts
+*.pem
+*.key
+*service-account*.json
+*serviceAccount*.json
 
 # Build & Dependencies
 node_modules

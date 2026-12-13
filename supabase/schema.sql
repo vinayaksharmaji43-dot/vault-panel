@@ -111,57 +111,64 @@ ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wallets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
 
--- API Providers policies (Allow select, insert, update, delete with anon/authenticated key)
+-- API Providers policies (Server/service_role only)
 DROP POLICY IF EXISTS "Allow all for api_providers" ON public.api_providers;
-CREATE POLICY "Allow all for api_providers" ON public.api_providers
+DROP POLICY IF EXISTS "Service role full access on api_providers" ON public.api_providers;
+CREATE POLICY "Service role full access on api_providers" ON public.api_providers
     FOR ALL
-    TO anon, authenticated
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
--- Services policies (Public read active/approved, full access for management)
+-- Services policies (Public read active & approved only; server/service_role writes)
 DROP POLICY IF EXISTS "Allow read services" ON public.services;
-CREATE POLICY "Allow read services" ON public.services
+DROP POLICY IF EXISTS "Allow read active approved services" ON public.services;
+CREATE POLICY "Allow read active approved services" ON public.services
     FOR SELECT
     TO anon, authenticated
-    USING (true);
+    USING (active = true AND approved = true);
 
 DROP POLICY IF EXISTS "Allow write services" ON public.services;
-CREATE POLICY "Allow write services" ON public.services
+DROP POLICY IF EXISTS "Service role full access on services" ON public.services;
+CREATE POLICY "Service role full access on services" ON public.services
     FOR ALL
-    TO anon, authenticated
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
--- Admin Settings policies
+-- Admin Settings policies (Server/service_role only)
 DROP POLICY IF EXISTS "Allow all for admin_settings" ON public.admin_settings;
-CREATE POLICY "Allow all for admin_settings" ON public.admin_settings
+DROP POLICY IF EXISTS "Service role full access on admin_settings" ON public.admin_settings;
+CREATE POLICY "Service role full access on admin_settings" ON public.admin_settings
     FOR ALL
-    TO anon, authenticated
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
--- Orders policies
+-- Orders policies (Server/service_role only; accessed via authenticated /api/me/orders or /api/admin/*)
 DROP POLICY IF EXISTS "Allow all for orders" ON public.orders;
-CREATE POLICY "Allow all for orders" ON public.orders
+DROP POLICY IF EXISTS "Service role full access on orders" ON public.orders;
+CREATE POLICY "Service role full access on orders" ON public.orders
     FOR ALL
-    TO anon, authenticated
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
--- Wallets policies
+-- Wallets policies (Server/service_role only; accessed via authenticated /api/me/wallet or /api/admin/*)
 DROP POLICY IF EXISTS "Allow all for wallets" ON public.wallets;
-CREATE POLICY "Allow all for wallets" ON public.wallets
+DROP POLICY IF EXISTS "Service role full access on wallets" ON public.wallets;
+CREATE POLICY "Service role full access on wallets" ON public.wallets
     FOR ALL
-    TO anon, authenticated
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
--- Transactions policies
+-- Transactions policies (Server/service_role only; accessed via authenticated /api/me/transactions)
 DROP POLICY IF EXISTS "Allow all for transactions" ON public.transactions;
-CREATE POLICY "Allow all for transactions" ON public.transactions
+DROP POLICY IF EXISTS "Service role full access on transactions" ON public.transactions;
+CREATE POLICY "Service role full access on transactions" ON public.transactions
     FOR ALL
-    TO anon, authenticated
+    TO service_role
     USING (true)
     WITH CHECK (true);
 
@@ -173,11 +180,6 @@ VALUES ('vault-assets', 'vault-assets', true)
 ON CONFLICT (id) DO NOTHING;
 
 DROP POLICY IF EXISTS "Allow public uploads on vault-assets" ON storage.objects;
-CREATE POLICY "Allow public uploads on vault-assets" ON storage.objects
-    FOR INSERT
-    TO anon, authenticated
-    WITH CHECK (bucket_id = 'vault-assets');
-
 DROP POLICY IF EXISTS "Allow public read on vault-assets" ON storage.objects;
 CREATE POLICY "Allow public read on vault-assets" ON storage.objects
     FOR SELECT
@@ -185,14 +187,78 @@ CREATE POLICY "Allow public read on vault-assets" ON storage.objects
     USING (bucket_id = 'vault-assets');
 
 DROP POLICY IF EXISTS "Allow public update on vault-assets" ON storage.objects;
-CREATE POLICY "Allow public update on vault-assets" ON storage.objects
-    FOR UPDATE
-    TO anon, authenticated
+DROP POLICY IF EXISTS "Allow public delete on vault-assets" ON storage.objects;
+DROP POLICY IF EXISTS "Service role manage vault-assets" ON storage.objects;
+CREATE POLICY "Service role manage vault-assets" ON storage.objects
+    FOR ALL
+    TO service_role
     USING (bucket_id = 'vault-assets')
     WITH CHECK (bucket_id = 'vault-assets');
 
-DROP POLICY IF EXISTS "Allow public delete on vault-assets" ON storage.objects;
-CREATE POLICY "Allow public delete on vault-assets" ON storage.objects
-    FOR DELETE
-    TO anon, authenticated
-    USING (bucket_id = 'vault-assets');
+-- ==============================================================================
+-- 9. ATOMIC DISTRIBUTED RATE LIMITING (SHARED PRODUCTION STORE)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.rate_limit_buckets (
+    bucket_key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 1,
+    reset_at_epoch BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limit_buckets_reset
+    ON public.rate_limit_buckets (reset_at_epoch);
+
+ALTER TABLE public.rate_limit_buckets ENABLE ROW LEVEL SECURITY;
+
+-- Restrict direct table access; only the atomic RPC and service_role touch buckets
+DROP POLICY IF EXISTS "Service role full access on rate_limit_buckets" ON public.rate_limit_buckets;
+CREATE POLICY "Service role full access on rate_limit_buckets" ON public.rate_limit_buckets
+    FOR ALL
+    TO service_role
+    USING (true)
+    WITH CHECK (true);
+
+CREATE OR REPLACE FUNCTION public.check_rate_limit(
+    p_key TEXT,
+    p_limit INTEGER,
+    p_window_seconds INTEGER
+)
+RETURNS TABLE (
+    current_count INTEGER,
+    reset_at_epoch BIGINT
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_now_epoch BIGINT;
+    v_window_start BIGINT;
+    v_reset_epoch BIGINT;
+    v_bucket_key TEXT;
+    v_count INTEGER;
+BEGIN
+    v_now_epoch := floor(extract(epoch FROM clock_timestamp()))::BIGINT;
+    v_window_start := (v_now_epoch / GREATEST(1, p_window_seconds)) * GREATEST(1, p_window_seconds);
+    v_reset_epoch := v_window_start + GREATEST(1, p_window_seconds);
+    v_bucket_key := p_key || ':' || v_window_start::TEXT;
+
+    INSERT INTO public.rate_limit_buckets (bucket_key, count, reset_at_epoch, updated_at)
+    VALUES (v_bucket_key, 1, v_reset_epoch, now())
+    ON CONFLICT (bucket_key) DO UPDATE
+        SET count = public.rate_limit_buckets.count + 1,
+            updated_at = now()
+    RETURNING public.rate_limit_buckets.count INTO v_count;
+
+    -- Probabilistic cleanup of expired windows to keep table compact
+    IF random() < 0.02 THEN
+        DELETE FROM public.rate_limit_buckets
+        WHERE public.rate_limit_buckets.reset_at_epoch < (v_now_epoch - 60);
+    END IF;
+
+    RETURN QUERY SELECT v_count, v_reset_epoch;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) TO service_role;
