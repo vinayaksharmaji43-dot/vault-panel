@@ -288,27 +288,61 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
     currency: 'INR',
   };
 
-  // Query Supabase PostgreSQL first (authoritative, persistent, fast)
+  // Query server-mediated /api/me/* endpoints first (required when RLS is locked to service_role)
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  let sbW: any = null;
+  let sbTxRows: any[] = [];
+  let sbOrderRows: any[] = [];
+
+  if (idToken) {
+    const base = getApiBase();
+    const authHeaders = { Authorization: `Bearer ${idToken}` };
+    const [wRes, txRes, ordRes] = await Promise.all([
+      fetch(`${base}/api/me/wallet`, { headers: authHeaders }).catch(() => null),
+      fetch(`${base}/api/me/transactions`, { headers: authHeaders }).catch(() => null),
+      fetch(`${base}/api/me/orders`, { headers: authHeaders }).catch(() => null),
+    ]);
+    if (wRes?.ok) {
+      const j = await wRes.json().catch(() => null);
+      sbW = j?.data || null;
+    }
+    if (txRes?.ok) {
+      const j = await txRes.json().catch(() => null);
+      sbTxRows = Array.isArray(j?.data) ? j.data : [];
+    }
+    if (ordRes?.ok) {
+      const j = await ordRes.json().catch(() => null);
+      sbOrderRows = Array.isArray(j?.data) ? j.data : [];
+    }
+  }
+
+  // Fallback to direct Supabase REST only if API endpoints were unavailable
   const [sbWalletRes, sbTxRes, sbOrdersRes, sbLedgerRes, sbOtpOrdersRes] = await Promise.all([
-    Promise.resolve(
-      supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
-    ).catch(() => ({ data: null })),
-    Promise.resolve(
-      supabase
-        .from('transactions')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(100)
-    ).catch(() => ({ data: null })),
-    Promise.resolve(
-      supabase
-        .from('orders')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(100)
-    ).catch(() => ({ data: null })),
+    sbW
+      ? Promise.resolve({ data: sbW })
+      : Promise.resolve(
+          supabase.from('wallets').select('*').eq('user_id', userId).maybeSingle()
+        ).catch(() => ({ data: null })),
+    sbTxRows.length > 0
+      ? Promise.resolve({ data: sbTxRows })
+      : Promise.resolve(
+          supabase
+            .from('transactions')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .limit(100)
+        ).catch(() => ({ data: null })),
+    sbOrderRows.length > 0
+      ? Promise.resolve({ data: sbOrderRows })
+      : Promise.resolve(
+          supabase
+            .from('orders')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .limit(100)
+        ).catch(() => ({ data: null })),
     Promise.resolve(
       supabase
         .from('admin_settings')
@@ -326,7 +360,7 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
   ]);
 
   let wallet: WalletDoc = fallbackWallet;
-  const sbW = (sbWalletRes as { data?: any })?.data;
+  sbW = (sbWalletRes as { data?: any })?.data;
   if (sbW) {
     wallet = {
       userId,
@@ -790,6 +824,25 @@ export async function checkUserRegistrationStatus(
   }
 
   try {
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (idToken) {
+      const apiRes = await fetch(`${getApiBase()}/api/me/registration-status`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => null);
+      if (apiRes?.ok) {
+        const json = (await apiRes.json().catch(() => null)) as { registered?: boolean } | null;
+        if (json?.registered === true) {
+          try {
+            localStorage.setItem(`vp_reg_${uid}`, '1');
+          } catch {
+            // ignore
+          }
+          markRegisteredOnDevice();
+          return true;
+        }
+      }
+    }
+
     const [{ data: dirData }, { data: walletData }] = await Promise.all([
       supabase
         .from('admin_settings')
@@ -848,57 +901,82 @@ export async function completeGoogleRegistration(params: {
   const cleanName = params.displayName.trim() || cleanEmail.split('@')[0];
   const cleanPhone = (params.phone || '').trim();
 
-  // 1. Update user_directory with registered: true
-  const { data } = await supabase
-    .from('admin_settings')
-    .select('value')
-    .eq('key', 'user_directory')
-    .maybeSingle();
-
-  const current = ((data?.value as Record<string, DirectoryUserRecord>) || {}) as Record<
-    string,
-    DirectoryUserRecord
-  >;
-
-  const nextDir = {
-    ...current,
-    [params.uid]: {
-      ...(current[params.uid] || {}),
-      uid: params.uid,
-      email: cleanEmail,
-      displayName: cleanName,
-      phone: cleanPhone,
-      registered: true,
-      registeredAt: current[params.uid]?.registeredAt || nowIso,
-      lastSeenAt: nowIso,
-    },
-  };
-
-  const { error: dirErr } = await supabase.from('admin_settings').upsert(
-    {
-      key: 'user_directory',
-      value: nextDir,
-      updated_at: nowIso,
-    },
-    { onConflict: 'key' }
-  );
-
-  if (dirErr) {
-    throw new Error(dirErr.message);
+  // 1. Register via authenticated server endpoint (/api/me/register)
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  let serverRegistered = false;
+  if (idToken) {
+    const apiRes = await fetch(`${getApiBase()}/api/me/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ displayName: cleanName }),
+    }).catch(() => null);
+    if (apiRes) {
+      const ct = apiRes.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const payload = (await apiRes.json().catch(() => null)) as { error?: string } | null;
+        if (!apiRes.ok) {
+          throw new Error(payload?.error || 'Failed to complete registration');
+        }
+        serverRegistered = true;
+      }
+    }
   }
 
-  // 2. Ensure INR wallet row exists without resetting any existing balance
-  await supabase.from('wallets').upsert(
-    {
-      user_id: params.uid,
-      available_balance: 0,
-      total_deposits: 0,
-      total_spending: 0,
-      currency: 'INR',
-      updated_at: nowIso,
-    },
-    { onConflict: 'user_id', ignoreDuplicates: true }
-  );
+  // Fallback to direct Supabase only if no API server is available
+  if (!serverRegistered) {
+    const { data } = await supabase
+      .from('admin_settings')
+      .select('value')
+      .eq('key', 'user_directory')
+      .maybeSingle();
+
+    const current = ((data?.value as Record<string, DirectoryUserRecord>) || {}) as Record<
+      string,
+      DirectoryUserRecord
+    >;
+
+    const nextDir = {
+      ...current,
+      [params.uid]: {
+        ...(current[params.uid] || {}),
+        uid: params.uid,
+        email: cleanEmail,
+        displayName: cleanName,
+        phone: cleanPhone,
+        registered: true,
+        registeredAt: current[params.uid]?.registeredAt || nowIso,
+        lastSeenAt: nowIso,
+      },
+    };
+
+    const { error: dirErr } = await supabase.from('admin_settings').upsert(
+      {
+        key: 'user_directory',
+        value: nextDir,
+        updated_at: nowIso,
+      },
+      { onConflict: 'key' }
+    );
+
+    if (dirErr) {
+      throw new Error(dirErr.message);
+    }
+
+    await supabase.from('wallets').upsert(
+      {
+        user_id: params.uid,
+        available_balance: 0,
+        total_deposits: 0,
+        total_spending: 0,
+        currency: 'INR',
+        updated_at: nowIso,
+      },
+      { onConflict: 'user_id', ignoreDuplicates: true }
+    );
+  }
 
   // 3. Cache locally so future loads are instant & stay logged in
   try {

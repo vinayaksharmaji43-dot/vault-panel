@@ -208,6 +208,12 @@ export const DismissAnnouncementSchema = z
   })
   .strict();
 
+export const CompleteRegistrationSchema = z
+  .object({
+    displayName: safeText(1, 120),
+  })
+  .strict();
+
 export const ProviderQuerySchema = z
   .object({
     provider: providerAliasSchema.optional(),

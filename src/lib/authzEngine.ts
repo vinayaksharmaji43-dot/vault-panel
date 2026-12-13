@@ -200,3 +200,91 @@ export async function listAdminAllWallets(env: AuthzEnv, isAdmin: boolean): Prom
   const rows = (await res.json()) as Array<Record<string, unknown>>;
   return { statusCode: 200, body: { status: 'success', data: rows || [] } };
 }
+
+export async function getUserRegistrationStatus(
+  env: AuthzEnv,
+  callerUid: string
+): Promise<AuthzResult> {
+  const cfg = getBaseAndHeaders(env);
+  if (!cfg) {
+    return { statusCode: 503, body: { status: 'error', error: 'Database service unavailable' } };
+  }
+  const [dirRes, walletRes] = await Promise.all([
+    fetch(`${cfg.baseUrl}/rest/v1/admin_settings?key=eq.user_directory&select=value`, {
+      headers: cfg.headers,
+    }),
+    fetch(
+      `${cfg.baseUrl}/rest/v1/wallets?user_id=eq.${encodeURIComponent(callerUid)}&select=user_id`,
+      { headers: cfg.headers }
+    ),
+  ]);
+  const dirRows = dirRes.ok ? ((await dirRes.json()) as Array<{ value?: Record<string, { registered?: boolean }> }>) : [];
+  const walletRows = walletRes.ok ? ((await walletRes.json()) as Array<{ user_id?: string }>) : [];
+  const entry = dirRows?.[0]?.value?.[callerUid];
+  const registered = entry?.registered === true || Boolean(walletRows?.[0]?.user_id);
+  return { statusCode: 200, body: { status: 'success', registered } };
+}
+
+export async function completeUserRegistration(
+  env: AuthzEnv,
+  callerUid: string,
+  callerEmail: string,
+  displayName: string
+): Promise<AuthzResult> {
+  const cfg = getBaseAndHeaders(env);
+  if (!cfg) {
+    return { statusCode: 503, body: { status: 'error', error: 'Database service unavailable' } };
+  }
+  const nowIso = new Date().toISOString();
+  const cleanEmail = callerEmail.trim();
+  const cleanName = displayName.trim() || cleanEmail.split('@')[0] || 'User';
+
+  const dirRes = await fetch(
+    `${cfg.baseUrl}/rest/v1/admin_settings?key=eq.user_directory&select=value`,
+    { headers: cfg.headers }
+  );
+  const dirRows = dirRes.ok
+    ? ((await dirRes.json()) as Array<{ value?: Record<string, Record<string, unknown>> }>)
+    : [];
+  const current = dirRows?.[0]?.value || {};
+  const prevEntry = current[callerUid] || {};
+
+  const nextDir = {
+    ...current,
+    [callerUid]: {
+      ...prevEntry,
+      uid: callerUid,
+      email: cleanEmail,
+      displayName: cleanName,
+      registered: true,
+      registeredAt: prevEntry.registeredAt || nowIso,
+      lastSeenAt: nowIso,
+    },
+  };
+
+  const upsertDirRes = await fetch(`${cfg.baseUrl}/rest/v1/admin_settings?on_conflict=key`, {
+    method: 'POST',
+    headers: { ...cfg.headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'user_directory', value: nextDir, updated_at: nowIso }]),
+  });
+  if (!upsertDirRes.ok) {
+    return { statusCode: 502, body: { status: 'error', error: 'Failed to save registration' } };
+  }
+
+  await fetch(`${cfg.baseUrl}/rest/v1/wallets`, {
+    method: 'POST',
+    headers: { ...cfg.headers, Prefer: 'resolution=ignore-duplicates,return=minimal' },
+    body: JSON.stringify([
+      {
+        user_id: callerUid,
+        available_balance: 0,
+        total_deposits: 0,
+        total_spending: 0,
+        currency: 'INR',
+        updated_at: nowIso,
+      },
+    ]),
+  });
+
+  return { statusCode: 200, body: { status: 'success', registered: true, displayName: cleanName } };
+}

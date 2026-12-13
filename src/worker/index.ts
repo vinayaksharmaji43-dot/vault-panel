@@ -61,6 +61,7 @@ import {
   AdminOrderSyncAllSchema,
   AdminPaymentSettingsSchema,
   AdminPricingRecalculateSchema,
+  CompleteRegistrationSchema,
   CreateOrderSchema,
   CreatePaymentSchema,
   DismissAnnouncementSchema,
@@ -80,7 +81,9 @@ import {
   verifyWebhookSignature,
 } from '../lib/validation';
 import {
+  completeUserRegistration,
   getAuthorizedUserWallet,
+  getUserRegistrationStatus,
   listAdminAllOrders,
   listAdminAllWallets,
   listAuthorizedUserNotifications,
@@ -1839,7 +1842,7 @@ async function routeWorkerApi(
       });
     }
 
-    if (url.pathname.startsWith('/api/me/') && request.method === 'GET') {
+    if (url.pathname.startsWith('/api/me/')) {
       const auth = await authenticateWorkerUser(request, env);
       if (auth.errorResponse || !auth.user) return auth.errorResponse!;
       const verified = auth.user;
@@ -1854,6 +1857,24 @@ async function routeWorkerApi(
         supabaseUrl: env.SUPABASE_URL,
         supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
       };
+      if (url.pathname === '/api/me/registration-status' && request.method === 'GET') {
+        const r = await getUserRegistrationStatus(authzEnv, verified.uid);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/register' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, CompleteRegistrationSchema);
+        if (!validated.ok) return validated.response;
+        const r = await completeUserRegistration(
+          authzEnv,
+          verified.uid,
+          verified.email || '',
+          validated.data.displayName
+        );
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (request.method !== 'GET') {
+        return jsonResponse({ status: 'error', error: 'Method not allowed' }, 405);
+      }
       if (url.pathname === '/api/me/wallet') {
         const r = await getAuthorizedUserWallet(authzEnv, verified.uid);
         return jsonResponse(r.body, r.statusCode);

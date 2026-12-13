@@ -58,6 +58,7 @@ import {
   AdminOrderSyncAllSchema,
   AdminOtpApproveSchema,
   AdminPaymentSettingsSchema,
+  CompleteRegistrationSchema,
   CreateOrderSchema,
   CreatePaymentSchema,
   DismissAnnouncementSchema,
@@ -79,7 +80,9 @@ import {
   verifyWebhookSignature,
 } from './src/lib/validation.ts';
 import {
+  completeUserRegistration,
   getAuthorizedUserWallet,
+  getUserRegistrationStatus,
   listAdminAllOrders,
   listAdminAllWallets,
   listAuthorizedUserNotifications,
@@ -1029,7 +1032,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'OTP route not found' });
     }
 
-    if (pathname.startsWith('/api/me/') && req.method === 'GET') {
+    if (pathname.startsWith('/api/me/')) {
       let verified;
       try {
         verified = await verifyNodeFirebaseToken(req);
@@ -1039,6 +1042,26 @@ const server = http.createServer(async (req, res) => {
       const isAdmin = await isCallerAdmin(verified, req);
       if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, isAdmin))) return;
       const authzEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
+      if (pathname === '/api/me/registration-status' && req.method === 'GET') {
+        const result = await getUserRegistrationStatus(authzEnv, verified.uid);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/register' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(CompleteRegistrationSchema, rawBody, res);
+        if (!validated) return;
+        const result = await completeUserRegistration(
+          authzEnv,
+          verified.uid,
+          verified.email || '',
+          validated.displayName
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { status: 'error', error: 'Method not allowed' });
+      }
       if (pathname === '/api/me/wallet') {
         const result = await getAuthorizedUserWallet(authzEnv, verified.uid);
         return sendJson(res, result.statusCode, result.body);
