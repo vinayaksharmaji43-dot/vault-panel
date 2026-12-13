@@ -262,17 +262,63 @@ export const AdminOrderSyncAllSchema = z
   })
   .strict();
 
+export const AdminWalletAdjustSchema = z
+  .object({
+    userId: safeText(1, 160),
+    adjustType: z.enum(['credit', 'debit']),
+    amount: boundedAmount(0.01, 500_000),
+    reason: safeText(0, 300).optional(),
+  })
+  .strict();
+
+export const AdminOrderStatusUpdateSchema = z
+  .object({
+    orderId: safeId,
+    status: z.enum([
+      'Pending',
+      'Processing',
+      'In Progress',
+      'Completed',
+      'Cancelled',
+      'Failed',
+      'Refunded',
+    ]),
+  })
+  .strict();
+
+export const PaymentMethodItemSchema = z
+  .object({
+    id: safeId,
+    name: safeText(1, 80),
+    type: z.enum(['upi_qr', 'upi_invoice', 'bank_transfer', 'manual_upi', 'other']),
+    details: safeText(0, 300).optional(),
+    minAmount: boundedAmount(1, 500_000),
+    maxAmount: boundedAmount(1, 1_000_000),
+    enabled: z.boolean(),
+  })
+  .strict()
+  .refine((v) => v.maxAmount >= v.minAmount, {
+    message: 'maxAmount must be >= minAmount',
+  });
+
+export const AdminSavePaymentMethodsSchema = z
+  .object({
+    methods: z.array(PaymentMethodItemSchema).max(30),
+  })
+  .strict();
+
 export const AdminAnnouncementSchema = z
   .object({
     id: safeId.optional(),
     title: safeText(1, 200),
     message: safeText(1, 2000),
-    badge: z.enum(['INFO', 'UPDATE', 'OFFER', 'ALERT', 'MAINTENANCE']).optional(),
-    ctaText: safeText(1, 80).optional(),
+    imageUrl: z.union([safeHttpUrl, z.literal('')]).optional(),
+    badge: z.enum(['NONE', 'NEW', 'IMPORTANT', 'URGENT']).optional(),
+    ctaText: safeText(0, 80).optional(),
     ctaUrl: z.union([safeHttpUrl, z.literal('')]).optional(),
     showInSlider: z.boolean().optional(),
     showInPopup: z.boolean().optional(),
-    popupFrequency: z.enum(['once', 'every_session', 'always']).optional(),
+    popupFrequency: z.enum(['once', 'daily', 'every_session', 'always']).optional(),
     priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
     displayOrder: z.number().int().min(0).max(10_000).optional(),
     targetType: z.enum(['all', 'selected']).optional(),

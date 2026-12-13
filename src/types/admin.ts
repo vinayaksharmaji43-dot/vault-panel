@@ -183,11 +183,13 @@ export interface SiteSettings {
 export interface AdminDashboardStats {
   totalUsers: number;
   activeUsers: number;
+  newUsers?: number;
   totalOrders: number;
   pendingOrders: number;
   processingOrders: number;
   completedOrders: number;
   cancelledOrders: number;
+  failedOrders?: number;
   totalDeposits: number;
   totalWalletBalance: number;
   totalSales: number;

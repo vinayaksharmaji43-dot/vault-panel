@@ -1005,6 +1005,61 @@ export async function completeGoogleRegistration(params: {
 }
 
 export async function fetchAllWalletsForAdmin(): Promise<AdminWalletSummary[]> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (idToken) {
+    const [wRes, uRes] = await Promise.all([
+      fetch(`${getApiBase()}/api/admin/data/wallets`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => null),
+      fetch(`${getApiBase()}/api/admin/data/users`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => null),
+    ]);
+    if (wRes?.ok) {
+      const wJson = (await wRes.json().catch(() => null)) as { data?: any[] } | null;
+      const uJson = uRes?.ok
+        ? ((await uRes.json().catch(() => null)) as { data?: any[] } | null)
+        : null;
+      const userMap = new Map<string, { name: string; email: string }>();
+      for (const u of uJson?.data || []) {
+        if (u?.uid) {
+          userMap.set(u.uid, {
+            name: u.displayName || 'Vault User',
+            email: u.email || u.uid,
+          });
+        }
+      }
+      const walletMap = new Map<string, AdminWalletSummary>();
+      for (const w of wJson?.data || []) {
+        const info = userMap.get(w.user_id);
+        walletMap.set(w.user_id, {
+          userId: w.user_id,
+          userName: info?.name || 'Vault User',
+          userEmail: info?.email || w.user_id,
+          availableBalance: Number(w.available_balance || 0),
+          totalDeposits: Number(w.total_deposits || 0),
+          totalSpending: Number(w.total_spending || 0),
+          updatedAt: w.updated_at || undefined,
+        });
+      }
+      for (const [uid, info] of userMap.entries()) {
+        if (!walletMap.has(uid)) {
+          walletMap.set(uid, {
+            userId: uid,
+            userName: info.name,
+            userEmail: info.email,
+            availableBalance: 0,
+            totalDeposits: 0,
+            totalSpending: 0,
+          });
+        }
+      }
+      return Array.from(walletMap.values()).sort(
+        (a, b) => b.availableBalance - a.availableBalance || b.totalDeposits - a.totalDeposits
+      );
+    }
+  }
+
   const [sbWalletsRes, sbLedgerRes, sbDirRes, fsUsersSnap, fsWalletsSnap] = await Promise.all([
     Promise.resolve(supabase.from('wallets').select('*')).catch(() => ({ data: null })),
     Promise.resolve(
@@ -1172,6 +1227,35 @@ export async function executeAdminWalletAdjustment(params: {
   reason?: string;
   adminEmail: string;
 }): Promise<{ newBalance: number; resolvedUserId: string }> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (idToken) {
+    const res = await fetch(`${getApiBase()}/api/admin/wallets/adjust`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        userId: params.userId,
+        adjustType: params.adjustType,
+        amount: params.amount,
+        reason: params.reason,
+      }),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      newBalance?: number;
+      resolvedUserId?: string;
+      error?: string;
+    } | null;
+    if (!res.ok) {
+      throw new Error(json?.error || 'Failed to adjust wallet balance');
+    }
+    return {
+      newBalance: Number(json?.newBalance || 0),
+      resolvedUserId: String(json?.resolvedUserId || params.userId),
+    };
+  }
+
   const resolved = await resolveTargetUserId(params.userId);
   const targetUid = resolved.uid;
 
@@ -1240,6 +1324,41 @@ export async function executeAdminWalletAdjustment(params: {
 }
 
 export async function fetchAllOrdersForAdmin(): Promise<AdminOrderDoc[]> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (idToken) {
+    const res = await fetch(`${getApiBase()}/api/admin/data/overview`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    }).catch(() => null);
+    // Use dedicated orders endpoint or overview
+    if (res?.ok) {
+      const ordersRes = await fetch(`${getApiBase()}/api/admin/data/orders`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => null);
+      if (ordersRes?.ok) {
+        const json = (await ordersRes.json().catch(() => null)) as { data?: any[] } | null;
+        if (Array.isArray(json?.data)) {
+          return json.data.map((row: any) => ({
+            id: row.id,
+            orderId: row.id,
+            userId: row.user_id,
+            serviceId: row.service_id,
+            serviceName: row.service_name,
+            category: row.category || 'General',
+            target: row.target,
+            quantity: Number(row.quantity || 0),
+            totalAmount: Number(row.total_amount || 0),
+            providerOrderId: row.provider_order_id || undefined,
+            providerStatus: row.provider_status || undefined,
+            status: (row.status || 'Pending') as OrderStatus,
+            idempotencyKey: row.idempotency_key || undefined,
+            createdAt: row.created_at || null,
+            updatedAt: row.updated_at || null,
+          }));
+        }
+      }
+    }
+  }
+
   const [sbOrdersRes, sbSettingsRes, fsOrdersSnap] = await Promise.all([
     Promise.resolve(
       supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(500)
@@ -1384,6 +1503,23 @@ export async function updateAdminOrderStatus(
   orderId: string,
   newStatus: OrderStatus
 ): Promise<void> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (idToken) {
+    const res = await fetch(`${getApiBase()}/api/admin/orders/status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ orderId, status: newStatus }),
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(json?.error || 'Failed to update order status');
+    }
+    return;
+  }
+
   const nowIso = new Date().toISOString();
   const dbStatus = newStatus === 'Refunded' ? 'Cancelled' : newStatus;
   const { error } = await supabase
@@ -1405,6 +1541,19 @@ export async function updateAdminOrderStatus(
 }
 
 export async function fetchAllUsersForAdmin(): Promise<UserProfile[]> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (idToken) {
+    const res = await fetch(`${getApiBase()}/api/admin/data/users`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    }).catch(() => null);
+    if (res?.ok) {
+      const json = (await res.json().catch(() => null)) as { data?: UserProfile[] } | null;
+      if (Array.isArray(json?.data)) {
+        return json.data;
+      }
+    }
+  }
+
   const [sbDirRes, sbWalletsRes, sbLedgerRes, fsUsersSnap] = await Promise.all([
     Promise.resolve(
       supabase
@@ -1536,7 +1685,50 @@ export async function fetchAdminOverviewMetrics(): Promise<{
   recentUsers: UserProfile[];
   pendingApprovalsCount: number;
   pendingTickets: AdminSupportTicket[];
+  recentActivity?: Array<{
+    id: string;
+    type: string;
+    userEmail?: string;
+    status: string;
+    description: string;
+    createdAt: string;
+  }>;
 }> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (idToken) {
+    const res = await fetch(`${getApiBase()}/api/admin/data/overview`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    }).catch(() => null);
+    if (res?.ok) {
+      const json = (await res.json().catch(() => null)) as {
+        status?: string;
+        stats?: AdminDashboardStats;
+        recentOrders?: AdminOrderDoc[];
+        recentUsers?: UserProfile[];
+        pendingApprovalsCount?: number;
+        pendingTickets?: AdminSupportTicket[];
+        recentActivity?: Array<{
+          id: string;
+          type: string;
+          userEmail?: string;
+          status: string;
+          description: string;
+          createdAt: string;
+        }>;
+      } | null;
+      if (json?.status === 'success' && json.stats) {
+        return {
+          stats: json.stats,
+          recentOrders: json.recentOrders || [],
+          recentUsers: json.recentUsers || [],
+          pendingApprovalsCount: Number(json.pendingApprovalsCount || 0),
+          pendingTickets: json.pendingTickets || [],
+          recentActivity: json.recentActivity || [],
+        };
+      }
+    }
+  }
+
   const [
     users,
     orders,
@@ -1664,4 +1856,74 @@ export async function fetchAdminOverviewMetrics(): Promise<{
     pendingApprovalsCount,
     pendingTickets: pendingTickets.slice(0, 5),
   };
+}
+
+export interface PaymentMethodConfigItem {
+  id: string;
+  name: string;
+  type: 'upi_qr' | 'upi_invoice' | 'bank_transfer' | 'manual_upi' | 'other';
+  details?: string;
+  minAmount: number;
+  maxAmount: number;
+  enabled: boolean;
+}
+
+export interface ActivityEventItem {
+  id: string;
+  type: string;
+  userId?: string;
+  userEmail?: string;
+  status: 'Success' | 'Pending' | 'Failed' | 'Info';
+  description: string;
+  createdAt: string;
+}
+
+export async function fetchPaymentMethods(adminAll = false): Promise<PaymentMethodConfigItem[]> {
+  const base = getApiBase();
+  if (adminAll) {
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    const res = await fetch(`${base}/api/admin/payment-methods`, {
+      headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+    });
+    const json = (await res.json().catch(() => null)) as { data?: PaymentMethodConfigItem[] } | null;
+    if (!res.ok) throw new Error('Failed to load payment methods');
+    return Array.isArray(json?.data) ? json.data : [];
+  }
+  const res = await fetch(`${base}/api/payment-methods`).catch(() => null);
+  const json = res?.ok
+    ? ((await res.json().catch(() => null)) as { data?: PaymentMethodConfigItem[] } | null)
+    : null;
+  return Array.isArray(json?.data) ? json.data : [];
+}
+
+export async function savePaymentMethods(
+  methods: PaymentMethodConfigItem[]
+): Promise<PaymentMethodConfigItem[]> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) throw new Error('Authentication required');
+  const res = await fetch(`${getApiBase()}/api/admin/payment-methods`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ methods }),
+  });
+  const json = (await res.json().catch(() => null)) as {
+    data?: PaymentMethodConfigItem[];
+    error?: string;
+  } | null;
+  if (!res.ok) throw new Error(json?.error || 'Failed to save payment methods');
+  return Array.isArray(json?.data) ? json.data : methods;
+}
+
+export async function fetchAdminActivityEvents(): Promise<ActivityEventItem[]> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) return [];
+  const res = await fetch(`${getApiBase()}/api/admin/activity`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  }).catch(() => null);
+  if (!res?.ok) return [];
+  const json = (await res.json().catch(() => null)) as { data?: ActivityEventItem[] } | null;
+  return Array.isArray(json?.data) ? json.data : [];
 }

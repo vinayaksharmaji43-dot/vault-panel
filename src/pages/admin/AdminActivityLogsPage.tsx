@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { formatDate } from '../../lib/formatters';
+import { fetchAdminActivityEvents } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import type { AdminActivityLog } from '../../types/admin';
 
@@ -22,14 +23,27 @@ export const AdminActivityLogsPage: React.FC = () => {
   const fetchLogs = async () => {
     setLoading(true);
     try {
-      const q = query(
-        collection(db, 'adminActivityLogs'),
-        orderBy('createdAt', 'desc'),
-        limit(100)
-      );
-      const snap = await getDocs(q);
-      const list: AdminActivityLog[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...d.data() } as AdminActivityLog));
+      const [serverEvents, fsSnap] = await Promise.all([
+        fetchAdminActivityEvents().catch(() => []),
+        getDocs(query(collection(db, 'adminActivityLogs'), orderBy('createdAt', 'desc'), limit(100))).catch(() => null),
+      ]);
+      const list: AdminActivityLog[] = serverEvents.map((e) => ({
+        id: e.id,
+        adminUid: e.userId || 'system',
+        adminEmail: e.userEmail || 'system',
+        action: e.type.toUpperCase(),
+        details: e.description,
+        targetCollection: e.status,
+        targetDocId: e.userId || undefined,
+        createdAt: e.createdAt,
+      }));
+      if (fsSnap) {
+        fsSnap.forEach((d) => {
+          if (!list.some((x) => x.id === d.id)) {
+            list.push({ id: d.id, ...d.data() } as AdminActivityLog);
+          }
+        });
+      }
       setLogs(list);
     } catch (err: any) {
       showToast('error', 'Error fetching activity logs: ' + err.message);

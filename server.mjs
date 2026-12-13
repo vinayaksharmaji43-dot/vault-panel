@@ -55,9 +55,12 @@ import {
   AdminAnnouncementSchema,
   AdminCatalogSyncQuerySchema,
   AdminOrderIdSchema,
+  AdminOrderStatusUpdateSchema,
   AdminOrderSyncAllSchema,
   AdminOtpApproveSchema,
   AdminPaymentSettingsSchema,
+  AdminSavePaymentMethodsSchema,
+  AdminWalletAdjustSchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreatePaymentSchema,
@@ -81,14 +84,21 @@ import {
 } from './src/lib/validation.ts';
 import {
   completeUserRegistration,
+  executeAdminWalletAdjustmentServer,
+  getAdminOverviewDataServer,
   getAuthorizedUserWallet,
   getUserRegistrationStatus,
   listAdminAllOrders,
   listAdminAllWallets,
+  listAdminActivityServer,
+  listAdminUsersServer,
   listAuthorizedUserNotifications,
   listAuthorizedUserOrders,
   listAuthorizedUserTickets,
   listAuthorizedUserTransactions,
+  listPaymentMethodsServer,
+  savePaymentMethodsServer,
+  updateAdminOrderStatusServer,
 } from './src/lib/authzEngine.ts';
 
 function loadEnvFile(filePath) {
@@ -1085,7 +1095,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { status: 'error', error: 'User data route not found' });
     }
 
-    if ((pathname === '/api/admin/data/orders' || pathname === '/api/admin/data/wallets') && req.method === 'GET') {
+    if (
+      (pathname === '/api/admin/data/orders' ||
+        pathname === '/api/admin/data/wallets' ||
+        pathname === '/api/admin/data/users' ||
+        pathname === '/api/admin/data/overview') &&
+      req.method === 'GET'
+    ) {
       let verified;
       try {
         verified = await verifyNodeAdminCaller(req);
@@ -1095,9 +1111,108 @@ const server = http.createServer(async (req, res) => {
       if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
       const authzEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
       const result =
-        pathname === '/api/admin/data/orders'
+        pathname === '/api/admin/data/overview'
+          ? await getAdminOverviewDataServer(authzEnv, true)
+          : pathname === '/api/admin/data/users'
+          ? await listAdminUsersServer(authzEnv, true)
+          : pathname === '/api/admin/data/orders'
           ? await listAdminAllOrders(authzEnv, true)
           : await listAdminAllWallets(authzEnv, true);
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/payment-methods' && req.method === 'GET') {
+      const result = await listPaymentMethodsServer(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        true
+      );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/admin/payment-methods') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { status: 'error', error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const authzEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
+      if (req.method === 'GET') {
+        const result = await listPaymentMethodsServer(authzEnv, false);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminSavePaymentMethodsSchema, rawBody, res);
+        if (!validated) return;
+        const result = await savePaymentMethodsServer(
+          authzEnv,
+          true,
+          verified.email || verified.uid,
+          validated.methods
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 405, { status: 'error', error: 'Method not allowed' });
+    }
+
+    if (pathname === '/api/admin/activity' && req.method === 'GET') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { status: 'error', error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const result = await listAdminActivityServer(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        true
+      );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/admin/wallets/adjust' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { status: 'error', error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const validated = validateInput(AdminWalletAdjustSchema, rawBody, res);
+      if (!validated) return;
+      const result = await executeAdminWalletAdjustmentServer(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        true,
+        verified.email || verified.uid,
+        validated
+      );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/admin/orders/status' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { status: 'error', error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const validated = validateInput(AdminOrderStatusUpdateSchema, rawBody, res);
+      if (!validated) return;
+      const result = await updateAdminOrderStatusServer(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        true,
+        verified.email || verified.uid,
+        validated.orderId,
+        validated.status
+      );
       return sendJson(res, result.statusCode, result.body);
     }
 

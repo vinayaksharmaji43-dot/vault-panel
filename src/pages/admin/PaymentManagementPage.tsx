@@ -19,8 +19,11 @@ import {
   fetchAllPaymentRecords,
   fetchDepositSettings,
   fetchFamPayHealth,
+  fetchPaymentMethods,
   saveDepositSettings,
+  savePaymentMethods,
   type FamPayHealthStatus,
+  type PaymentMethodConfigItem,
 } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import type { PaymentDoc } from '../../types/admin';
@@ -36,6 +39,13 @@ export const PaymentManagementPage: React.FC = () => {
   const [minDeposit, setMinDeposit] = useState('50');
   const [maxDeposit, setMaxDeposit] = useState('50000');
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Configured Payment Methods
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodConfigItem[]>([]);
+  const [newMethodName, setNewMethodName] = useState('');
+  const [newMethodType, setNewMethodType] = useState<PaymentMethodConfigItem['type']>('upi_qr');
+  const [newMethodDetails, setNewMethodDetails] = useState('');
+  const [savingMethods, setSavingMethods] = useState(false);
 
   // Live FamPay Gateway Health
   const [gatewayHealth, setGatewayHealth] = useState<FamPayHealthStatus | null>(null);
@@ -56,10 +66,11 @@ export const PaymentManagementPage: React.FC = () => {
   const fetchPaymentsAndSettings = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, settings, health] = await Promise.all([
+      const [list, settings, health, methods] = await Promise.all([
         fetchAllPaymentRecords(),
         fetchDepositSettings(),
         fetchFamPayHealth(),
+        fetchPaymentMethods(true).catch(() => []),
       ]);
 
       setPayments(list);
@@ -67,6 +78,7 @@ export const PaymentManagementPage: React.FC = () => {
       setMinDeposit(String(settings.minDepositAmount));
       setMaxDeposit(String(settings.maxDepositAmount));
       setGatewayHealth(health);
+      setPaymentMethods(methods);
     } catch (err: any) {
       showToast('error', 'Error loading payment data: ' + (err?.message || 'Unknown error'));
     } finally {
@@ -466,6 +478,149 @@ export const PaymentManagementPage: React.FC = () => {
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Configured Payment Methods CRUD */}
+      <div className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-white">Configured Payment Methods</h2>
+            <p className="text-xs text-slate-400">
+              Enable, disable, add, or remove deposit methods shown to users
+            </p>
+          </div>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newMethodName.trim()) return;
+            setSavingMethods(true);
+            try {
+              const next: PaymentMethodConfigItem[] = [
+                ...paymentMethods,
+                {
+                  id: `pm_${Date.now()}`,
+                  name: newMethodName.trim(),
+                  type: newMethodType,
+                  details: newMethodDetails.trim(),
+                  minAmount: Number(minDeposit) || 10,
+                  maxAmount: Number(maxDeposit) || 50000,
+                  enabled: true,
+                },
+              ];
+              const saved = await savePaymentMethods(next);
+              setPaymentMethods(saved);
+              setNewMethodName('');
+              setNewMethodDetails('');
+              showToast('success', 'Payment method added and saved.');
+            } catch (err: any) {
+              showToast('error', err?.message || 'Failed to add payment method');
+            } finally {
+              setSavingMethods(false);
+            }
+          }}
+          className="grid grid-cols-1 sm:grid-cols-4 gap-2.5"
+        >
+          <input
+            type="text"
+            value={newMethodName}
+            onChange={(e) => setNewMethodName(e.target.value)}
+            placeholder="Method Name (e.g. Manual UPI)"
+            required
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none"
+          />
+          <select
+            value={newMethodType}
+            onChange={(e) => setNewMethodType(e.target.value as PaymentMethodConfigItem['type'])}
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none"
+          >
+            <option value="upi_qr">UPI QR</option>
+            <option value="upi_invoice">UPI Link / Invoice</option>
+            <option value="manual_upi">Manual UPI</option>
+            <option value="bank_transfer">Bank Transfer</option>
+            <option value="other">Other</option>
+          </select>
+          <input
+            type="text"
+            value={newMethodDetails}
+            onChange={(e) => setNewMethodDetails(e.target.value)}
+            placeholder="Instructions / UPI ID (optional)"
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={savingMethods}
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+          >
+            {savingMethods ? 'Saving...' : '+ Add Method'}
+          </button>
+        </form>
+
+        <div className="divide-y divide-slate-800/70">
+          {paymentMethods.length === 0 ? (
+            <div className="py-4 text-xs text-slate-500">No payment methods configured.</div>
+          ) : (
+            paymentMethods.map((m) => (
+              <div key={m.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-white">{m.name}</div>
+                  <div className="text-slate-400">
+                    Type: {m.type} {m.details ? `• ${m.details}` : ''} • ₹{m.minAmount}–₹{m.maxAmount}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingMethods}
+                    onClick={async () => {
+                      setSavingMethods(true);
+                      try {
+                        const next = paymentMethods.map((x) =>
+                          x.id === m.id ? { ...x, enabled: !x.enabled } : x
+                        );
+                        const saved = await savePaymentMethods(next);
+                        setPaymentMethods(saved);
+                        showToast('success', `${m.name} ${!m.enabled ? 'enabled' : 'disabled'}.`);
+                      } catch (err: any) {
+                        showToast('error', err?.message || 'Update failed');
+                      } finally {
+                        setSavingMethods(false);
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                      m.enabled
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-slate-800 text-slate-400 border border-slate-700'
+                    }`}
+                  >
+                    {m.enabled ? 'Enabled' : 'Disabled'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingMethods}
+                    onClick={async () => {
+                      setSavingMethods(true);
+                      try {
+                        const next = paymentMethods.filter((x) => x.id !== m.id);
+                        const saved = await savePaymentMethods(next);
+                        setPaymentMethods(saved);
+                        showToast('success', `${m.name} deleted.`);
+                      } catch (err: any) {
+                        showToast('error', err?.message || 'Delete failed');
+                      } finally {
+                        setSavingMethods(false);
+                      }
+                    }}
+                    className="px-3 py-1 rounded-lg bg-rose-500/15 text-rose-400 border border-rose-500/30 font-semibold cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

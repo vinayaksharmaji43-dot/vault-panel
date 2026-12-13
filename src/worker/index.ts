@@ -58,9 +58,12 @@ import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
   AdminOrderIdSchema,
+  AdminOrderStatusUpdateSchema,
   AdminOrderSyncAllSchema,
   AdminPaymentSettingsSchema,
   AdminPricingRecalculateSchema,
+  AdminSavePaymentMethodsSchema,
+  AdminWalletAdjustSchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreatePaymentSchema,
@@ -82,14 +85,21 @@ import {
 } from '../lib/validation';
 import {
   completeUserRegistration,
+  executeAdminWalletAdjustmentServer,
+  getAdminOverviewDataServer,
   getAuthorizedUserWallet,
   getUserRegistrationStatus,
   listAdminAllOrders,
   listAdminAllWallets,
+  listAdminActivityServer,
+  listAdminUsersServer,
   listAuthorizedUserNotifications,
   listAuthorizedUserOrders,
   listAuthorizedUserTickets,
   listAuthorizedUserTransactions,
+  listPaymentMethodsServer,
+  savePaymentMethodsServer,
+  updateAdminOrderStatusServer,
 } from '../lib/authzEngine';
 
 export interface AssetFetcher {
@@ -1898,7 +1908,13 @@ async function routeWorkerApi(
       return jsonResponse({ status: 'error', error: 'User data route not found' }, 404);
     }
 
-    if ((url.pathname === '/api/admin/data/orders' || url.pathname === '/api/admin/data/wallets') && request.method === 'GET') {
+    if (
+      (url.pathname === '/api/admin/data/orders' ||
+        url.pathname === '/api/admin/data/wallets' ||
+        url.pathname === '/api/admin/data/users' ||
+        url.pathname === '/api/admin/data/overview') &&
+      request.method === 'GET'
+    ) {
       try {
         await verifyAdminCaller(request, env);
       } catch (err: any) {
@@ -1909,9 +1925,110 @@ async function routeWorkerApi(
         supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
       };
       const r =
-        url.pathname === '/api/admin/data/orders'
+        url.pathname === '/api/admin/data/overview'
+          ? await getAdminOverviewDataServer(authzEnv, true)
+          : url.pathname === '/api/admin/data/users'
+          ? await listAdminUsersServer(authzEnv, true)
+          : url.pathname === '/api/admin/data/orders'
           ? await listAdminAllOrders(authzEnv, true)
           : await listAdminAllWallets(authzEnv, true);
+      return jsonResponse(r.body, r.statusCode);
+    }
+
+    if (url.pathname === '/api/payment-methods' && request.method === 'GET') {
+      const r = await listPaymentMethodsServer(
+        {
+          supabaseUrl: env.SUPABASE_URL,
+          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+        },
+        true
+      );
+      return jsonResponse(r.body, r.statusCode);
+    }
+
+    if (url.pathname === '/api/admin/payment-methods') {
+      let verifiedEmail = 'admin';
+      try {
+        const { verified } = await verifyAdminCaller(request, env);
+        verifiedEmail = verified.email || verified.uid;
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      const authzEnv = {
+        supabaseUrl: env.SUPABASE_URL,
+        supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+      };
+      if (request.method === 'GET') {
+        const r = await listPaymentMethodsServer(authzEnv, false);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, AdminSavePaymentMethodsSchema);
+        if (!validated.ok) return validated.response;
+        const r = await savePaymentMethodsServer(authzEnv, true, verifiedEmail, validated.data.methods);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      return jsonResponse({ status: 'error', error: 'Method not allowed' }, 405);
+    }
+
+    if (url.pathname === '/api/admin/activity' && request.method === 'GET') {
+      try {
+        await verifyAdminCaller(request, env);
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      const r = await listAdminActivityServer(
+        {
+          supabaseUrl: env.SUPABASE_URL,
+          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+        },
+        true
+      );
+      return jsonResponse(r.body, r.statusCode);
+    }
+
+    if (url.pathname === '/api/admin/wallets/adjust' && request.method === 'POST') {
+      let verifiedEmail = 'admin';
+      try {
+        const { verified } = await verifyAdminCaller(request, env);
+        verifiedEmail = verified.email || verified.uid;
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      const validated = await parseWorkerJsonAndValidate(request, AdminWalletAdjustSchema);
+      if (!validated.ok) return validated.response;
+      const r = await executeAdminWalletAdjustmentServer(
+        {
+          supabaseUrl: env.SUPABASE_URL,
+          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+        },
+        true,
+        verifiedEmail,
+        validated.data
+      );
+      return jsonResponse(r.body, r.statusCode);
+    }
+
+    if (url.pathname === '/api/admin/orders/status' && request.method === 'POST') {
+      let verifiedEmail = 'admin';
+      try {
+        const { verified } = await verifyAdminCaller(request, env);
+        verifiedEmail = verified.email || verified.uid;
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      const validated = await parseWorkerJsonAndValidate(request, AdminOrderStatusUpdateSchema);
+      if (!validated.ok) return validated.response;
+      const r = await updateAdminOrderStatusServer(
+        {
+          supabaseUrl: env.SUPABASE_URL,
+          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+        },
+        true,
+        verifiedEmail,
+        validated.data.orderId,
+        validated.data.status
+      );
       return jsonResponse(r.body, r.statusCode);
     }
 

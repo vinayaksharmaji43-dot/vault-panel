@@ -24,11 +24,13 @@ export const AdminOverviewPage: React.FC = () => {
   const [stats, setStats] = useState<AdminDashboardStats>({
     totalUsers: 0,
     activeUsers: 0,
+    newUsers: 0,
     totalOrders: 0,
     pendingOrders: 0,
     processingOrders: 0,
     completedOrders: 0,
     cancelledOrders: 0,
+    failedOrders: 0,
     totalDeposits: 0,
     totalWalletBalance: 0,
     totalSales: 0,
@@ -37,6 +39,16 @@ export const AdminOverviewPage: React.FC = () => {
   const [recentUsers, setRecentUsers] = useState<UserProfile[]>([]);
   const [pendingTickets, setPendingTickets] = useState<AdminSupportTicket[]>([]);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
+  const [recentActivity, setRecentActivity] = useState<
+    Array<{
+      id: string;
+      type: string;
+      userEmail?: string;
+      status: string;
+      description: string;
+      createdAt: string;
+    }>
+  >([]);
   const [loading, setLoading] = useState(true);
 
   const fetchOverviewData = useCallback(async () => {
@@ -48,6 +60,7 @@ export const AdminOverviewPage: React.FC = () => {
       setRecentUsers(overview.recentUsers);
       setPendingApprovalsCount(overview.pendingApprovalsCount);
       setPendingTickets(overview.pendingTickets);
+      setRecentActivity(overview.recentActivity || []);
     } catch (err) {
       console.error('Error fetching admin dashboard overview data:', err);
     } finally {
@@ -72,11 +85,13 @@ export const AdminOverviewPage: React.FC = () => {
   const statCards = [
     { label: 'Total Users', value: stats.totalUsers, icon: Users, color: 'text-blue-400', border: 'border-blue-500/20' },
     { label: 'Active Users', value: stats.activeUsers, icon: Users, color: 'text-emerald-400', border: 'border-emerald-500/20' },
+    { label: 'New Users (7d)', value: stats.newUsers ?? 0, icon: Users, color: 'text-cyan-400', border: 'border-cyan-500/20' },
     { label: 'Total Orders', value: stats.totalOrders, icon: ShoppingBag, color: 'text-purple-400', border: 'border-purple-500/20' },
     { label: 'Pending Orders', value: stats.pendingOrders, icon: Clock, color: 'text-amber-400', border: 'border-amber-500/20' },
     { label: 'Processing Orders', value: stats.processingOrders, icon: RefreshCw, color: 'text-cyan-400', border: 'border-cyan-500/20' },
     { label: 'Completed Orders', value: stats.completedOrders, icon: CheckCircle, color: 'text-emerald-400', border: 'border-emerald-500/20' },
-    { label: 'Cancelled / Failed', value: stats.cancelledOrders, icon: XCircle, color: 'text-rose-400', border: 'border-rose-500/20' },
+    { label: 'Cancelled Orders', value: stats.cancelledOrders, icon: XCircle, color: 'text-rose-400', border: 'border-rose-500/20' },
+    { label: 'Failed Orders', value: stats.failedOrders ?? 0, icon: XCircle, color: 'text-red-400', border: 'border-red-500/20' },
     { label: 'Total Sales (Revenue)', value: formatCurrency(stats.totalSales, 'INR'), icon: TrendingUp, color: 'text-amber-400', border: 'border-amber-500/20' },
     { label: 'Total Deposits', value: formatCurrency(stats.totalDeposits, 'INR'), icon: IndianRupee, color: 'text-emerald-400', border: 'border-emerald-500/20' },
     { label: 'User Wallet Liability', value: formatCurrency(stats.totalWalletBalance, 'INR'), icon: Wallet, color: 'text-indigo-400', border: 'border-indigo-500/20' },
@@ -298,6 +313,35 @@ export const AdminOverviewPage: React.FC = () => {
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Recent Platform Activity */}
+      <div className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-base font-bold text-white">Recent Activity</h2>
+          <Link to="/admin/logs" className="text-xs font-semibold text-amber-400 hover:underline flex items-center gap-1">
+            View Activity Logs <ArrowUpRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+        {recentActivity.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-500">No recent activity recorded yet.</div>
+        ) : (
+          <div className="divide-y divide-slate-800/60 text-xs">
+            {recentActivity.slice(0, 8).map((act) => (
+              <div key={act.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-800 text-amber-300 mr-2">
+                    {act.type}
+                  </span>
+                  <span className="text-slate-200">{act.description}</span>
+                </div>
+                <span className="text-slate-400 shrink-0">
+                  {new Date(act.createdAt).toLocaleString('en-IN')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
