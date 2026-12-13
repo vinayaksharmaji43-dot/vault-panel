@@ -898,11 +898,66 @@
   animation: server-wave-front 2.0s linear infinite;
 }
 
+/* Square Morph Loader */
+@keyframes square-morph-outer {
+  0%, 100% {
+    border-radius: 20%;
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    border-radius: 50%;
+    transform: rotate(90deg) scale(0.82);
+  }
+  50% {
+    border-radius: 20%;
+    transform: rotate(180deg) scale(1);
+  }
+  75% {
+    border-radius: 50%;
+    transform: rotate(270deg) scale(0.82);
+  }
+}
+
+@keyframes square-morph-inner {
+  0%, 100% {
+    border-radius: 50%;
+    transform: rotate(0deg) scale(0.45);
+    opacity: 0.75;
+  }
+  25% {
+    border-radius: 18%;
+    transform: rotate(-90deg) scale(0.6);
+    opacity: 1;
+  }
+  50% {
+    border-radius: 50%;
+    transform: rotate(-180deg) scale(0.45);
+    opacity: 0.75;
+  }
+  75% {
+    border-radius: 18%;
+    transform: rotate(-270deg) scale(0.6);
+    opacity: 1;
+  }
+}
+
+.square-morph-outer {
+  animation: square-morph-outer 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  will-change: transform, border-radius;
+}
+
+.square-morph-inner {
+  animation: square-morph-inner 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  will-change: transform, border-radius;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lp-liquid-wave::before,
   .lp-liquid-wave::after,
   .animate-hero-reveal,
-  .animate-underline-sweep {
+  .animate-underline-sweep,
+  .square-morph-outer,
+  .square-morph-inner {
     animation: none !important;
   }
 
