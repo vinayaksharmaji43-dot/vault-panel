@@ -23,14 +23,14 @@ function getBaseAndHeaders(env: AuthzEnv): { baseUrl: string; headers: Record<st
   const baseUrl = (env.supabaseUrl || '').trim().replace(/\/+$/, '');
   const key = (env.supabaseKey || '').trim();
   if (!baseUrl || !key) return null;
-  return {
-    baseUrl,
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-    },
+  const headers: Record<string, string> = {
+    apikey: key,
+    'Content-Type': 'application/json',
   };
+  if (!key.startsWith('sb_')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return { baseUrl, headers };
 }
 
 /**
