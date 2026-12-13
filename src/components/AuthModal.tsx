@@ -5,12 +5,12 @@ import {
   CheckCircle2,
   ArrowRight,
   AlertCircle,
-  Loader2,
   LogOut,
   Globe,
   UserPlus,
   LogIn,
 } from 'lucide-react';
+import { SquareMorphLoader } from './SquareMorphLoader';
 import { VaultBrandIcon } from './VaultBrandIcon';
 import {
   signInWithGoogle,
@@ -73,7 +73,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -112,10 +111,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Please enter your full name (at least 2 characters).');
         return;
       }
-      if (phone.replace(/\D/g, '').length < 10) {
-        setError('Please enter a valid 10-digit Mobile / WhatsApp number.');
-        return;
-      }
     }
 
     setLoading(true);
@@ -129,7 +124,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           uid: cred.user.uid,
           email: cred.user.email || email.trim(),
           displayName: fullName.trim(),
-          phone: phone.trim(),
         });
         markRegistrationComplete(fullName.trim());
         clearLoginAnnouncementSession(cred.user.uid);
@@ -352,7 +346,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm shadow-md transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {loading ? (
-                <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+                <SquareMorphLoader className="w-5 h-5 text-indigo-600" label="Connecting" />
               ) : (
                 <svg className="w-5 h-5" viewBox="0 0 24 24">
                   <path
@@ -417,19 +411,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Enter your full name"
-                      required
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Mobile / WhatsApp Number *
-                    </label>
-                    <input
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="10-digit mobile number"
                       required
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
                     />

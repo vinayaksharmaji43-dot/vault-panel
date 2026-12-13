@@ -3,13 +3,12 @@ import { Navigate, Link, useNavigate } from 'react-router-dom';
 import {
   Shield,
   CheckCircle2,
-  Loader2,
   AlertCircle,
   UserCheck,
-  Phone,
   LogOut,
   ArrowRight,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../components/SquareMorphLoader';
 import { useAuth } from '../context/AuthContext';
 import { completeGoogleRegistration } from '../lib/walletApi';
 import { AuthLoadingScreen } from '../components/ProtectedRoute';
@@ -28,7 +27,6 @@ export const CompleteRegistrationPage: React.FC = () => {
   const [displayName, setDisplayName] = useState(
     user?.displayName || user?.email?.split('@')[0] || ''
   );
-  const [phone, setPhone] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,12 +53,6 @@ export const CompleteRegistrationPage: React.FC = () => {
       return;
     }
 
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10) {
-      setError('Please enter a valid 10-digit Mobile / WhatsApp number.');
-      return;
-    }
-
     if (!acceptedTerms) {
       setError('Please accept the Terms of Service to complete your registration.');
       return;
@@ -72,7 +64,6 @@ export const CompleteRegistrationPage: React.FC = () => {
         uid: user.uid,
         email: user.email || '',
         displayName: cleanName,
-        phone: phone.trim(),
       });
       markRegistrationComplete(cleanName);
       navigate('/dashboard/services', { replace: true });
@@ -162,23 +153,6 @@ export const CompleteRegistrationPage: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Mobile / WhatsApp Number *
-            </label>
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="tel"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="10-digit mobile number"
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-500 text-sm text-white placeholder-slate-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
           <label className="flex items-start gap-2.5 cursor-pointer text-xs text-slate-400">
             <input
               type="checkbox"
@@ -210,7 +184,7 @@ export const CompleteRegistrationPage: React.FC = () => {
           >
             {submitting ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <SquareMorphLoader className="w-4 h-4" label="Creating account" />
                 <span>Creating Your Account...</span>
               </>
             ) : (

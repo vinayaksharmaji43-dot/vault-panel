@@ -4,12 +4,12 @@ import {
   Shield,
   ArrowRight,
   AlertCircle,
-  Loader2,
   ArrowLeft,
   Globe,
   UserPlus,
   LogIn,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../components/SquareMorphLoader';
 import {
   signInWithGoogle,
   signInWithGoogleRedirect,
@@ -62,7 +62,6 @@ export const LoginPage: React.FC = () => {
 
   const [mode, setMode] = useState<'register' | 'login'>('register');
   const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -141,10 +140,6 @@ export const LoginPage: React.FC = () => {
         setError('Please enter your full name (at least 2 characters).');
         return;
       }
-      if (phone.replace(/\D/g, '').length < 10) {
-        setError('Please enter a valid 10-digit Mobile / WhatsApp number.');
-        return;
-      }
     }
 
     setSubmitting(true);
@@ -164,7 +159,6 @@ export const LoginPage: React.FC = () => {
           uid: cred.user.uid,
           email: cred.user.email || email.trim(),
           displayName: fullName.trim(),
-          phone: phone.trim(),
         });
         markRegistrationComplete(fullName.trim());
         navigate(from, { replace: true });
@@ -274,7 +268,7 @@ export const LoginPage: React.FC = () => {
             className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm shadow-md transition-all cursor-pointer disabled:opacity-60"
           >
             {submitting ? (
-              <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+              <SquareMorphLoader className="w-5 h-5 text-indigo-600" label="Connecting to Google" />
             ) : (
               <svg className="w-5 h-5" viewBox="0 0 24 24">
                 <path
@@ -313,7 +307,7 @@ export const LoginPage: React.FC = () => {
             >
               {redirecting ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                  <SquareMorphLoader className="w-3.5 h-3.5 text-cyan-400" label="Redirecting" />
                   <span>Redirecting to Google...</span>
                 </>
               ) : (
@@ -346,19 +340,6 @@ export const LoginPage: React.FC = () => {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Enter your full name"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Mobile / WhatsApp Number *
-                  </label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="10-digit mobile number"
                     required
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
                   />
