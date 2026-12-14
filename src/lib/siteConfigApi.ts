@@ -8,7 +8,7 @@
 
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
-import { supabase } from './supabase';
+import { fetchPublicSettingKv, saveAdminSettingKv } from './adminSettingsClient';
 
 export const SITE_CONFIG_SETTING_KEY = 'site_platform_config';
 const FIRESTORE_TIMEOUT_MS = 2500;
@@ -101,14 +101,12 @@ export function getEffectiveSupportTelegram(
 
 export async function fetchSitePlatformConfig(): Promise<SitePlatformConfig> {
   try {
-    const { data, error } = await supabase
-      .from('admin_settings')
-      .select('value')
-      .eq('key', SITE_CONFIG_SETTING_KEY)
-      .maybeSingle();
+    const dataValue = await fetchPublicSettingKv<Partial<SitePlatformConfig>>(
+      SITE_CONFIG_SETTING_KEY
+    );
 
-    if (!error && data?.value && typeof data.value === 'object') {
-      const v = data.value as Partial<SitePlatformConfig>;
+    if (dataValue && typeof dataValue === 'object') {
+      const v = dataValue;
       return {
         ...DEFAULT_SITE_CONFIG,
         ...v,
@@ -166,18 +164,7 @@ export async function saveSitePlatformConfig(
     updatedAt: nowIso,
   };
 
-  const { error } = await supabase.from('admin_settings').upsert(
-    {
-      key: SITE_CONFIG_SETTING_KEY,
-      value: payload,
-      updated_at: nowIso,
-    },
-    { onConflict: 'key' }
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  await saveAdminSettingKv(SITE_CONFIG_SETTING_KEY, payload);
 
   // Best-effort mirror to Firestore settings/general
   void withTimeout(

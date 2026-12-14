@@ -19,7 +19,7 @@ import {
   writeAdminSetting,
   type FamPayEnv,
   type PaymentLedgerRecord,
-} from './famappGateway';
+} from './famappGateway.ts';
 
 export interface BinanceEnv extends FamPayEnv {
   binanceApiKey?: string;

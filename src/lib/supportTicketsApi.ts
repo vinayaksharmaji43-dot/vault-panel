@@ -17,7 +17,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { supabase } from './supabase';
+import { fetchAdminSettingKv, saveAdminSettingKv } from './adminSettingsClient';
 import type { AdminSupportTicket, TicketStatus } from '../types/admin';
 import type { SupportTicketDoc } from '../types/dashboard';
 
@@ -62,38 +62,16 @@ function withTimeout<T>(promise: Promise<T>, fallback: T, ms = FIRESTORE_TIMEOUT
 }
 
 async function readSupabaseTickets(): Promise<StoredSupportTicket[]> {
-  const { data, error } = await supabase
-    .from('admin_settings')
-    .select('value')
-    .eq('key', SUPPORT_TICKETS_SETTING_KEY)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  const raw = data?.value as
-    | { items?: StoredSupportTicket[] }
-    | StoredSupportTicket[]
-    | undefined;
+  const raw = await fetchAdminSettingKv<
+    { items?: StoredSupportTicket[] } | StoredSupportTicket[]
+  >(SUPPORT_TICKETS_SETTING_KEY);
   const items = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
   return items.filter((item) => item && typeof item.id === 'string');
 }
 
 async function writeSupabaseTickets(items: StoredSupportTicket[]): Promise<void> {
   const trimmed = items.slice(0, MAX_STORED_TICKETS);
-  const { error } = await supabase.from('admin_settings').upsert(
-    {
-      key: SUPPORT_TICKETS_SETTING_KEY,
-      value: { items: trimmed },
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'key' }
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  await saveAdminSettingKv(SUPPORT_TICKETS_SETTING_KEY, { items: trimmed });
 }
 
 function mergeTickets(

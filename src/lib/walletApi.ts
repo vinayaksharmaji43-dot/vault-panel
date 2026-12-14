@@ -153,22 +153,22 @@ export async function fetchFamPayHealth(): Promise<FamPayHealthStatus> {
 }
 
 export async function fetchDepositSettings(): Promise<DepositGatewaySettings> {
-  // 1. Try Supabase admin_settings directly (fast & live across static/server deploys)
+  // 1. Try authenticated/public backend API (/api/payments/settings)
   try {
-    const { data, error } = await supabase
-      .from('admin_settings')
-      .select('value')
-      .eq('key', 'payment_settings')
-      .maybeSingle();
-
-    if (!error && data?.value) {
-      const s = data.value as Partial<DepositGatewaySettings>;
-      return {
-        addFundsEnabled: s.addFundsEnabled ?? true,
-        minDepositAmount: Number(s.minDepositAmount ?? 50),
-        maxDepositAmount: Number(s.maxDepositAmount ?? 50000),
-        gatewayName: s.gatewayName || 'FamPay Instant UPI',
-      };
+    const res = await fetch(`${getApiBase()}/api/payments/settings`).catch(() => null);
+    if (res?.ok) {
+      const json = (await res.json().catch(() => null)) as {
+        data?: Partial<DepositGatewaySettings>;
+      } | null;
+      if (json?.data) {
+        const s = json.data;
+        return {
+          addFundsEnabled: s.addFundsEnabled ?? true,
+          minDepositAmount: Number(s.minDepositAmount ?? 50),
+          maxDepositAmount: Number(s.maxDepositAmount ?? 50000),
+          gatewayName: s.gatewayName || 'FamPay Instant UPI',
+        };
+      }
     }
   } catch {
     // Fall back below
@@ -203,26 +203,28 @@ export async function fetchDepositSettings(): Promise<DepositGatewaySettings> {
 export async function saveDepositSettings(
   settings: DepositGatewaySettings
 ): Promise<void> {
-  const payload = {
-    addFundsEnabled: settings.addFundsEnabled,
-    minDepositAmount: settings.minDepositAmount,
-    maxDepositAmount: settings.maxDepositAmount,
-    gatewayName: settings.gatewayName || 'FamPay Instant UPI (Nobelots v3)',
-    updatedAt: new Date().toISOString(),
-  };
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) {
+    throw new Error('Authentication required. Please sign in as admin.');
+  }
 
-  // Save directly to Supabase admin_settings (always fast & reliable)
-  const { error } = await supabase.from('admin_settings').upsert(
-    {
-      key: 'payment_settings',
-      value: payload,
-      updated_at: payload.updatedAt,
+  const res = await fetch(`${getApiBase()}/api/payments/settings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
     },
-    { onConflict: 'key' }
-  );
+    body: JSON.stringify({
+      addFundsEnabled: settings.addFundsEnabled,
+      minDepositAmount: settings.minDepositAmount,
+      maxDepositAmount: settings.maxDepositAmount,
+      gatewayName: settings.gatewayName || 'FamPay Instant UPI (Nobelots v3)',
+    }),
+  });
 
-  if (error) {
-    throw new Error(error.message);
+  const json = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    throw new Error(json?.error || `Failed to save settings (HTTP ${res.status})`);
   }
 
   // Best-effort sync to Firestore settings/general (non-blocking if Firestore disabled)
@@ -577,21 +579,21 @@ export async function fetchUserWalletAndTransactions(userId: string): Promise<{
 export async function fetchAllPaymentRecords(): Promise<PaymentDoc[]> {
   const map = new Map<string, PaymentDoc>();
 
-  // 1. Supabase payment_gateway_ledger
+  // 1. Fetch from server-side /api/payments/list?scope=all (bypasses RLS via service_role)
   try {
-    const { data, error } = await supabase
-      .from('admin_settings')
-      .select('value')
-      .eq('key', 'payment_gateway_ledger')
-      .maybeSingle();
-
-    if (!error && data?.value) {
-      const ledger = (data.value as { payments?: PaymentDoc[] })?.payments || [];
-      for (const p of ledger) {
-        map.set(p.gatewayOrderId || p.id, {
-          ...p,
-          currency: p.currency || 'INR',
-        });
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (idToken) {
+      const res = await fetch(`${getApiBase()}/api/payments/list?scope=all`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      }).catch(() => null);
+      if (res?.ok) {
+        const json = (await res.json().catch(() => null)) as { data?: PaymentDoc[] } | null;
+        for (const p of json?.data || []) {
+          map.set(p.gatewayOrderId || p.id, {
+            ...p,
+            currency: p.currency || 'INR',
+          });
+        }
       }
     }
   } catch {

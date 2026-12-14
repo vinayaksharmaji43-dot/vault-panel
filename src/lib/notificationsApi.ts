@@ -20,7 +20,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { supabase } from './supabase';
+import { fetchPublicSettingKv, saveAdminSettingKv } from './adminSettingsClient';
 import type { NotificationDoc } from '../types/dashboard';
 
 export const NOTIFICATIONS_SETTING_KEY = 'platform_notifications';
@@ -67,38 +67,16 @@ function withTimeout<T>(promise: Promise<T>, fallback: T, ms = FIRESTORE_TIMEOUT
 }
 
 async function readSupabaseNotifications(): Promise<ExtendedNotificationDoc[]> {
-  const { data, error } = await supabase
-    .from('admin_settings')
-    .select('value')
-    .eq('key', NOTIFICATIONS_SETTING_KEY)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  const raw = data?.value as
-    | { items?: ExtendedNotificationDoc[] }
-    | ExtendedNotificationDoc[]
-    | undefined;
+  const raw = await fetchPublicSettingKv<
+    { items?: ExtendedNotificationDoc[] } | ExtendedNotificationDoc[]
+  >(NOTIFICATIONS_SETTING_KEY);
   const items = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
   return items.filter((item) => item && typeof item.id === 'string');
 }
 
 async function writeSupabaseNotifications(items: ExtendedNotificationDoc[]): Promise<void> {
   const trimmed = items.slice(0, MAX_STORED_NOTIFICATIONS);
-  const { error } = await supabase.from('admin_settings').upsert(
-    {
-      key: NOTIFICATIONS_SETTING_KEY,
-      value: { items: trimmed },
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'key' }
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  await saveAdminSettingKv(NOTIFICATIONS_SETTING_KEY, { items: trimmed });
 }
 
 function mergeNotifications(

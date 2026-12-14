@@ -1,6 +1,7 @@
 import { collection, query, where, getDocs, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
 import { supabase } from './supabase';
+import { fetchPublicSettingKv, saveAdminSettingKv } from './adminSettingsClient';
 import { getApiBase } from './walletApi';
 import {
   calculateServicePricing,
@@ -214,19 +215,12 @@ export async function fetchFeaturedServiceIds(forceRefresh = false): Promise<str
   }
 
   try {
-    const { data, error } = await withTimeout(
-      Promise.resolve(
-        supabase
-          .from('admin_settings')
-          .select('value')
-          .eq('key', FEATURED_SERVICES_SETTING_KEY)
-          .maybeSingle()
-      ),
+    const val = await withTimeout(
+      fetchPublicSettingKv<{ ids?: unknown } | unknown[]>(FEATURED_SERVICES_SETTING_KEY),
       3500
     );
 
-    if (!error && data?.value) {
-      const val = data.value as { ids?: unknown } | unknown[];
+    if (val) {
       const rawIds = Array.isArray(val)
         ? val
         : Array.isArray((val as { ids?: unknown })?.ids)
@@ -261,18 +255,7 @@ export async function setServiceFeatured(
   const nextIds = Array.from(nextSet);
   const nowIso = new Date().toISOString();
 
-  const { error } = await supabase.from('admin_settings').upsert(
-    {
-      key: FEATURED_SERVICES_SETTING_KEY,
-      value: { ids: nextIds, updatedAt: nowIso },
-      updated_at: nowIso,
-    },
-    { onConflict: 'key' }
-  );
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  await saveAdminSettingKv(FEATURED_SERVICES_SETTING_KEY, { ids: nextIds, updatedAt: nowIso });
 
   cachedFeaturedIds = nextIds;
   lastFeaturedFetchTime = Date.now();

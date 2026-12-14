@@ -27,6 +27,11 @@ import {
   type BinanceEnv,
 } from '../lib/binanceGateway';
 import {
+  getAdminSettingKv,
+  getPublicSettingKv,
+  saveAdminSettingKv,
+} from '../lib/adminSettingsServer';
+import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
@@ -2132,6 +2137,32 @@ async function routeWorkerApi(
 
     if (url.pathname === '/api/announcements/dismiss' && request.method === 'POST') {
       return handleDismissAnnouncement(request, env);
+    }
+
+    if (url.pathname === '/api/public/settings-kv' && request.method === 'GET') {
+      const key = String(url.searchParams.get('key') || '').trim();
+      const result = await getPublicSettingKv(getFamPayEnv(env), key);
+      return jsonResponse(result.body, result.statusCode);
+    }
+
+    if (url.pathname === '/api/admin/settings-kv') {
+      try {
+        await verifyAdminCaller(request, env);
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      if (request.method === 'GET') {
+        const key = String(url.searchParams.get('key') || '').trim();
+        const result = await getAdminSettingKv(getFamPayEnv(env), key);
+        return jsonResponse(result.body, result.statusCode);
+      }
+      if (request.method === 'POST') {
+        const body = (await request.json().catch(() => null)) as { key?: unknown; value?: unknown } | null;
+        const key = typeof body?.key === 'string' ? body.key.trim() : '';
+        const result = await saveAdminSettingKv(getFamPayEnv(env), key, body?.value);
+        return jsonResponse(result.body, result.statusCode);
+      }
+      return jsonResponse({ status: 'error', error: 'Method not allowed' }, 405);
     }
 
     if (url.pathname === '/api/admin/announcements') {

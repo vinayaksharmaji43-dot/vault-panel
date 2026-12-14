@@ -26,6 +26,11 @@ import {
   verifyBinanceDeposit,
 } from './src/lib/binanceGateway.ts';
 import {
+  getAdminSettingKv,
+  getPublicSettingKv,
+  saveAdminSettingKv,
+} from './src/lib/adminSettingsServer.ts';
+import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
@@ -946,6 +951,35 @@ const server = http.createServer(async (req, res) => {
         validated.announcementId
       );
       return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/public/settings-kv' && req.method === 'GET') {
+      const key = String(reqUrl.searchParams.get('key') || '').trim();
+      const result = await getPublicSettingKv(getFamPayEnv(), key);
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/admin/settings-kv') {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      if (req.method === 'GET') {
+        const key = String(reqUrl.searchParams.get('key') || '').trim();
+        const result = await getAdminSettingKv(getFamPayEnv(), key);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const key = typeof rawBody?.key === 'string' ? rawBody.key.trim() : '';
+        const result = await saveAdminSettingKv(getFamPayEnv(), key, rawBody?.value);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
     }
 
     if (pathname === '/api/admin/announcements') {

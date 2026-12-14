@@ -5,7 +5,7 @@
 
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';
-import { supabase } from './supabase';
+import { fetchPublicSettingKv, saveAdminSettingKv } from './adminSettingsClient';
 import {
   DEFAULT_USD_INR_RATE,
   MARKUP_PERCENT,
@@ -62,15 +62,8 @@ export async function getPricingConfig(): Promise<PricingConfig> {
       ).catch(() => null);
 
       const supabaseLookup = withTimeout(
-        Promise.resolve(
-          supabase
-            .from('admin_settings')
-            .select('value')
-            .eq('key', 'pricing')
-            .maybeSingle()
-        ).then(({ data, error }) => {
-          if (error || !data?.value) return null;
-          const v = data.value;
+        fetchPublicSettingKv<Partial<PricingConfig>>('pricing').then((v) => {
+          if (!v) return null;
           return {
             usdInrRate: Number(v.usdInrRate) || DEFAULT_USD_INR_RATE,
             markupPercent: Number(v.markupPercent) || MARKUP_PERCENT,
@@ -133,15 +126,7 @@ export async function savePricingConfig(
     );
 
     const sbSave = withTimeout(
-      Promise.resolve(
-        supabase.from('admin_settings').upsert({
-          key: 'pricing',
-          value: updated,
-          updated_at: new Date().toISOString(),
-        })
-      ).then(({ error }) => {
-        if (error) throw new Error(error.message);
-      }),
+      saveAdminSettingKv('pricing', updated),
       3500
     );
 
