@@ -1,8 +1,5 @@
 import { auth } from './firebase';
-
-function getApiBase(): string {
-  return (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-}
+import { getApiBase } from './walletApi';
 
 export async function fetchPublicSettingKv<T>(key: string): Promise<T | null> {
   const res = await fetch(
