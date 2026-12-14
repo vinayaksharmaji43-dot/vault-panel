@@ -31,7 +31,7 @@ export interface PaymentLedgerRecord {
   currency: string;
   gatewayOrderId: string;
   gatewayPaymentId?: string;
-  gatewayType: 'qr' | 'invoice';
+  gatewayType: 'qr' | 'invoice' | 'binance_pay' | 'binance_usdt';
   upiUri?: string;
   paymentUrl?: string;
   status: 'Pending' | 'Success' | 'Failed';
@@ -95,7 +95,7 @@ async function supabaseRest(
   });
 }
 
-async function readAdminSetting<T>(env: FamPayEnv, key: string): Promise<T | null> {
+export async function readAdminSetting<T>(env: FamPayEnv, key: string): Promise<T | null> {
   if (!env.supabaseUrl || !env.supabaseKey) return null;
   const res = await supabaseRest(
     env,
@@ -106,7 +106,7 @@ async function readAdminSetting<T>(env: FamPayEnv, key: string): Promise<T | nul
   return rows?.[0]?.value ?? null;
 }
 
-async function writeAdminSetting(env: FamPayEnv, key: string, value: unknown): Promise<void> {
+export async function writeAdminSetting(env: FamPayEnv, key: string, value: unknown): Promise<void> {
   if (!env.supabaseUrl || !env.supabaseKey) return;
   const res = await supabaseRest(env, 'admin_settings?on_conflict=key', {
     method: 'POST',
@@ -180,7 +180,7 @@ export async function getPaymentLedger(env: FamPayEnv): Promise<PaymentLedgerRec
   return [];
 }
 
-async function upsertPaymentLedgerRecord(
+export async function upsertPaymentLedgerRecord(
   env: FamPayEnv,
   record: PaymentLedgerRecord
 ): Promise<void> {
@@ -365,7 +365,7 @@ export async function creditSupabaseWallet(
   throw new Error('Wallet balance update conflict after retries');
 }
 
-async function upsertSupabaseTransaction(
+export async function upsertSupabaseTransaction(
   env: FamPayEnv,
   tx: {
     id: string;

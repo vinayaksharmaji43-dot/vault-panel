@@ -172,6 +172,25 @@ export const PaymentListQuerySchema = z
   })
   .strict();
 
+export const BinanceVerifySchema = z
+  .object({
+    mode: z.enum(['pay', 'deposit']),
+    referenceId: safeText(6, 160),
+  })
+  .strict();
+
+export const AdminBinanceSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    payId: z.string().trim().max(120).optional(),
+    usdtTrc20Address: z.string().trim().max(160).optional(),
+    usdtBep20Address: z.string().trim().max(160).optional(),
+    usdtInrRate: boundedAmount(1, 1000).optional(),
+    minUsdtAmount: boundedAmount(0.1, 10000).optional(),
+    instructions: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
 export const OtpPricesQuerySchema = z
   .object({
     service: safeId.optional(),

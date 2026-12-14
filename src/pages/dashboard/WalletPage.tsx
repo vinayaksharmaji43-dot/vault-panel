@@ -10,7 +10,6 @@ import {
   QrCode,
   ExternalLink,
   CheckCircle2,
-  Loader2,
   Copy,
   Check,
   RefreshCw,
@@ -20,15 +19,20 @@ import {
   X,
   ArrowRight,
   ShoppingBag,
+  Coins,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import {
   createDepositOrder,
+  fetchBinanceSettings,
   fetchDepositSettings,
   fetchUserWalletAndTransactions,
   pollDepositStatus,
+  verifyBinanceDepositClient,
   verifyDepositPayment,
+  type BinanceGatewaySettings,
   type CreatedDepositOrder,
   type DepositGatewaySettings,
 } from '../../lib/walletApi';
@@ -72,7 +76,11 @@ export const WalletPage: React.FC = () => {
     }
   }, [searchParams, setSearchParams]);
   const [amountInput, setAmountInput] = useState('100');
-  const [depositMode, setDepositMode] = useState<'qr' | 'invoice'>('qr');
+  const [depositMode, setDepositMode] = useState<'qr' | 'invoice' | 'binance'>('qr');
+  const [binanceSettings, setBinanceSettings] = useState<BinanceGatewaySettings | null>(null);
+  const [binanceVerifyMode, setBinanceVerifyMode] = useState<'pay' | 'deposit'>('pay');
+  const [binanceRefInput, setBinanceRefInput] = useState('');
+  const [verifyingBinance, setVerifyingBinance] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [activeOrder, setActiveOrder] = useState<CreatedDepositOrder | null>(null);
   const [utrInput, setUtrInput] = useState('');
@@ -90,13 +98,15 @@ export const WalletPage: React.FC = () => {
     if (!user) return;
     setError(null);
     try {
-      const [{ wallet: w, transactions: txs }, settings] = await Promise.all([
+      const [{ wallet: w, transactions: txs }, settings, bnSettings] = await Promise.all([
         fetchUserWalletAndTransactions(user.uid),
         fetchDepositSettings(),
+        fetchBinanceSettings().catch(() => null),
       ]);
       setWallet(w);
       setTransactions(txs);
       setDepositSettings(settings);
+      setBinanceSettings(bnSettings);
       setAmountInput((prev) => {
         const parsed = Number(prev);
         if (!Number.isFinite(parsed) || parsed < settings.minDepositAmount) {
@@ -223,7 +233,7 @@ export const WalletPage: React.FC = () => {
     try {
       const order = await createDepositOrder({
         amount,
-        mode: depositMode,
+        mode: depositMode === 'binance' ? 'qr' : depositMode,
         customerName: user?.displayName || user?.email || undefined,
       });
       setActiveOrder(order);
@@ -482,7 +492,7 @@ export const WalletPage: React.FC = () => {
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
                     Payment Method
                   </label>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className={`grid gap-2.5 ${binanceSettings?.enabled ? 'grid-cols-3' : 'grid-cols-2'}`}>
                     <button
                       type="button"
                       onClick={() => setDepositMode('qr')}
@@ -507,105 +517,291 @@ export const WalletPage: React.FC = () => {
                       <ExternalLink className="w-4 h-4 text-emerald-400" />
                       <span>Payment Link</span>
                     </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    Enter Amount (INR ₹)
-                  </label>
-                  <input
-                    type="number"
-                    min={depositSettings.minDepositAmount}
-                    max={depositSettings.maxDepositAmount}
-                    step="1"
-                    required
-                    disabled={!depositSettings.addFundsEnabled || generating}
-                    value={amountInput}
-                    onChange={(e) => setAmountInput(e.target.value)}
-                    placeholder="Enter amount in ₹"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-base font-bold focus:outline-none focus:border-cyan-500"
-                  />
-                  <div className="flex flex-wrap gap-2 mt-2.5">
-                    {QUICK_AMOUNTS.filter(
-                      (amt) =>
-                        amt >= depositSettings.minDepositAmount &&
-                        amt <= depositSettings.maxDepositAmount
-                    ).map((amt) => (
+                    {binanceSettings?.enabled && (
                       <button
-                        key={amt}
                         type="button"
-                        onClick={() => setAmountInput(String(amt))}
-                        className="px-3 py-1 rounded-lg bg-slate-800/80 hover:bg-indigo-600/30 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                        onClick={() => setDepositMode('binance')}
+                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                          depositMode === 'binance'
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                        }`}
                       >
-                        +₹{amt}
+                        <Coins className="w-4 h-4 text-amber-400" />
+                        <span>Binance USDT</span>
                       </button>
-                    ))}
+                    )}
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={!depositSettings.addFundsEnabled || generating}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 text-sm font-bold text-white shadow-lg transition-all cursor-pointer"
-                >
-                  {generating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Generating UPI Payment...</span>
-                    </>
-                  ) : (
-                    <>
-                      <QrCode className="w-4 h-4" />
-                      <span>
-                        {depositMode === 'qr'
-                          ? `Generate ₹${amountInput || '0'} UPI QR Code`
-                          : `Create ₹${amountInput || '0'} Payment Link`}
-                      </span>
-                    </>
-                  )}
-                </button>
+                {depositMode === 'binance' && binanceSettings ? (
+                  <div className="space-y-4">
+                    <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2 text-xs">
+                      <div className="flex items-center justify-between font-bold text-amber-300">
+                        <span>Conversion Rate: 1 USDT = ₹{binanceSettings.usdtInrRate}</span>
+                        <span>Min: {binanceSettings.minUsdtAmount} USDT</span>
+                      </div>
+                      {binanceSettings.instructions && (
+                        <p className="text-slate-300 leading-relaxed">{binanceSettings.instructions}</p>
+                      )}
+                    </div>
+
+                    {binanceSettings.payId && (
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                            Binance Pay ID / UID
+                          </div>
+                          <div className="font-mono text-sm font-bold text-white truncate mt-0.5">
+                            {binanceSettings.payId}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy('bn-pay', binanceSettings.payId)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 cursor-pointer flex-shrink-0"
+                        >
+                          {copiedKey === 'bn-pay' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedKey === 'bn-pay' ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {binanceSettings.usdtTrc20Address && (
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                            USDT Deposit Address (TRC20)
+                          </div>
+                          <div className="font-mono text-xs font-semibold text-white break-all mt-0.5">
+                            {binanceSettings.usdtTrc20Address}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy('bn-trc20', binanceSettings.usdtTrc20Address)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 cursor-pointer flex-shrink-0"
+                        >
+                          {copiedKey === 'bn-trc20' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedKey === 'bn-trc20' ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {binanceSettings.usdtBep20Address && (
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                            USDT Deposit Address (BEP20 / BSC)
+                          </div>
+                          <div className="font-mono text-xs font-semibold text-white break-all mt-0.5">
+                            {binanceSettings.usdtBep20Address}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy('bn-bep20', binanceSettings.usdtBep20Address)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 cursor-pointer flex-shrink-0"
+                        >
+                          {copiedKey === 'bn-bep20' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedKey === 'bn-bep20' ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                        Enter Amount (INR ₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={depositSettings.minDepositAmount}
+                        max={depositSettings.maxDepositAmount}
+                        step="1"
+                        required
+                        disabled={!depositSettings.addFundsEnabled || generating}
+                        value={amountInput}
+                        onChange={(e) => setAmountInput(e.target.value)}
+                        placeholder="Enter amount in ₹"
+                        className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-base font-bold focus:outline-none focus:border-cyan-500"
+                      />
+                      <div className="flex flex-wrap gap-2 mt-2.5">
+                        {QUICK_AMOUNTS.filter(
+                          (amt) =>
+                            amt >= depositSettings.minDepositAmount &&
+                            amt <= depositSettings.maxDepositAmount
+                        ).map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setAmountInput(String(amt))}
+                            className="px-3 py-1 rounded-lg bg-slate-800/80 hover:bg-indigo-600/30 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                          >
+                            +₹{amt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={!depositSettings.addFundsEnabled || generating}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 text-sm font-bold text-white shadow-lg transition-all cursor-pointer"
+                    >
+                      {generating ? (
+                        <>
+                          <SquareMorphLoader className="w-4 h-4" />
+                          <span>Generating UPI Payment...</span>
+                        </>
+                      ) : (
+                        <>
+                          <QrCode className="w-4 h-4" />
+                          <span>
+                            {depositMode === 'qr'
+                              ? `Generate ₹${amountInput || '0'} UPI QR Code`
+                              : `Create ₹${amountInput || '0'} Payment Link`}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </form>
 
-              {/* Verify existing UTR directly */}
-              <form
-                onSubmit={handleVerifyUtr}
-                className="p-4 sm:p-5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3.5"
-              >
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-400">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Already Paid? Verify UTR Instantly</span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  If you already sent a UPI payment and haven&apos;t claimed it yet, enter the
-                  12-digit UTR (or FamPay ID <code className="text-slate-300">FMPIB...</code>) to
-                  auto-credit your wallet.
-                </p>
-                <input
-                  type="text"
-                  value={utrInput}
-                  onChange={(e) => setUtrInput(e.target.value)}
-                  placeholder="Enter 12-digit UTR (e.g. 670250209312)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-                />
-                <button
-                  type="submit"
-                  disabled={verifying}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs sm:text-sm font-semibold text-white border border-slate-700 transition-colors cursor-pointer"
+              {depositMode === 'binance' && binanceSettings ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!binanceRefInput.trim() || verifyingBinance) return;
+                    setVerifyingBinance(true);
+                    setDepositNotice(null);
+                    try {
+                      const res = await verifyBinanceDepositClient({
+                        mode: binanceVerifyMode,
+                        referenceId: binanceRefInput.trim(),
+                      });
+                      setCreditReceipt({
+                        amount: Number(res.amountInr || 0),
+                        utr: res.referenceId,
+                        transactionId: res.transactionId,
+                        creditedAt: new Date().toISOString(),
+                        newBalance: res.newBalance,
+                      });
+                      setBinanceRefInput('');
+                      setDepositNotice({ type: 'success', text: res.message });
+                      await loadWalletData();
+                    } catch (err) {
+                      setDepositNotice({
+                        type: 'error',
+                        text: (err as Error)?.message || 'Binance verification failed.',
+                      });
+                    } finally {
+                      setVerifyingBinance(false);
+                    }
+                  }}
+                  className="p-4 sm:p-5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3.5"
                 >
-                  {verifying ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Verifying via FamPay (up to 30s)...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>Verify UTR &amp; Credit Balance</span>
-                    </>
-                  )}
-                </button>
-              </form>
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-400">
+                    <Coins className="w-4 h-4" />
+                    <span>Verify Binance Payment Instantly</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBinanceVerifyMode('pay')}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        binanceVerifyMode === 'pay'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-slate-900 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      Binance Pay (Order ID)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBinanceVerifyMode('deposit')}
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        binanceVerifyMode === 'deposit'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-slate-900 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      USDT On-Chain (TxID)
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={binanceRefInput}
+                    onChange={(e) => setBinanceRefInput(e.target.value)}
+                    placeholder={
+                      binanceVerifyMode === 'pay'
+                        ? 'Enter Binance Pay Order ID / Transaction ID'
+                        : 'Enter USDT Deposit TxID / Hash'
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={verifyingBinance}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-xs sm:text-sm font-bold text-slate-950 transition-colors cursor-pointer"
+                  >
+                    {verifyingBinance ? (
+                      <>
+                        <SquareMorphLoader className="w-4 h-4" />
+                        <span>Verifying with Binance...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Verify Binance &amp; Credit Balance</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              ) : (
+                /* Verify existing UTR directly */
+                <form
+                  onSubmit={handleVerifyUtr}
+                  className="p-4 sm:p-5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3.5"
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-400">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Already Paid? Verify UTR Instantly</span>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    If you already sent a UPI payment and haven&apos;t claimed it yet, enter the
+                    12-digit UTR (or FamPay ID <code className="text-slate-300">FMPIB...</code>) to
+                    auto-credit your wallet.
+                  </p>
+                  <input
+                    type="text"
+                    value={utrInput}
+                    onChange={(e) => setUtrInput(e.target.value)}
+                    placeholder="Enter 12-digit UTR (e.g. 670250209312)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={verifying}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs sm:text-sm font-semibold text-white border border-slate-700 transition-colors cursor-pointer"
+                  >
+                    {verifying ? (
+                      <>
+                        <SquareMorphLoader className="w-4 h-4" />
+                        <span>Verifying via FamPay (up to 30s)...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <span>Verify UTR &amp; Credit Balance</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
             </div>
           ) : (
             /* Active QR / Invoice Screen */
@@ -715,7 +911,7 @@ export const WalletPage: React.FC = () => {
                   >
                     {verifying ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <SquareMorphLoader className="w-4 h-4" />
                         <span>Verifying Payment (Checking Inbox)...</span>
                       </>
                     ) : (
@@ -729,7 +925,7 @@ export const WalletPage: React.FC = () => {
 
                 <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
                   <span className="inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3 h-3 animate-spin text-cyan-400" />
+                    <SquareMorphLoader className="w-3 h-3 text-cyan-400" />
                     Auto-polling active every 6s
                   </span>
                   <button

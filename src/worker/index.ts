@@ -20,6 +20,13 @@ import {
   type FamPayEnv,
 } from '../lib/famappGateway';
 import {
+  checkBinanceHealth,
+  getBinanceSettings,
+  saveBinanceSettings,
+  verifyBinanceDeposit,
+  type BinanceEnv,
+} from '../lib/binanceGateway';
+import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
@@ -57,6 +64,7 @@ import {
 import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
+  AdminBinanceSettingsSchema,
   AdminOrderIdSchema,
   AdminOrderStatusUpdateSchema,
   AdminOrderSyncAllSchema,
@@ -64,6 +72,7 @@ import {
   AdminPricingRecalculateSchema,
   AdminSavePaymentMethodsSchema,
   AdminWalletAdjustSchema,
+  BinanceVerifySchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreatePaymentSchema,
@@ -120,6 +129,8 @@ export interface Env {
   SASTASMS_API_KEY?: string;
   FAMPAY_API_URL?: string;
   FAMPAY_API_KEY?: string;
+  BINANCE_API_KEY?: string;
+  BINANCE_API_SECRET?: string;
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
@@ -1461,6 +1472,14 @@ function getFamPayEnv(env: Env): FamPayEnv {
   };
 }
 
+function getBinanceEnv(env: Env): BinanceEnv {
+  return {
+    ...getFamPayEnv(env),
+    binanceApiKey: env.BINANCE_API_KEY || '',
+    binanceApiSecret: env.BINANCE_API_SECRET || '',
+  };
+}
+
 function getSastaSmsEnv(env: Env): SastaSmsEnv {
   return {
     sastaSmsApiUrl: env.SASTASMS_API_URL || 'https://sastasms.pro/stubs/handler_api.php',
@@ -1621,6 +1640,23 @@ async function handlePaymentsRoute(
     return jsonResponse({ status: 'success', data: settings });
   }
 
+  if (pathname === '/api/payments/binance/health' && request.method === 'GET') {
+    const health = await checkBinanceHealth(getBinanceEnv(env));
+    return jsonResponse(health);
+  }
+
+  if (pathname === '/api/payments/binance/settings' && request.method === 'GET') {
+    const bnEnv = getBinanceEnv(env);
+    const settings = await getBinanceSettings(bnEnv);
+    return jsonResponse({
+      status: 'success',
+      data: {
+        ...settings,
+        configured: Boolean(env.BINANCE_API_KEY && env.BINANCE_API_SECRET),
+      },
+    });
+  }
+
   if (pathname === '/api/payments/webhook' && request.method === 'POST') {
     const rawBody = await request.text().catch(() => '');
     const sigCheck = await verifyWebhookSignature({
@@ -1700,6 +1736,30 @@ async function handlePaymentsRoute(
       utr: validated.data.utr,
       transactionId: validated.data.transactionId,
       invoiceId: validated.data.invoiceId,
+    });
+    return jsonResponse(result.body, result.statusCode);
+  }
+
+  if (pathname === '/api/payments/binance/settings' && request.method === 'POST') {
+    try {
+      await verifyAdminCaller(request, env);
+    } catch (err: any) {
+      return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+    }
+    const validated = await parseWorkerJsonAndValidate(request, AdminBinanceSettingsSchema);
+    if (!validated.ok) return validated.response;
+    const saved = await saveBinanceSettings(getBinanceEnv(env), validated.data);
+    return jsonResponse({ status: 'success', data: saved });
+  }
+
+  if (pathname === '/api/payments/binance/verify' && request.method === 'POST') {
+    const validated = await parseWorkerJsonAndValidate(request, BinanceVerifySchema);
+    if (!validated.ok) return validated.response;
+    const result = await verifyBinanceDeposit(getBinanceEnv(env), {
+      userId: verified.uid,
+      userEmail: verified.email,
+      mode: validated.data.mode,
+      referenceId: validated.data.referenceId,
     });
     return jsonResponse(result.body, result.statusCode);
   }

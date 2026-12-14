@@ -1927,3 +1927,120 @@ export async function fetchAdminActivityEvents(): Promise<ActivityEventItem[]> {
   const json = (await res.json().catch(() => null)) as { data?: ActivityEventItem[] } | null;
   return Array.isArray(json?.data) ? json.data : [];
 }
+
+export interface BinanceGatewaySettings {
+  enabled: boolean;
+  payId: string;
+  usdtTrc20Address: string;
+  usdtBep20Address: string;
+  usdtInrRate: number;
+  minUsdtAmount: number;
+  instructions?: string;
+  updatedAt?: string;
+  configured?: boolean;
+}
+
+export interface BinanceHealthStatus {
+  configured: boolean;
+  reachable: boolean;
+  message: string;
+}
+
+export async function fetchBinanceSettings(): Promise<BinanceGatewaySettings> {
+  const res = await fetch(`${getApiBase()}/api/payments/binance/settings`).catch(() => null);
+  const json = res?.ok
+    ? ((await res.json().catch(() => null)) as { data?: BinanceGatewaySettings } | null)
+    : null;
+  return (
+    json?.data || {
+      enabled: false,
+      payId: '',
+      usdtTrc20Address: '',
+      usdtBep20Address: '',
+      usdtInrRate: 88,
+      minUsdtAmount: 1,
+      configured: false,
+    }
+  );
+}
+
+export async function fetchBinanceHealth(): Promise<BinanceHealthStatus> {
+  const res = await fetch(`${getApiBase()}/api/payments/binance/health`).catch(() => null);
+  if (!res?.ok) {
+    return {
+      configured: false,
+      reachable: false,
+      message: 'Backend Binance route unreachable.',
+    };
+  }
+  return (await res.json()) as BinanceHealthStatus;
+}
+
+export async function saveBinanceSettingsAdmin(
+  payload: Partial<BinanceGatewaySettings>
+): Promise<BinanceGatewaySettings> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) throw new Error('Authentication required');
+  const res = await fetch(`${getApiBase()}/api/payments/binance/settings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const json = (await res.json().catch(() => null)) as {
+    data?: BinanceGatewaySettings;
+    error?: string;
+  } | null;
+  if (!res.ok) throw new Error(json?.error || 'Failed to save Binance settings');
+  return json?.data as BinanceGatewaySettings;
+}
+
+export async function verifyBinanceDepositClient(params: {
+  mode: 'pay' | 'deposit';
+  referenceId: string;
+}): Promise<{
+  status: 'Success' | 'Error';
+  message: string;
+  amountUsdt?: number;
+  amountInr?: number;
+  referenceId?: string;
+  transactionId?: string;
+  newBalance?: number;
+}> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) throw new Error('Please sign in again to verify your Binance deposit.');
+  const res = await fetch(`${getApiBase()}/api/payments/binance/verify`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => null)) as {
+    status?: string;
+    message?: string;
+    error?: string;
+    data?: {
+      amountUsdt?: number;
+      amountInr?: number;
+      referenceId?: string;
+      transactionId?: string;
+      newBalance?: number;
+    };
+  } | null;
+  if (!res.ok) {
+    throw new Error(json?.error || 'Binance verification failed');
+  }
+  return {
+    status: 'Success',
+    message: json?.message || 'Binance deposit verified!',
+    amountUsdt: json?.data?.amountUsdt,
+    amountInr: json?.data?.amountInr,
+    referenceId: json?.data?.referenceId,
+    transactionId: json?.data?.transactionId,
+    newBalance: json?.data?.newBalance,
+  };
+}

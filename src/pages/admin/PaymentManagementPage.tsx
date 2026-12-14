@@ -13,15 +13,21 @@ import {
   XCircle,
   KeyRound,
   AlertTriangle,
+  Coins,
 } from 'lucide-react';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import {
   fetchAllPaymentRecords,
+  fetchBinanceHealth,
+  fetchBinanceSettings,
   fetchDepositSettings,
   fetchFamPayHealth,
   fetchPaymentMethods,
+  saveBinanceSettingsAdmin,
   saveDepositSettings,
   savePaymentMethods,
+  type BinanceGatewaySettings,
+  type BinanceHealthStatus,
   type FamPayHealthStatus,
   type PaymentMethodConfigItem,
 } from '../../lib/walletApi';
@@ -51,6 +57,20 @@ export const PaymentManagementPage: React.FC = () => {
   const [gatewayHealth, setGatewayHealth] = useState<FamPayHealthStatus | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
 
+  // Binance Auto-Verify Settings & Health
+  const [binanceSettings, setBinanceSettings] = useState<BinanceGatewaySettings>({
+    enabled: false,
+    payId: '',
+    usdtTrc20Address: '',
+    usdtBep20Address: '',
+    usdtInrRate: 88,
+    minUsdtAmount: 1,
+    instructions: '',
+  });
+  const [binanceHealth, setBinanceHealth] = useState<BinanceHealthStatus | null>(null);
+  const [savingBinance, setSavingBinance] = useState(false);
+  const [checkingBinanceHealth, setCheckingBinanceHealth] = useState(false);
+
   const { showToast } = useToast();
 
   const refreshHealth = useCallback(async () => {
@@ -66,11 +86,13 @@ export const PaymentManagementPage: React.FC = () => {
   const fetchPaymentsAndSettings = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, settings, health, methods] = await Promise.all([
+      const [list, settings, health, methods, bnSettings, bnHealth] = await Promise.all([
         fetchAllPaymentRecords(),
         fetchDepositSettings(),
         fetchFamPayHealth(),
         fetchPaymentMethods(true).catch(() => []),
+        fetchBinanceSettings().catch(() => null),
+        fetchBinanceHealth().catch(() => null),
       ]);
 
       setPayments(list);
@@ -79,6 +101,8 @@ export const PaymentManagementPage: React.FC = () => {
       setMaxDeposit(String(settings.maxDepositAmount));
       setGatewayHealth(health);
       setPaymentMethods(methods);
+      if (bnSettings) setBinanceSettings(bnSettings);
+      if (bnHealth) setBinanceHealth(bnHealth);
     } catch (err: any) {
       showToast('error', 'Error loading payment data: ' + (err?.message || 'Unknown error'));
     } finally {
@@ -480,6 +504,204 @@ export const PaymentManagementPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Binance Auto-Verify Gateway Settings */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSavingBinance(true);
+          try {
+            const saved = await saveBinanceSettingsAdmin({
+              enabled: binanceSettings.enabled,
+              payId: binanceSettings.payId,
+              usdtTrc20Address: binanceSettings.usdtTrc20Address,
+              usdtBep20Address: binanceSettings.usdtBep20Address,
+              usdtInrRate: Number(binanceSettings.usdtInrRate) || 88,
+              minUsdtAmount: Number(binanceSettings.minUsdtAmount) || 1,
+              instructions: binanceSettings.instructions,
+            });
+            setBinanceSettings(saved);
+            showToast('success', 'Binance payment settings saved.');
+          } catch (err: any) {
+            showToast('error', err?.message || 'Failed to save Binance settings');
+          } finally {
+            setSavingBinance(false);
+          }
+        }}
+        className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Coins className="w-4 h-4 text-amber-400" />
+            <div>
+              <h2 className="text-base font-bold text-white">
+                Binance Pay &amp; USDT Auto-Verify Settings
+              </h2>
+              <p className="text-xs text-slate-400">
+                Uses your server-side Read-Only Binance API keys to auto-verify Pay Order IDs &amp; USDT TxIDs
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={async () => {
+                setCheckingBinanceHealth(true);
+                try {
+                  const h = await fetchBinanceHealth();
+                  setBinanceHealth(h);
+                  showToast(h.reachable ? 'success' : 'warning', h.message);
+                } finally {
+                  setCheckingBinanceHealth(false);
+                }
+              }}
+              disabled={checkingBinanceHealth}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${checkingBinanceHealth ? 'animate-spin' : ''}`} />
+              <span>Test Binance API</span>
+            </button>
+
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={binanceSettings.enabled}
+                onChange={(e) =>
+                  setBinanceSettings((prev) => ({ ...prev, enabled: e.target.checked }))
+                }
+                className="rounded border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>{binanceSettings.enabled ? 'Enabled' : 'Disabled'}</span>
+            </label>
+          </div>
+        </div>
+
+        {binanceHealth && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between text-xs">
+            <span className="text-slate-400">API Status:</span>
+            <span
+              className={`font-semibold ${
+                binanceHealth.reachable
+                  ? 'text-emerald-400'
+                  : binanceHealth.configured
+                  ? 'text-rose-400'
+                  : 'text-amber-400'
+              }`}
+            >
+              {binanceHealth.message}
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+          <div>
+            <label className="block text-slate-400 font-semibold mb-1">
+              Binance Pay ID / UID
+            </label>
+            <input
+              type="text"
+              value={binanceSettings.payId}
+              onChange={(e) =>
+                setBinanceSettings((prev) => ({ ...prev, payId: e.target.value }))
+              }
+              placeholder="e.g. 521849302"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-400 font-semibold mb-1">
+              USDT TRC20 Address
+            </label>
+            <input
+              type="text"
+              value={binanceSettings.usdtTrc20Address}
+              onChange={(e) =>
+                setBinanceSettings((prev) => ({ ...prev, usdtTrc20Address: e.target.value }))
+              }
+              placeholder="T..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-400 font-semibold mb-1">
+              USDT BEP20 (BSC) Address
+            </label>
+            <input
+              type="text"
+              value={binanceSettings.usdtBep20Address}
+              onChange={(e) =>
+                setBinanceSettings((prev) => ({ ...prev, usdtBep20Address: e.target.value }))
+              }
+              placeholder="0x..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-400 font-semibold mb-1">
+              1 USDT = INR (₹) Rate
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              step="0.5"
+              value={binanceSettings.usdtInrRate}
+              onChange={(e) =>
+                setBinanceSettings((prev) => ({
+                  ...prev,
+                  usdtInrRate: Number(e.target.value),
+                }))
+              }
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-400 font-semibold mb-1">
+              Minimum Deposit (USDT)
+            </label>
+            <input
+              type="number"
+              min={0.1}
+              max={10000}
+              step="0.1"
+              value={binanceSettings.minUsdtAmount}
+              onChange={(e) =>
+                setBinanceSettings((prev) => ({
+                  ...prev,
+                  minUsdtAmount: Number(e.target.value),
+                }))
+              }
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-bold focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-400 font-semibold mb-1">
+              User Instructions
+            </label>
+            <input
+              type="text"
+              value={binanceSettings.instructions || ''}
+              onChange={(e) =>
+                setBinanceSettings((prev) => ({ ...prev, instructions: e.target.value }))
+              }
+              placeholder="Instructions shown on Wallet page"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-amber-400"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingBinance}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-xs font-bold text-slate-950 transition-colors cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{savingBinance ? 'Saving...' : 'Save Binance Settings'}</span>
+          </button>
+        </div>
+      </form>
 
       {/* Configured Payment Methods CRUD */}
       <div className="rounded-2xl bg-slate-900/60 border border-slate-800 p-5 space-y-4">

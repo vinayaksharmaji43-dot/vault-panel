@@ -20,6 +20,12 @@ import {
   verifyFamPayDeposit,
 } from './src/lib/famappGateway.ts';
 import {
+  checkBinanceHealth,
+  getBinanceSettings,
+  saveBinanceSettings,
+  verifyBinanceDeposit,
+} from './src/lib/binanceGateway.ts';
+import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
@@ -53,6 +59,7 @@ import {
 import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
+  AdminBinanceSettingsSchema,
   AdminCatalogSyncQuerySchema,
   AdminOrderIdSchema,
   AdminOrderStatusUpdateSchema,
@@ -61,6 +68,7 @@ import {
   AdminPaymentSettingsSchema,
   AdminSavePaymentMethodsSchema,
   AdminWalletAdjustSchema,
+  BinanceVerifySchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreatePaymentSchema,
@@ -138,6 +146,8 @@ const SASTASMS_API_URL =
 const SASTASMS_API_KEY = process.env.SASTASMS_API_KEY || '';
 const FAMPAY_API_URL = process.env.FAMPAY_API_URL || 'https://famapp.nobelots.cv';
 const FAMPAY_API_KEY = process.env.FAMPAY_API_KEY || '';
+const BINANCE_API_KEY = process.env.BINANCE_API_KEY || '';
+const BINANCE_API_SECRET = process.env.BINANCE_API_SECRET || '';
 const FIREBASE_PROJECT_ID =
   process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'vault-panel-ca732';
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
@@ -248,6 +258,14 @@ function getFamPayEnv() {
     fampayApiKey: FAMPAY_API_KEY,
     supabaseUrl: SUPABASE_URL,
     supabaseKey: SUPABASE_KEY,
+  };
+}
+
+function getBinanceEnv() {
+  return {
+    ...getFamPayEnv(),
+    binanceApiKey: BINANCE_API_KEY,
+    binanceApiSecret: BINANCE_API_SECRET,
   };
 }
 
@@ -553,6 +571,23 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { status: 'success', data: settings });
       }
 
+      if (pathname === '/api/payments/binance/health' && req.method === 'GET') {
+        const health = await checkBinanceHealth(getBinanceEnv());
+        return sendJson(res, 200, health);
+      }
+
+      if (pathname === '/api/payments/binance/settings' && req.method === 'GET') {
+        const bnEnv = getBinanceEnv();
+        const settings = await getBinanceSettings(bnEnv);
+        return sendJson(res, 200, {
+          status: 'success',
+          data: {
+            ...settings,
+            configured: Boolean(BINANCE_API_KEY && BINANCE_API_SECRET),
+          },
+        });
+      }
+
       if (pathname === '/api/payments/webhook' && req.method === 'POST') {
         const rawBuf = await readRawBody(req, 64 * 1024).catch(() => null);
         if (!rawBuf) {
@@ -643,6 +678,32 @@ const server = http.createServer(async (req, res) => {
           utr: validated.utr,
           transactionId: validated.transactionId,
           invoiceId: validated.invoiceId,
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+
+      if (pathname === '/api/payments/binance/settings' && req.method === 'POST') {
+        if (!isAdmin) {
+          return sendJson(res, 403, { status: 'error', error: 'Administrative privilege required' });
+        }
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminBinanceSettingsSchema, rawBody, res);
+        if (!validated) return;
+        const saved = await saveBinanceSettings(getBinanceEnv(), validated);
+        return sendJson(res, 200, { status: 'success', data: saved });
+      }
+
+      if (pathname === '/api/payments/binance/verify' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(BinanceVerifySchema, rawBody, res);
+        if (!validated) return;
+        const result = await verifyBinanceDeposit(getBinanceEnv(), {
+          userId: verified.uid,
+          userEmail: verified.email,
+          mode: validated.mode,
+          referenceId: validated.referenceId,
         });
         return sendJson(res, result.statusCode, result.body);
       }
