@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { Shield, Loader2 } from 'lucide-react';
+import { Shield } from 'lucide-react';
+import { SquareMorphLoader } from './SquareMorphLoader';
 import { useAuth } from '../context/AuthContext';
 import { auth } from '../lib/firebase';
 
@@ -11,8 +12,8 @@ export const AuthLoadingScreen: React.FC = () => (
         <Shield className="w-7 h-7 text-cyan-400" />
       </div>
     </div>
-    <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-200">
-      <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+    <div className="flex items-center gap-3 text-sm font-semibold text-slate-200">
+      <SquareMorphLoader className="w-4 h-4 text-cyan-400" label="Verifying session" />
       <span>Verifying your VAULT PANEL session...</span>
     </div>
   </div>

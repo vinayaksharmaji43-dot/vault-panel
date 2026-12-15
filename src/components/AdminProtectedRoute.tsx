@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { Shield, Loader2 } from 'lucide-react';
+import { Shield } from 'lucide-react';
+import { SquareMorphLoader } from './SquareMorphLoader';
 import { useAuth } from '../context/AuthContext';
 
 const ADMIN_ROLES = ['admin', 'super_admin', 'support'];
@@ -13,8 +14,8 @@ export const AdminLoadingScreen: React.FC = () => (
         <Shield className="w-7 h-7 text-amber-400" />
       </div>
     </div>
-    <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-200">
-      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+    <div className="flex items-center gap-3 text-sm font-semibold text-slate-200">
+      <SquareMorphLoader className="w-4 h-4 text-amber-400" label="Verifying Admin Access" />
       <span>Verifying Admin Access...</span>
     </div>
   </div>

@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { SquareMorphLoader } from './components/SquareMorphLoader';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './components/admin/ToastProvider';
 import { ProtectedRoute } from './components/ProtectedRoute';
@@ -106,8 +106,8 @@ const LegalPage = lazyWithRetry(() =>
 
 const ViewFallback = () => (
   <div className="flex items-center justify-center min-h-[50vh] p-8">
-    <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-400">
-      <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+    <div className="flex flex-col items-center gap-3 text-xs font-semibold text-slate-400">
+      <SquareMorphLoader className="w-7 h-7 text-cyan-400" label="Loading view" />
       <span>Loading view...</span>
     </div>
   </div>

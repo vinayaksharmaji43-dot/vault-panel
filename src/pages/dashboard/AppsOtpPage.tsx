@@ -7,7 +7,6 @@ import {
   Clock,
   Copy,
   Globe,
-  Loader2,
   MessageSquareCode,
   Phone,
   RefreshCw,
@@ -19,6 +18,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
   userBuyOtpNumber,
   userCheckOtpStatus,
@@ -581,7 +581,7 @@ export const AppsOtpPage: React.FC = () => {
                       </div>
                     ) : (
                       <div className="flex items-center gap-2 text-xs text-slate-300 mt-1">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                        <SquareMorphLoader className="w-3.5 h-3.5 text-cyan-400" />
                         <span>
                           Auto-checking every 5s • Time left:{' '}
                           <strong className="font-mono text-cyan-300">
@@ -832,7 +832,7 @@ export const AppsOtpPage: React.FC = () => {
 
             {loadingPrices ? (
               <div className="p-8 rounded-2xl bg-slate-950/75 border border-slate-800 text-xs text-slate-300 flex items-center justify-center gap-2.5">
-                <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                <SquareMorphLoader className="w-4 h-4 text-cyan-400" />
                 <span>Loading live country prices &amp; stock for {selectedService.name}...</span>
               </div>
             ) : normalizedCountryOptions.length === 0 ? (
@@ -912,7 +912,7 @@ export const AppsOtpPage: React.FC = () => {
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:brightness-110 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition-all cursor-pointer disabled:opacity-60"
             >
               {buying ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <SquareMorphLoader className="w-4 h-4" />
               ) : (
                 <ShoppingBag className="w-4 h-4" />
               )}
@@ -947,7 +947,7 @@ export const AppsOtpPage: React.FC = () => {
 
         {loading ? (
           <div className="p-12 rounded-2xl bg-slate-900/50 border border-slate-800 text-center text-xs text-slate-400">
-            <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-cyan-400" />
+            <SquareMorphLoader className="w-6 h-6 mx-auto mb-2 text-cyan-400" />
             Loading approved OTP apps...
           </div>
         ) : filteredServices.length === 0 ? (
@@ -1255,7 +1255,7 @@ export const AppsOtpPage: React.FC = () => {
                       </div>
                     ) : (
                       <div className="flex items-center gap-2.5 text-xs text-slate-300 mt-1.5">
-                        <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                        <SquareMorphLoader className="w-4 h-4 text-cyan-400 shrink-0" />
                         <span>Listening for incoming SMS (auto-check every 5s)...</span>
                       </div>
                     )}
@@ -1501,7 +1501,7 @@ export const AppsOtpPage: React.FC = () => {
                     className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-white shadow-lg shadow-rose-600/25 cursor-pointer"
                   >
                     {isCancelling ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <SquareMorphLoader className="w-4 h-4" />
                     ) : (
                       <XCircle className="w-4 h-4" />
                     )}

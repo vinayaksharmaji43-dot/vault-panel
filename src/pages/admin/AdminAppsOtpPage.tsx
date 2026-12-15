@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  Loader2,
   RefreshCw,
   Search,
   Smartphone,
@@ -20,6 +19,7 @@ import {
 } from '../../lib/appsOtpApi';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 
 const PAGE_SIZE = 100;
 
@@ -330,7 +330,7 @@ export const AdminAppsOtpPage: React.FC = () => {
                   {loading ? (
                     <tr>
                       <td colSpan={6} className="px-5 py-10 text-center text-slate-400">
-                        <Loader2 className="w-5 h-5 animate-spin inline mr-2 text-amber-400" />
+                        <SquareMorphLoader className="w-5 h-5 mr-2 text-amber-400" />
                         Loading SastaSMS catalog...
                       </td>
                     </tr>
@@ -380,7 +380,7 @@ export const AdminAppsOtpPage: React.FC = () => {
                               }`}
                             >
                               {togglingCode === s.code ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <SquareMorphLoader className="w-3.5 h-3.5" />
                               ) : s.approved ? (
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               ) : (

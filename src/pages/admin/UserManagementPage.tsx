@@ -13,10 +13,10 @@ import {
   UserPlus,
   Crown,
   LifeBuoy,
-  Loader2,
   X,
   PlusCircle,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
   collection,
   getDocs,
@@ -448,7 +448,7 @@ export const UserManagementPage: React.FC = () => {
                 <tr>
                   <td colSpan={7} className="px-5 py-12 text-center text-slate-500">
                     <div className="flex items-center justify-center gap-2 text-sm text-slate-400">
-                      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                      <SquareMorphLoader className="w-4 h-4 text-amber-400" />
                       Loading users list...
                     </div>
                   </td>
@@ -613,7 +613,7 @@ export const UserManagementPage: React.FC = () => {
                 >
                   {creatingAdmin ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <SquareMorphLoader className="w-3.5 h-3.5" />
                       Assigning...
                     </>
                   ) : (

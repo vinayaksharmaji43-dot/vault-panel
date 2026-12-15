@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Loader2, Send, Trash2 } from 'lucide-react';
+import { Send, Trash2 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { formatDate } from '../../lib/formatters';
 import {
   deleteAdminNotification,
@@ -236,7 +237,7 @@ export const AdminNotificationsPage: React.FC = () => {
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white font-bold hover:brightness-110 disabled:opacity-60 transition-all cursor-pointer"
           >
             {sending ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <SquareMorphLoader className="w-3.5 h-3.5" />
             ) : (
               <Send className="w-3.5 h-3.5" />
             )}
@@ -302,7 +303,7 @@ export const AdminNotificationsPage: React.FC = () => {
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         {deletingId === n.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <SquareMorphLoader className="w-3.5 h-3.5" />
                         ) : (
                           <Trash2 className="w-3.5 h-3.5" />
                         )}

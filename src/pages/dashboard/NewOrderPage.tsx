@@ -6,7 +6,6 @@ import {
   Wallet,
   AlertCircle,
   CheckCircle2,
-  Loader2,
   Layers,
   ChevronDown,
   Search,
@@ -23,6 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../lib/formatters';
 import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import { PlatformLogo } from '../../components/PlatformLogo';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import { fetchUserWalletAndTransactions, getApiBase } from '../../lib/walletApi';
 import {
@@ -811,7 +811,7 @@ export const NewOrderPage: React.FC = () => {
           className="w-full py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
         >
           {submitting ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <SquareMorphLoader className="w-4 h-4" />
           ) : (
             <PlusCircle className="w-4 h-4" />
           )}

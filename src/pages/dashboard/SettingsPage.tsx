@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { Save, CheckCircle2, AlertCircle, Loader2, Shield } from 'lucide-react';
+import { Save, CheckCircle2, AlertCircle, Shield } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../context/AuthContext';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 
 export const SettingsPage: React.FC = () => {
   const { user, userProfile, refreshProfile } = useAuth();
@@ -108,7 +109,7 @@ export const SettingsPage: React.FC = () => {
           disabled={saving}
           className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition-all cursor-pointer disabled:opacity-60"
         >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          {saving ? <SquareMorphLoader className="w-4 h-4" /> : <Save className="w-4 h-4" />}
           <span>{saving ? 'Saving...' : 'Save Preferences'}</span>
         </button>
       </form>

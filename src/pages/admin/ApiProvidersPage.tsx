@@ -8,12 +8,12 @@ import {
   X,
   Trash2,
   Edit2,
-  Loader2,
   ShieldCheck,
   Database,
   RotateCcw,
   Download,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
   getApiProviders,
   saveApiProvider,
@@ -286,7 +286,7 @@ export const ApiProvidersPage: React.FC = () => {
         {loading ? (
           <div className="col-span-full py-16 text-center text-slate-500 text-sm">
             <div className="flex items-center justify-center gap-2 text-slate-400">
-              <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+              <SquareMorphLoader className="w-5 h-5 text-amber-400" />
               Loading API providers from Supabase...
             </div>
           </div>
@@ -524,7 +524,7 @@ export const ApiProvidersPage: React.FC = () => {
                 >
                   {saving ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <SquareMorphLoader className="w-3.5 h-3.5" />
                       <span>Saving...</span>
                     </>
                   ) : (

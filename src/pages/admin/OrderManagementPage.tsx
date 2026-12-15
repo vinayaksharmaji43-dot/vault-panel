@@ -13,12 +13,12 @@ import {
   Send,
   RefreshCw,
   Server,
-  Loader2,
   CheckCircle2,
   Sparkles,
   BellRing,
   CheckCheck,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
 import {
   dispatchOrderToProviderApi,
@@ -813,7 +813,7 @@ export const OrderManagementPage: React.FC = () => {
                               className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-sm shadow-emerald-500/20 transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
                             >
                               {completingId === o.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <SquareMorphLoader className="w-3.5 h-3.5" />
                               ) : (
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               )}
@@ -828,7 +828,7 @@ export const OrderManagementPage: React.FC = () => {
                               className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-semibold text-emerald-300 transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
                             >
                               {dispatchingId === o.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <SquareMorphLoader className="w-3.5 h-3.5" />
                               ) : (
                                 <Send className="w-3.5 h-3.5" />
                               )}
@@ -1076,7 +1076,7 @@ export const OrderManagementPage: React.FC = () => {
                               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                             >
                               {completingId === selectedOrder.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <SquareMorphLoader className="w-3.5 h-3.5" />
                               ) : (
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               )}
@@ -1130,7 +1130,7 @@ export const OrderManagementPage: React.FC = () => {
                         className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         {dispatchingId === selectedOrder.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <SquareMorphLoader className="w-3.5 h-3.5" />
                         ) : (
                           <Send className="w-3.5 h-3.5" />
                         )}

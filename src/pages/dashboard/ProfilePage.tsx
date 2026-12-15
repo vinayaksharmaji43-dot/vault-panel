@@ -7,7 +7,6 @@ import {
   User as UserIcon,
   Lock,
   Camera,
-  Loader2,
   Wallet,
   TrendingUp,
   ShoppingBag,
@@ -23,6 +22,7 @@ import { updateProfile } from 'firebase/auth';
 import { db, auth } from '../../lib/firebase';
 import { uploadFileToSupabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
 import { CardsSkeleton } from '../../components/dashboard/LoadingSkeleton';
@@ -221,7 +221,7 @@ export const ProfilePage: React.FC = () => {
 
             <label className="absolute inset-0 rounded-2xl bg-slate-950/70 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-white cursor-pointer transition-opacity text-[10px] font-semibold">
               {uploadingAvatar ? (
-                <Loader2 className="w-5 h-5 animate-spin text-cyan-400" />
+                <SquareMorphLoader className="w-5 h-5 text-cyan-400" />
               ) : (
                 <>
                   <Camera className="w-5 h-5 text-cyan-400 mb-0.5" />

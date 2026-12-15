@@ -4,8 +4,8 @@ import {
   Shield,
   Save,
   Send,
-  Loader2,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import {
@@ -145,7 +145,7 @@ export const AdminSettingsPage: React.FC = () => {
               <Settings className="w-4 h-4 text-amber-400" />
               <span>Core Platform Configuration</span>
             </h2>
-            {loading && <Loader2 className="w-4 h-4 text-slate-400 animate-spin" />}
+            {loading && <SquareMorphLoader className="w-4 h-4 text-slate-400" />}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -327,7 +327,7 @@ export const AdminSettingsPage: React.FC = () => {
             disabled={saving}
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs font-bold hover:brightness-110 disabled:opacity-60 transition-all cursor-pointer"
           >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            {saving ? <SquareMorphLoader className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
             <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
           </button>
         </div>

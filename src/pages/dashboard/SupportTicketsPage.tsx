@@ -4,7 +4,6 @@ import {
   Send,
   AlertCircle,
   CheckCircle2,
-  Loader2,
   MessageSquare,
   Paperclip,
   X,
@@ -16,6 +15,7 @@ import {
   Check,
 } from 'lucide-react';
 import { uploadFileToSupabase } from '../../lib/supabase';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
   createSupportTicket,
   fetchUserSupportTickets,
@@ -346,7 +346,7 @@ export const SupportTicketsPage: React.FC = () => {
                 </span>
                 {uploadingAttachment ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-cyan-400 font-medium ml-1">
-                    <Loader2 className="w-3 h-3 animate-spin" /> Uploading ({uploadProgress}%)...
+                    <SquareMorphLoader className="w-3 h-3" /> Uploading ({uploadProgress}%)...
                   </span>
                 ) : uploadedUrl ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-semibold ml-1">
@@ -380,7 +380,7 @@ export const SupportTicketsPage: React.FC = () => {
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-xs sm:text-sm font-semibold text-white transition-all cursor-pointer disabled:opacity-60"
         >
           {submitting || uploadingAttachment ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <SquareMorphLoader className="w-4 h-4" />
           ) : (
             <Send className="w-4 h-4" />
           )}

@@ -7,9 +7,9 @@ import {
   ClipboardList,
   Tag,
   ArrowRight,
-  Loader2,
   Sparkles,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../SquareMorphLoader';
 import { fetchApprovedServices, getCachedApprovedServices } from '../../lib/servicesManager';
 import { formatCurrency, getOrderStatusBadge } from '../../lib/formatters';
 import type { OrderDoc, ServiceDoc } from '../../types/dashboard';
@@ -269,7 +269,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             placeholder="Search services, categories, or order IDs..."
             className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none min-w-0"
           />
-          {loadingServices && <Loader2 className="w-4 h-4 animate-spin text-blue-400 shrink-0" />}
+          {loadingServices && <SquareMorphLoader className="w-4 h-4 text-blue-400 shrink-0" label="Searching services" />}
           <kbd className="hidden sm:inline-flex items-center px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-400">
             ESC
           </kbd>

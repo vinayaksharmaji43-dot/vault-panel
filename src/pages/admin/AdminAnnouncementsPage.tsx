@@ -13,11 +13,11 @@ import {
   Clock,
   AlertTriangle,
   Power,
-  Loader2,
   Search,
   X,
   RefreshCw,
 } from 'lucide-react';
+import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
   adminDeleteAnnouncement,
   adminFetchAllAnnouncements,
@@ -556,7 +556,7 @@ export const AdminAnnouncementsPage: React.FC = () => {
                       className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {deletingId === item.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <SquareMorphLoader className="w-4 h-4" />
                       ) : (
                         <Trash2 className="w-4 h-4" />
                       )}
@@ -916,7 +916,7 @@ export const AdminAnnouncementsPage: React.FC = () => {
                   className="btn-shimmer inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold shadow-lg shadow-blue-600/25 cursor-pointer disabled:opacity-50"
                 >
                   {saving ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <SquareMorphLoader className="w-4 h-4" />
                   ) : (
                     <CheckCircle2 className="w-4 h-4" />
                   )}
