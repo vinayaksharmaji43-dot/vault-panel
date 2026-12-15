@@ -20,6 +20,7 @@ import {
   verifyFamPayDeposit,
 } from './src/lib/famappGateway.ts';
 import {
+  adminActionBinanceDeposit,
   checkBinanceHealth,
   getBinanceSettings,
   saveBinanceSettings,
@@ -64,6 +65,7 @@ import {
 import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
+  AdminBinanceActionSchema,
   AdminBinanceSettingsSchema,
   AdminCatalogSyncQuerySchema,
   AdminOrderIdSchema,
@@ -709,6 +711,25 @@ const server = http.createServer(async (req, res) => {
           userEmail: verified.email,
           mode: validated.mode,
           referenceId: validated.referenceId,
+          amountUsdt: validated.amountUsdt,
+        });
+        return sendJson(res, result.statusCode, result.body);
+      }
+
+      if (pathname === '/api/payments/binance/admin-action' && req.method === 'POST') {
+        if (!isAdmin) {
+          return sendJson(res, 403, { status: 'error', error: 'Administrative privilege required' });
+        }
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminBinanceActionSchema, rawBody, res);
+        if (!validated) return;
+        const result = await adminActionBinanceDeposit(getBinanceEnv(), {
+          id: validated.id,
+          action: validated.action,
+          adminEmail: verified.email || verified.uid,
+          amountUsdt: validated.amountUsdt,
+          reason: validated.reason,
         });
         return sendJson(res, result.statusCode, result.body);
       }

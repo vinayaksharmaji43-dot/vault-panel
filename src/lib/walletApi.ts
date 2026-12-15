@@ -2002,8 +2002,9 @@ export async function saveBinanceSettingsAdmin(
 export async function verifyBinanceDepositClient(params: {
   mode: 'pay' | 'deposit';
   referenceId: string;
+  amountUsdt?: number;
 }): Promise<{
-  status: 'Success' | 'Error';
+  status: 'Success' | 'Pending' | 'Error';
   message: string;
   amountUsdt?: number;
   amountInr?: number;
@@ -2026,6 +2027,7 @@ export async function verifyBinanceDepositClient(params: {
     message?: string;
     error?: string;
     data?: {
+      status?: string;
       amountUsdt?: number;
       amountInr?: number;
       referenceId?: string;
@@ -2036,13 +2038,37 @@ export async function verifyBinanceDepositClient(params: {
   if (!res.ok) {
     throw new Error(json?.error || 'Binance verification failed');
   }
+  const isPending = json?.status === 'pending' || json?.data?.status === 'Pending';
   return {
-    status: 'Success',
-    message: json?.message || 'Binance deposit verified!',
+    status: isPending ? 'Pending' : 'Success',
+    message: json?.message || (isPending ? 'Submitted for Admin approval!' : 'Binance deposit verified!'),
     amountUsdt: json?.data?.amountUsdt,
     amountInr: json?.data?.amountInr,
     referenceId: json?.data?.referenceId,
     transactionId: json?.data?.transactionId,
     newBalance: json?.data?.newBalance,
   };
+}
+
+export async function adminActionBinanceDepositClient(params: {
+  id: string;
+  action: 'approve' | 'reject';
+  amountUsdt?: number;
+  reason?: string;
+}): Promise<{ message: string }> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) throw new Error('Authentication required');
+  const res = await fetch(`${getApiBase()}/api/payments/binance/admin-action`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const json = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+  if (!res.ok) {
+    throw new Error(json?.error || 'Failed to update Binance deposit');
+  }
+  return { message: json?.message || 'Updated successfully.' };
 }

@@ -80,6 +80,7 @@ export const WalletPage: React.FC = () => {
   const [binanceSettings, setBinanceSettings] = useState<BinanceGatewaySettings | null>(null);
   const [binanceVerifyMode, setBinanceVerifyMode] = useState<'pay' | 'deposit'>('pay');
   const [binanceRefInput, setBinanceRefInput] = useState('');
+  const [binanceUsdtInput, setBinanceUsdtInput] = useState('');
   const [verifyingBinance, setVerifyingBinance] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [activeOrder, setActiveOrder] = useState<CreatedDepositOrder | null>(null);
@@ -678,19 +679,26 @@ export const WalletPage: React.FC = () => {
                     setVerifyingBinance(true);
                     setDepositNotice(null);
                     try {
+                      const parsedUsdt = Number(binanceUsdtInput);
                       const res = await verifyBinanceDepositClient({
                         mode: binanceVerifyMode,
                         referenceId: binanceRefInput.trim(),
+                        amountUsdt: Number.isFinite(parsedUsdt) && parsedUsdt > 0 ? parsedUsdt : undefined,
                       });
-                      setCreditReceipt({
-                        amount: Number(res.amountInr || 0),
-                        utr: res.referenceId,
-                        transactionId: res.transactionId,
-                        creditedAt: new Date().toISOString(),
-                        newBalance: res.newBalance,
-                      });
+                      if (res.status === 'Success') {
+                        setCreditReceipt({
+                          amount: Number(res.amountInr || 0),
+                          utr: res.referenceId,
+                          transactionId: res.transactionId,
+                          creditedAt: new Date().toISOString(),
+                          newBalance: res.newBalance,
+                        });
+                        setDepositNotice({ type: 'success', text: res.message });
+                      } else {
+                        setDepositNotice({ type: 'info', text: res.message });
+                      }
                       setBinanceRefInput('');
-                      setDepositNotice({ type: 'success', text: res.message });
+                      setBinanceUsdtInput('');
                       await loadWalletData();
                     } catch (err) {
                       setDepositNotice({
@@ -730,6 +738,23 @@ export const WalletPage: React.FC = () => {
                     >
                       USDT On-Chain (TxID)
                     </button>
+                  </div>
+                  <div className="space-y-1">
+                    <input
+                      type="number"
+                      min={binanceSettings.minUsdtAmount}
+                      step="0.01"
+                      required
+                      value={binanceUsdtInput}
+                      onChange={(e) => setBinanceUsdtInput(e.target.value)}
+                      placeholder={`USDT Amount Sent (Min ${binanceSettings.minUsdtAmount} USDT)`}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                    />
+                    {Number(binanceUsdtInput) > 0 && (
+                      <div className="text-[11px] text-emerald-400 font-semibold px-1">
+                        Estimated Credit: ₹{(Number(binanceUsdtInput) * binanceSettings.usdtInrRate).toFixed(2)}
+                      </div>
+                    )}
                   </div>
                   <input
                     type="text"

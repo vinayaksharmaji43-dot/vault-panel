@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency, formatDate } from '../../lib/formatters';
 import {
+  adminActionBinanceDepositClient,
   fetchAllPaymentRecords,
   fetchBinanceHealth,
   fetchBinanceSettings,
@@ -70,6 +71,7 @@ export const PaymentManagementPage: React.FC = () => {
   const [binanceHealth, setBinanceHealth] = useState<BinanceHealthStatus | null>(null);
   const [savingBinance, setSavingBinance] = useState(false);
   const [checkingBinanceHealth, setCheckingBinanceHealth] = useState(false);
+  const [actingPaymentId, setActingPaymentId] = useState<string | null>(null);
 
   const { showToast } = useToast();
 
@@ -448,7 +450,13 @@ export const PaymentManagementPage: React.FC = () => {
                         {p.gatewayOrderId || p.id}
                       </div>
                       <div className="text-[11px] text-cyan-400 mt-0.5">
-                        {(p as any).gatewayType === 'invoice' ? 'Payment Link' : 'UPI QR'}
+                        {(p as any).gatewayType === 'invoice'
+                          ? 'Payment Link'
+                          : (p as any).gatewayType === 'binance_pay'
+                          ? 'Binance Pay'
+                          : (p as any).gatewayType === 'binance_usdt'
+                          ? 'Binance USDT'
+                          : 'UPI QR'}
                       </div>
                     </td>
                     <td className="px-5 py-3.5">
@@ -477,17 +485,69 @@ export const PaymentManagementPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-5 py-3.5">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                          p.status === 'Success'
-                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                            : p.status === 'Pending'
-                            ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
-                            : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                        }`}
-                      >
-                        {p.status}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            p.status === 'Success'
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : p.status === 'Pending'
+                              ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                        {p.status === 'Pending' &&
+                          ((p as any).gatewayType === 'binance_pay' ||
+                            (p as any).gatewayType === 'binance_usdt') && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={actingPaymentId === p.id}
+                                onClick={async () => {
+                                  setActingPaymentId(p.id);
+                                  try {
+                                    const res = await adminActionBinanceDepositClient({
+                                      id: p.id,
+                                      action: 'approve',
+                                    });
+                                    showToast('success', res.message);
+                                    await fetchPaymentsAndSettings();
+                                  } catch (err: any) {
+                                    showToast('error', err?.message || 'Approval failed');
+                                  } finally {
+                                    setActingPaymentId(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-[11px] font-bold text-white cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actingPaymentId === p.id}
+                                onClick={async () => {
+                                  setActingPaymentId(p.id);
+                                  try {
+                                    const res = await adminActionBinanceDepositClient({
+                                      id: p.id,
+                                      action: 'reject',
+                                    });
+                                    showToast('info', res.message);
+                                    await fetchPaymentsAndSettings();
+                                  } catch (err: any) {
+                                    showToast('error', err?.message || 'Reject failed');
+                                  } finally {
+                                    setActingPaymentId(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 disabled:opacity-50 text-[11px] font-bold text-white cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                      </div>
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-300">
                       <div>{formatDate((p as any).verifiedAt || (p as any).paidAt || p.createdAt)}</div>

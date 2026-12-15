@@ -275,6 +275,7 @@ export async function verifyBinanceDeposit(
     userEmail?: string;
     mode: 'pay' | 'deposit';
     referenceId: string;
+    amountUsdt?: number;
   }
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const settings = await getBinanceSettings(env);
@@ -302,16 +303,31 @@ export async function verifyBinanceDeposit(
     };
   }
 
-  // 1. Replay / Duplicate prevention across all users
+  // 1. Replay / Duplicate prevention across all users (Success or Pending)
   const ledger = await getPaymentLedger(env);
   const existing = ledger.find(
     (p) =>
-      p.status === 'Success' &&
+      (p.status === 'Success' || p.status === 'Pending') &&
       ((p.gatewayPaymentId || '').toLowerCase() === refNorm ||
         (p.gatewayOrderId || '').toLowerCase() === refNorm)
   );
   if (existing) {
     if (existing.userId === params.userId) {
+      if (existing.status === 'Pending') {
+        return {
+          statusCode: 200,
+          body: {
+            status: 'pending',
+            message: 'Your Binance payment is already submitted and awaiting Admin approval.',
+            data: {
+              status: 'Pending',
+              amountInr: existing.amount,
+              referenceId: existing.gatewayPaymentId || existing.gatewayOrderId,
+              transactionId: existing.id,
+            },
+          },
+        };
+      }
       return {
         statusCode: 200,
         body: {
@@ -335,7 +351,82 @@ export async function verifyBinanceDeposit(
     };
   }
 
-  // 2. Query Binance Read-Only API (last 7 days)
+  // Helper for manual approval queue when Binance API is geo-blocked / unavailable
+  const queueForManualApproval = async (): Promise<{
+    statusCode: number;
+    body: Record<string, unknown>;
+  }> => {
+    const reqUsdt = Number(params.amountUsdt || 0);
+    if (!Number.isFinite(reqUsdt) || reqUsdt < settings.minUsdtAmount) {
+      return {
+        statusCode: 400,
+        body: {
+          status: 'error',
+          error: `Please enter the USDT amount you sent (minimum ${settings.minUsdtAmount} USDT) so Admin can verify and approve.`,
+        },
+      };
+    }
+    const inrAmount = round2(reqUsdt * settings.usdtInrRate);
+    if (inrAmount < paymentSettings.minDepositAmount || inrAmount > paymentSettings.maxDepositAmount) {
+      return {
+        statusCode: 400,
+        body: {
+          status: 'error',
+          error: `Converted amount ₹${inrAmount} is outside allowed limits (₹${paymentSettings.minDepositAmount} – ₹${paymentSettings.maxDepositAmount}).`,
+        },
+      };
+    }
+
+    const safeSuffix = refRaw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28);
+    const txId = `BN-${safeSuffix}`;
+    const orderId = `BNP-${safeSuffix}`;
+    const nowIso = new Date().toISOString();
+    const label = params.mode === 'pay' ? 'Binance Pay' : 'USDT On-Chain';
+
+    await upsertSupabaseTransaction(env, {
+      id: txId,
+      userId: params.userId,
+      amount: inrAmount,
+      status: 'Pending',
+      description: `Binance ${label} (${reqUsdt} USDT @ ₹${settings.usdtInrRate}) • Pending Admin Approval`,
+      orderId,
+      createdAt: nowIso,
+    });
+
+    const ledgerRecord: PaymentLedgerRecord = {
+      id: txId,
+      userId: params.userId,
+      userEmail: params.userEmail,
+      amount: inrAmount,
+      currency: 'INR',
+      gatewayOrderId: orderId,
+      gatewayPaymentId: refRaw,
+      gatewayType: params.mode === 'pay' ? 'binance_pay' : 'binance_usdt',
+      status: 'Pending',
+      webhookProcessed: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await upsertPaymentLedgerRecord(env, ledgerRecord);
+
+    return {
+      statusCode: 200,
+      body: {
+        status: 'pending',
+        message: `Submitted ${reqUsdt} USDT (₹${inrAmount.toFixed(2)}) for Admin Approval! Your wallet will be credited once verified.`,
+        data: {
+          status: 'Pending',
+          amountUsdt: reqUsdt,
+          amountInr: inrAmount,
+          rate: settings.usdtInrRate,
+          referenceId: refRaw,
+          transactionId: txId,
+        },
+      },
+    };
+  };
+
+  // 2. Query Binance Read-Only API (last 7 days), or fall back to Manual Approval if geo-blocked/unconfigured
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   let matchedUsdt = 0;
   let matchedRef = refRaw;
@@ -348,6 +439,9 @@ export async function verifyBinanceDeposit(
       limit: 100,
     });
     if (!res.ok) {
+      if (res.status === 403 || res.status === 451 || res.status >= 500) {
+        return queueForManualApproval();
+      }
       return {
         statusCode: res.status >= 400 ? res.status : 502,
         body: {
@@ -398,6 +492,9 @@ export async function verifyBinanceDeposit(
       }
     );
     if (!res.ok) {
+      if (res.status === 403 || res.status === 451 || res.status >= 500) {
+        return queueForManualApproval();
+      }
       return {
         statusCode: res.status >= 400 ? res.status : 502,
         body: {
@@ -511,6 +608,130 @@ export async function verifyBinanceDeposit(
         rate: settings.usdtInrRate,
         referenceId: matchedRef,
         transactionId: txId,
+        newBalance: updatedWallet.available_balance,
+      },
+    },
+  };
+}
+
+export async function adminActionBinanceDeposit(
+  env: BinanceEnv,
+  params: {
+    id: string;
+    action: 'approve' | 'reject';
+    adminEmail?: string;
+    amountUsdt?: number;
+    reason?: string;
+  }
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const ledger = await getPaymentLedger(env);
+  const record = ledger.find(
+    (p) => p.id === params.id || p.gatewayOrderId === params.id
+  );
+
+  if (!record) {
+    return {
+      statusCode: 404,
+      body: { status: 'error', error: 'Binance payment record not found.' },
+    };
+  }
+
+  if (record.gatewayType !== 'binance_pay' && record.gatewayType !== 'binance_usdt') {
+    return {
+      statusCode: 400,
+      body: { status: 'error', error: 'Only Binance payment records can be approved/rejected here.' },
+    };
+  }
+
+  if (record.status !== 'Pending') {
+    return {
+      statusCode: 409,
+      body: { status: 'error', error: `Payment is already marked as ${record.status}.` },
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  if (params.action === 'reject') {
+    const reason = (params.reason || '').trim() || 'Rejected by administrator';
+    await upsertSupabaseTransaction(env, {
+      id: record.id,
+      userId: record.userId,
+      amount: record.amount,
+      status: 'Failed',
+      description: `Binance Deposit Rejected (${reason})`,
+      orderId: record.gatewayOrderId,
+      createdAt: record.createdAt || nowIso,
+    });
+    await upsertPaymentLedgerRecord(env, {
+      ...record,
+      status: 'Failed',
+      failureReason: reason,
+      updatedAt: nowIso,
+    });
+    return {
+      statusCode: 200,
+      body: {
+        status: 'success',
+        message: 'Binance deposit request rejected.',
+        data: { id: record.id, status: 'Failed' },
+      },
+    };
+  }
+
+  // Approve & credit wallet atomically
+  const settings = await getBinanceSettings(env);
+  const finalInrAmount =
+    params.amountUsdt && params.amountUsdt > 0
+      ? round2(params.amountUsdt * settings.usdtInrRate)
+      : round2(record.amount);
+
+  if (finalInrAmount <= 0) {
+    return {
+      statusCode: 400,
+      body: { status: 'error', error: 'Deposit amount must be greater than ₹0.' },
+    };
+  }
+
+  const label = record.gatewayType === 'binance_pay' ? 'Binance Pay' : 'USDT On-Chain';
+  const refId = record.gatewayPaymentId || record.gatewayOrderId;
+
+  await upsertSupabaseTransaction(env, {
+    id: record.id,
+    userId: record.userId,
+    amount: finalInrAmount,
+    status: 'Pending',
+    description: `Binance ${label} (Admin Approved by ${params.adminEmail || 'admin'})`,
+    orderId: record.gatewayOrderId,
+    createdAt: record.createdAt || nowIso,
+  });
+
+  const updatedWallet = await creditSupabaseWallet(env, {
+    userId: record.userId,
+    amount: finalInrAmount,
+    transactionId: record.id,
+    utr: refId,
+    description: `Binance ${label} (Approved)`,
+  });
+
+  await upsertPaymentLedgerRecord(env, {
+    ...record,
+    amount: finalInrAmount,
+    status: 'Success',
+    paidAt: nowIso,
+    verifiedAt: nowIso,
+    updatedAt: nowIso,
+  });
+
+  return {
+    statusCode: 200,
+    body: {
+      status: 'success',
+      message: `Approved! ₹${finalInrAmount.toFixed(2)} credited to user wallet.`,
+      data: {
+        id: record.id,
+        status: 'Success',
+        amountInr: finalInrAmount,
         newBalance: updatedWallet.available_balance,
       },
     },

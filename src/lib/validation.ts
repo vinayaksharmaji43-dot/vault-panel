@@ -176,6 +176,16 @@ export const BinanceVerifySchema = z
   .object({
     mode: z.enum(['pay', 'deposit']),
     referenceId: safeText(6, 160),
+    amountUsdt: boundedAmount(0.1, 100_000).optional(),
+  })
+  .strict();
+
+export const AdminBinanceActionSchema = z
+  .object({
+    id: safeText(3, 120),
+    action: z.enum(['approve', 'reject']),
+    amountUsdt: boundedAmount(0.1, 100_000).optional(),
+    reason: safeText(1, 240).optional(),
   })
   .strict();
 

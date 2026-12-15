@@ -20,6 +20,7 @@ import {
   type FamPayEnv,
 } from '../lib/famappGateway';
 import {
+  adminActionBinanceDeposit,
   checkBinanceHealth,
   getBinanceSettings,
   saveBinanceSettings,
@@ -69,6 +70,7 @@ import {
 import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
+  AdminBinanceActionSchema,
   AdminBinanceSettingsSchema,
   AdminOrderIdSchema,
   AdminOrderStatusUpdateSchema,
@@ -1765,6 +1767,27 @@ async function handlePaymentsRoute(
       userEmail: verified.email,
       mode: validated.data.mode,
       referenceId: validated.data.referenceId,
+      amountUsdt: validated.data.amountUsdt,
+    });
+    return jsonResponse(result.body, result.statusCode);
+  }
+
+  if (pathname === '/api/payments/binance/admin-action' && request.method === 'POST') {
+    let adminEmail = verified.email || verified.uid;
+    try {
+      const caller = await verifyAdminCaller(request, env);
+      adminEmail = caller.verified.email || caller.verified.uid;
+    } catch (err: any) {
+      return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+    }
+    const validated = await parseWorkerJsonAndValidate(request, AdminBinanceActionSchema);
+    if (!validated.ok) return validated.response;
+    const result = await adminActionBinanceDeposit(getBinanceEnv(env), {
+      id: validated.data.id,
+      action: validated.data.action,
+      adminEmail,
+      amountUsdt: validated.data.amountUsdt,
+      reason: validated.data.reason,
     });
     return jsonResponse(result.body, result.statusCode);
   }
