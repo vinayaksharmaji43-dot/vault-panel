@@ -49,7 +49,13 @@ export const DEFAULT_BINANCE_SETTINGS: BinanceSettings = {
 };
 
 const BINANCE_SETTINGS_KEY = 'binance_payment_settings';
-const BINANCE_API_BASE = 'https://api.binance.com';
+const BINANCE_API_BASES = [
+  'https://api.binance.com',
+  'https://api1.binance.com',
+  'https://api2.binance.com',
+  'https://api3.binance.com',
+  'https://api4.binance.com',
+];
 
 function round2(n: number): number {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -101,44 +107,56 @@ async function callBinanceSigned<T>(
 
   const query = sp.toString();
   const signature = await signBinanceQuery(query, apiSecret);
-  const url = `${BINANCE_API_BASE}${path}?${query}&signature=${signature}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'X-MBX-APIKEY': apiKey,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    let parsed: unknown = null;
+  let lastError = 'Binance API request failed';
+  let lastStatus = 502;
+
+  for (const base of BINANCE_API_BASES) {
+    const url = `${base}${path}?${query}&signature=${signature}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      parsed = null;
-    }
-    if (!res.ok) {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'X-MBX-APIKEY': apiKey,
+          Accept: 'application/json',
+          'User-Agent': 'VaultPanel-Gateway/1.0',
+        },
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = null;
+      }
+      if (res.ok) {
+        return { ok: true, status: res.status, data: parsed as T };
+      }
       const binanceMsg =
         (parsed as { msg?: string; message?: string } | null)?.msg ||
         (parsed as { message?: string } | null)?.message ||
         `Binance API error (${res.status})`;
-      return { ok: false, status: res.status, data: null, error: binanceMsg };
+      lastStatus = res.status;
+      lastError = binanceMsg;
+      // Only retry next cluster on WAF/geo/edge 403/451/5xx; return immediately on 400/401 API key errors
+      if (res.status !== 403 && res.status !== 451 && res.status < 500) {
+        return { ok: false, status: res.status, data: null, error: binanceMsg };
+      }
+    } catch (err) {
+      lastStatus = 502;
+      lastError =
+        (err as Error)?.name === 'AbortError'
+          ? 'Binance API request timed out'
+          : (err as Error)?.message || 'Network error';
+    } finally {
+      clearTimeout(timer);
     }
-    return { ok: true, status: res.status, data: parsed as T };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 502,
-      data: null,
-      error: (err as Error)?.name === 'AbortError' ? 'Binance API request timed out' : (err as Error)?.message || 'Network error',
-    };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return { ok: false, status: lastStatus, data: null, error: lastError };
 }
 
 export async function getBinanceSettings(env: BinanceEnv): Promise<BinanceSettings> {
