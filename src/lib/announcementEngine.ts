@@ -158,7 +158,9 @@ async function supabaseRest(
   const baseUrl = env.supabaseUrl.replace(/\/+$/, '');
   const headers = new Headers(init.headers || {});
   headers.set('apikey', env.supabaseKey);
-  headers.set('Authorization', `Bearer ${env.supabaseKey}`);
+  if (!env.supabaseKey.startsWith('sb_')) {
+    headers.set('Authorization', `Bearer ${env.supabaseKey}`);
+  }
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
   }

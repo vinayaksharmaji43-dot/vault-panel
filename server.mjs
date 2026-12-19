@@ -791,16 +791,19 @@ const server = http.createServer(async (req, res) => {
       }
       const objectPath = `${checked.safeFolder}/${verified.uid}/${globalThis.crypto.randomUUID()}_${checked.safeFileName}`;
       const baseSupa = SUPABASE_URL.replace(/\/+$/, '');
+      const uploadHeaders = {
+        apikey: SUPABASE_KEY,
+        'Content-Type': checked.detectedMime,
+        'x-upsert': 'false',
+      };
+      if (!SUPABASE_KEY.startsWith('sb_')) {
+        uploadHeaders.Authorization = `Bearer ${SUPABASE_KEY}`;
+      }
       const uploadRes = await fetch(
         `${baseSupa}/storage/v1/object/vault-assets/${objectPath}`,
         {
           method: 'POST',
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            'Content-Type': checked.detectedMime,
-            'x-upsert': 'false',
-          },
+          headers: uploadHeaders,
           body: bytes,
         }
       );
@@ -839,13 +842,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { status: 'error', error: 'Forbidden: cannot access another user file' });
       }
       const baseSupa = SUPABASE_URL.replace(/\/+$/, '');
+      const signHeaders = {
+        apikey: SUPABASE_KEY,
+        'Content-Type': 'application/json',
+      };
+      if (!SUPABASE_KEY.startsWith('sb_')) {
+        signHeaders.Authorization = `Bearer ${SUPABASE_KEY}`;
+      }
       const signRes = await fetch(`${baseSupa}/storage/v1/object/sign/vault-assets/${objectPath}`, {
         method: 'POST',
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-          'Content-Type': 'application/json',
-        },
+        headers: signHeaders,
         body: JSON.stringify({ expiresIn: 300 }),
       });
       if (!signRes.ok) {
@@ -1446,13 +1452,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 403, { error: authErr?.message || 'Admin authorization required' });
       }
       if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const diagHeaders = {
+        apikey: SUPABASE_KEY,
+      };
+      if (!SUPABASE_KEY.startsWith('sb_')) {
+        diagHeaders.Authorization = `Bearer ${SUPABASE_KEY}`;
+      }
       const diagRes = await fetch(
         `${SUPABASE_URL.replace(/\/+$/, '')}/rest/v1/admin_settings?key=eq.notpanel_sync_diagnostics&select=value`,
         {
-          headers: {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-          },
+          headers: diagHeaders,
         }
       );
       const rows = await diagRes.json();

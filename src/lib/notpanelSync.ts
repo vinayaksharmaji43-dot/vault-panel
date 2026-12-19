@@ -128,14 +128,17 @@ async function supabaseFetch(
   init: RequestInit = {}
 ): Promise<Response> {
   const base = supabaseUrl.replace(/\/+$/, '');
+  const headers: Record<string, string> = {
+    apikey: supabaseKey,
+    'Content-Type': 'application/json',
+    ...(init.headers as Record<string, string> | undefined),
+  };
+  if (!supabaseKey.startsWith('sb_')) {
+    headers.Authorization = `Bearer ${supabaseKey}`;
+  }
   return fetch(`${base}/rest/v1${path}`, {
     ...init,
-    headers: {
-      apikey: supabaseKey,
-      Authorization: `Bearer ${supabaseKey}`,
-      'Content-Type': 'application/json',
-      ...(init.headers || {}),
-    },
+    headers,
   });
 }
 

@@ -273,13 +273,17 @@ export class SupabaseAtomicRateLimitStore implements RateLimitStore {
     limit: number,
     windowSeconds: number
   ): Promise<{ count: number; resetAtEpochSec: number }> {
+    const headers: Record<string, string> = {
+      apikey: this.supabaseKey,
+      'Content-Type': 'application/json',
+    };
+    if (!this.supabaseKey.startsWith('sb_')) {
+      headers.Authorization = `Bearer ${this.supabaseKey}`;
+    }
+
     const res = await fetch(`${this.supabaseUrl}/rest/v1/rpc/check_rate_limit`, {
       method: 'POST',
-      headers: {
-        apikey: this.supabaseKey,
-        Authorization: `Bearer ${this.supabaseKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         p_key: key,
         p_limit: limit,
