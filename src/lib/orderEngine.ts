@@ -225,6 +225,7 @@ async function submitOrderToUpstreamProvider(
         'User-Agent': 'VaultPanel-Edge/1.2',
       },
       body: params.toString(),
+      signal: AbortSignal.timeout(12000),
     });
     const rawText = await upstreamRes.text();
     let parsed: { order?: number | string; error?: string } = {};
@@ -289,11 +290,29 @@ export async function createOrderWithSupabaseWallet(
     return { statusCode: 400, body: { error: 'Quantity must be a positive whole number.' } };
   }
 
-  // 1. Idempotency check (prevent duplicate deductions on retry/double-click)
-  const dupRes = await supabaseRest(
-    env,
-    `orders?idempotency_key=eq.${encodeURIComponent(idempotencyKey)}&select=id,total_amount,status`
-  );
+  const serverKey = getServiceServerKey(serviceId);
+  const isSmmVaultService = serverKey === 'server3';
+  const isPrimeSmmService = serverKey === 'server2';
+  const activeMetaKey = isSmmVaultService
+    ? 'smmvault_service_meta'
+    : isPrimeSmmService
+    ? 'primesmm_service_meta'
+    : 'notpanel_service_meta';
+
+  // 1-3. Run idempotency check, service lookup, pricing/meta lookup, and initial wallet read in parallel
+  const [dupRes, svcRes, settingsRes, initialWalletRes] = await Promise.all([
+    supabaseRest(
+      env,
+      `orders?idempotency_key=eq.${encodeURIComponent(idempotencyKey)}&select=id,total_amount,status`
+    ),
+    supabaseRest(env, `services?id=eq.${encodeURIComponent(serviceId)}&select=*`),
+    supabaseRest(
+      env,
+      `admin_settings?key=in.(pricing,pricing_config,${activeMetaKey})&select=key,value`
+    ).catch(() => null),
+    supabaseRest(env, `wallets?user_id=eq.${encodeURIComponent(input.userId)}&select=*`),
+  ]);
+
   if (dupRes.ok) {
     const dupRows = (await dupRes.json()) as Array<{
       id: string;
@@ -311,11 +330,7 @@ export async function createOrderWithSupabaseWallet(
     }
   }
 
-  // 2. Fetch and verify Admin-approved & active service
-  const svcRes = await supabaseRest(
-    env,
-    `services?id=eq.${encodeURIComponent(serviceId)}&select=*`
-  );
+  // 2. Verify Admin-approved & active service
   if (!svcRes.ok) {
     return { statusCode: 500, body: { error: 'Failed reading service catalog.' } };
   }
@@ -348,9 +363,6 @@ export async function createOrderWithSupabaseWallet(
   }
 
   // 3. Server-side authoritative pricing calculation
-  const serverKey = getServiceServerKey(serviceId);
-  const isSmmVaultService = serverKey === 'server3';
-  const isPrimeSmmService = serverKey === 'server2';
   const extServiceId = isSmmVaultService
     ? serviceId.slice('smmvault-'.length)
     : isPrimeSmmService
@@ -366,36 +378,22 @@ export async function createOrderWithSupabaseWallet(
   let metaRateINR = 0;
 
   try {
-    const settingsRes = await supabaseRest(
-      env,
-      `admin_settings?key=in.(pricing,pricing_config,notpanel_service_meta,primesmm_service_meta,smmvault_service_meta)&select=key,value`
-    );
-    if (settingsRes.ok) {
+    if (settingsRes?.ok) {
       const rows = (await settingsRes.json()) as Array<{ key: string; value: any }>;
       const pricingRow =
         rows.find((r) => r.key === 'pricing')?.value ||
         rows.find((r) => r.key === 'pricing_config')?.value;
-      const npMetaRow = rows.find((r) => r.key === 'notpanel_service_meta')?.value;
-      const psMetaRow = rows.find((r) => r.key === 'primesmm_service_meta')?.value;
-      const svMetaRow = rows.find((r) => r.key === 'smmvault_service_meta')?.value;
+      const activeMetaRow = rows.find((r) => r.key === activeMetaKey)?.value;
 
       if (pricingRow?.usdInrRate > 0) {
         exchangeRate = Number(pricingRow.usdInrRate);
       }
 
-      if (isSmmVaultService) {
-        const metaTuple = svMetaRow?.[extServiceId];
-        if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
+      const metaTuple = activeMetaRow?.[extServiceId];
+      if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
+        if (isSmmVaultService || isPrimeSmmService) {
           metaRateINR = Number(metaTuple[0]);
-        }
-      } else if (isPrimeSmmService) {
-        const metaTuple = psMetaRow?.[extServiceId];
-        if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
-          metaRateINR = Number(metaTuple[0]);
-        }
-      } else {
-        const metaTuple = npMetaRow?.[extServiceId];
-        if (Array.isArray(metaTuple) && Number(metaTuple[0]) > 0) {
+        } else {
           metaRateUSD = Number(metaTuple[0]);
         }
       }
@@ -448,10 +446,13 @@ export async function createOrderWithSupabaseWallet(
   let deducted = false;
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const walletRes = await supabaseRest(
-      env,
-      `wallets?user_id=eq.${encodeURIComponent(input.userId)}&select=*`
-    );
+    const walletRes =
+      attempt === 0
+        ? initialWalletRes
+        : await supabaseRest(
+            env,
+            `wallets?user_id=eq.${encodeURIComponent(input.userId)}&select=*`
+          );
     if (!walletRes.ok) {
       return { statusCode: 500, body: { error: 'Unable to verify wallet balance.' } };
     }
