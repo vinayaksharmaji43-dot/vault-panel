@@ -17,6 +17,7 @@ import {
 
 import { VaultBrandIcon } from './VaultBrandIcon';
 import { LiquidButton } from './LiquidButton';
+import { HeroNotificationStack } from './HeroNotificationStack';
 
 interface HeroProps {
   onOpenLogin: () => void;
@@ -50,96 +51,104 @@ export const Hero: React.FC<HeroProps> = ({
       <div className="absolute top-36 right-1/4 w-80 h-80 bg-[#5265FF]/20 rounded-full blur-[110px] pointer-events-none -z-10 animate-aurora" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col items-center text-center max-w-4xl mx-auto">
-          {/* Animated Logo Crest + Tagline Badge */}
-          <div className="inline-flex items-center gap-2.5 pl-2 pr-4 py-1.5 rounded-full bg-[#0B0D1A]/90 border border-[#2B3BFF]/35 text-xs font-semibold text-[#7185FF] mb-6 shadow-[0_8px_28px_-8px_rgba(43,59,255,0.45)] backdrop-blur-md">
-            <VaultBrandIcon className="w-6 h-6 rounded-full" />
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#5265FF] opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#7185FF]" />
-            </span>
-            <span>Dual-Server SMM Growth Platform</span>
-          </div>
-
-          {/* Main Heading */}
-          <h1 className="animate-hero-reveal text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-[-0.03em] text-white leading-[1.08]">
-            Your Digital Services,{' '}
-            <span className="relative inline-block">
-              <span className="bg-gradient-to-r from-[#5265FF] via-[#7185FF] to-[#2B3BFF] bg-clip-text text-transparent animate-text-shimmer drop-shadow-[0_0_28px_rgba(43,59,255,0.55)]">
-                All in One Place.
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 xl:gap-12 items-center">
+          {/* Left Side: Hero Copy & Actions */}
+          <div className="lg:col-span-7 flex flex-col items-center lg:items-start text-center lg:text-left">
+            {/* Animated Logo Crest + Tagline Badge */}
+            <div className="inline-flex items-center gap-2.5 pl-2 pr-4 py-1.5 rounded-full bg-[#0B0D1A]/90 border border-[#2B3BFF]/35 text-xs font-semibold text-[#7185FF] mb-6 shadow-[0_8px_28px_-8px_rgba(43,59,255,0.45)] backdrop-blur-md">
+              <VaultBrandIcon className="w-6 h-6 rounded-full" />
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#5265FF] opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#7185FF]" />
               </span>
-              <span className="animate-underline-sweep absolute -bottom-1.5 left-0 right-0 h-1 rounded-full bg-gradient-to-r from-[#2B3BFF] via-[#7185FF] to-[#5265FF] blur-[1px]" />
-            </span>
-          </h1>
+              <span>Dual-Server SMM Growth Platform</span>
+            </div>
 
-          {/* Subtitle */}
-          <p className="mt-5 text-base sm:text-xl text-[#A1A1B5] max-w-2xl font-normal leading-relaxed">
-            Fast SMM growth, dual-server fulfillment &amp; instant UPI wallet — automated 24/7.
-          </p>
+            {/* Main Heading */}
+            <h1 className="animate-hero-reveal text-4xl sm:text-5xl lg:text-6xl xl:text-[64px] font-extrabold tracking-[-0.03em] text-white leading-[1.08]">
+              Your Digital Services,{' '}
+              <span className="relative inline-block">
+                <span className="bg-gradient-to-r from-[#5265FF] via-[#7185FF] to-[#2B3BFF] bg-clip-text text-transparent animate-text-shimmer drop-shadow-[0_0_28px_rgba(43,59,255,0.55)]">
+                  All in One Place.
+                </span>
+                <span className="animate-underline-sweep absolute -bottom-1.5 left-0 right-0 h-1 rounded-full bg-gradient-to-r from-[#2B3BFF] via-[#7185FF] to-[#5265FF] blur-[1px]" />
+              </span>
+            </h1>
 
-          {/* Action Buttons */}
-          <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-3.5 w-full sm:w-auto">
-            {showOrderNowInsteadOfRegister ? (
-              <LiquidButton
-                variant="primary"
-                onClick={onOrderNow || onOpenLogin}
-                className="w-full sm:w-auto px-8 py-4 rounded-xl text-base font-bold"
-              >
-                <Rocket className="w-5 h-5" />
-                <span>Order Now</span>
-                <ChevronRight className="w-5 h-5" />
-              </LiquidButton>
-            ) : (
-              <LiquidButton
-                variant="primary"
-                onClick={onOpenRegister || onOpenLogin}
-                className="w-full sm:w-auto px-8 py-4 rounded-xl text-base font-semibold"
-              >
-                <Sparkles className="w-5 h-5" />
-                <span>Create Account (Register)</span>
-              </LiquidButton>
-            )}
+            {/* Subtitle */}
+            <p className="mt-5 text-base sm:text-lg xl:text-xl text-[#A1A1B5] max-w-2xl font-normal leading-relaxed">
+              Fast SMM growth, dual-server fulfillment &amp; instant UPI wallet — automated 24/7.
+            </p>
 
-            {isLoggedIn ? (
+            {/* Action Buttons */}
+            <div className="mt-9 flex flex-col sm:flex-row flex-wrap items-center justify-center lg:justify-start gap-3.5 w-full sm:w-auto">
+              {showOrderNowInsteadOfRegister ? (
+                <LiquidButton
+                  variant="primary"
+                  onClick={onOrderNow || onOpenLogin}
+                  className="w-full sm:w-auto px-8 py-4 rounded-xl text-base font-bold"
+                >
+                  <Rocket className="w-5 h-5" />
+                  <span>Order Now</span>
+                  <ChevronRight className="w-5 h-5" />
+                </LiquidButton>
+              ) : (
+                <LiquidButton
+                  variant="primary"
+                  onClick={onOpenRegister || onOpenLogin}
+                  className="w-full sm:w-auto px-8 py-4 rounded-xl text-base font-semibold"
+                >
+                  <Sparkles className="w-5 h-5" />
+                  <span>Create Account (Register)</span>
+                </LiquidButton>
+              )}
+
+              {isLoggedIn ? (
+                <LiquidButton
+                  variant="secondary"
+                  onClick={onOpenDashboard || onOpenLogin}
+                  className="w-full sm:w-auto px-7 py-4 rounded-xl text-base font-semibold"
+                >
+                  <LayoutDashboard className="w-5 h-5 text-[#7185FF]" />
+                  <span>Dashboard</span>
+                </LiquidButton>
+              ) : (
+                <LiquidButton
+                  variant="secondary"
+                  onClick={onOpenLogin}
+                  className="w-full sm:w-auto px-7 py-4 rounded-xl text-base font-semibold"
+                >
+                  <LogIn className="w-5 h-5 text-[#7185FF]" />
+                  <span>Login</span>
+                </LiquidButton>
+              )}
+
               <LiquidButton
                 variant="secondary"
-                onClick={onOpenDashboard || onOpenLogin}
-                className="w-full sm:w-auto px-7 py-4 rounded-xl text-base font-semibold"
+                onClick={onExploreHowItWorks}
+                className="w-full sm:w-auto px-6 py-4 rounded-xl text-base font-semibold text-[#A1A1B5] hover:text-white group"
               >
-                <LayoutDashboard className="w-5 h-5 text-[#7185FF]" />
-                <span>Dashboard</span>
+                <span>How It Works</span>
+                <ChevronRight className="w-5 h-5 text-[#7185FF] group-hover:translate-x-1 transition-transform" />
               </LiquidButton>
-            ) : (
-              <LiquidButton
-                variant="secondary"
-                onClick={onOpenLogin}
-                className="w-full sm:w-auto px-7 py-4 rounded-xl text-base font-semibold"
-              >
-                <LogIn className="w-5 h-5 text-[#7185FF]" />
-                <span>Login</span>
-              </LiquidButton>
-            )}
+            </div>
 
-            <LiquidButton
-              variant="secondary"
-              onClick={onExploreHowItWorks}
-              className="w-full sm:w-auto px-6 py-4 rounded-xl text-base font-semibold text-[#A1A1B5] hover:text-white group"
-            >
-              <span>How It Works</span>
-              <ChevronRight className="w-5 h-5 text-[#7185FF] group-hover:translate-x-1 transition-transform" />
-            </LiquidButton>
+            {/* Trust Highlights */}
+            <div className="mt-9 flex flex-wrap items-center justify-center lg:justify-start gap-x-8 gap-y-3 text-xs sm:text-sm text-[#A1A1B5]">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#7185FF]" />
+                <span>Instant Automated Dispatch</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[#5265FF]" />
+                <span>99.98% Service Uptime</span>
+              </div>
+            </div>
           </div>
 
-          {/* Trust Highlights */}
-          <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-xs sm:text-sm text-[#A1A1B5]">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#7185FF]" />
-              <span>Instant Automated Dispatch</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-[#5265FF]" />
-              <span>99.98% Service Uptime</span>
-            </div>
+          {/* Right Side: Hardcoded Animated Service Notification Stack */}
+          <div className="lg:col-span-5 w-full">
+            <HeroNotificationStack />
           </div>
         </div>
 
