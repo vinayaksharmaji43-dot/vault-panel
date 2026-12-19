@@ -4,9 +4,12 @@
  * while keeping PROVIDER_API_KEY strictly on the server.
  */
 
+import dns from 'node:dns';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+
+dns.setDefaultResultOrder('ipv4first');
 import {
   syncAllProviderCatalogs,
   syncFullNotPanelCatalog,
@@ -167,14 +170,19 @@ const TRUST_PROXY_HOPS = Number(
     (process.env.RENDER === 'true' || process.env.TRUST_PROXY === 'true' ? 1 : 0)
 );
 
+const useDistributedRateLimit =
+  process.env.RATE_LIMIT_STORE === 'supabase' ||
+  process.env.NODE_ENV === 'production' ||
+  process.env.RENDER === 'true';
+
 const rateLimitStore = resolveRateLimitStore({
   nodeEnv: process.env.NODE_ENV,
   isRender: process.env.RENDER === 'true',
   trustProxyHops: TRUST_PROXY_HOPS,
   upstashRedisRestUrl: UPSTASH_REDIS_REST_URL,
   upstashRedisRestToken: UPSTASH_REDIS_REST_TOKEN,
-  supabaseUrl: SUPABASE_URL,
-  supabaseKey: SUPABASE_KEY,
+  supabaseUrl: useDistributedRateLimit ? SUPABASE_URL : undefined,
+  supabaseKey: useDistributedRateLimit ? SUPABASE_KEY : undefined,
 });
 const rateLimiter = new RateLimiter(rateLimitStore);
 
