@@ -133,11 +133,84 @@ export async function listAuthorizedUserTickets(
     return { statusCode: 502, body: { status: 'error', error: 'Failed to load support tickets' } };
   }
   const rows = (await res.json()) as Array<{ value?: unknown }>;
-  const all = Array.isArray(rows?.[0]?.value)
-    ? (rows[0].value as Array<Record<string, unknown>>)
+  const rawVal = rows?.[0]?.value as
+    | { items?: Array<Record<string, unknown>> }
+    | Array<Record<string, unknown>>
+    | undefined;
+  const all = Array.isArray(rawVal)
+    ? rawVal
+    : Array.isArray(rawVal?.items)
+    ? rawVal.items
     : [];
   const filtered = isAdmin ? all : all.filter((t) => t.userId === callerUid);
   return { statusCode: 200, body: { status: 'success', data: filtered } };
+}
+
+export async function createAuthorizedUserTicket(
+  env: AuthzEnv,
+  callerUid: string,
+  callerEmail: string,
+  input: {
+    subject: string;
+    message: string;
+    attachmentUrl?: string | null;
+    attachmentName?: string | null;
+  }
+): Promise<AuthzResult> {
+  const cfg = getBaseAndHeaders(env);
+  if (!cfg) {
+    return { statusCode: 503, body: { status: 'error', error: 'Database service unavailable' } };
+  }
+
+  const nowIso = new Date().toISOString();
+  const shortSuffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const id = `tkt_${Date.now()}_${shortSuffix.toLowerCase()}`;
+  const ticketId = `TKT-${Date.now().toString().slice(-6)}-${shortSuffix}`;
+
+  const record: Record<string, unknown> = {
+    id,
+    ticketId,
+    userId: callerUid,
+    userEmail: callerEmail,
+    subject: input.subject.trim(),
+    message: input.message.trim(),
+    attachmentUrl: input.attachmentUrl || null,
+    attachmentName: input.attachmentName || null,
+    status: 'Open',
+    adminReply: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const getRes = await fetch(
+    `${cfg.baseUrl}/rest/v1/admin_settings?key=eq.support_tickets&select=value`,
+    { headers: cfg.headers }
+  );
+  if (!getRes.ok) {
+    return { statusCode: 502, body: { status: 'error', error: 'Failed to load support tickets' } };
+  }
+  const rows = (await getRes.json()) as Array<{ value?: unknown }>;
+  const rawVal = rows?.[0]?.value as
+    | { items?: Array<Record<string, unknown>> }
+    | Array<Record<string, unknown>>
+    | undefined;
+  const existing = Array.isArray(rawVal)
+    ? rawVal
+    : Array.isArray(rawVal?.items)
+    ? rawVal.items
+    : [];
+  const next = [record, ...existing.filter((t) => t?.id !== id)].slice(0, 500);
+
+  const saveRes = await fetch(`${cfg.baseUrl}/rest/v1/admin_settings?on_conflict=key`, {
+    method: 'POST',
+    headers: { ...cfg.headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'support_tickets', value: next, updated_at: nowIso }]),
+  });
+  if (!saveRes.ok) {
+    return { statusCode: 502, body: { status: 'error', error: 'Failed to save support ticket' } };
+  }
+
+  return { statusCode: 201, body: { status: 'success', data: record } };
 }
 
 export async function listAuthorizedUserNotifications(

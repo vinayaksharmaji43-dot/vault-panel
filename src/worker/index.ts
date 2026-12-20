@@ -82,6 +82,7 @@ import {
   BinanceVerifySchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
+  CreateSupportTicketSchema,
   CreatePaymentSchema,
   DismissAnnouncementSchema,
   OtpActionSchema,
@@ -101,6 +102,7 @@ import {
 } from '../lib/validation';
 import {
   completeUserRegistration,
+  createAuthorizedUserTicket,
   executeAdminWalletAdjustmentServer,
   getAdminOverviewDataServer,
   getAuthorizedUserWallet,
@@ -1967,6 +1969,17 @@ async function routeWorkerApi(
           verified.uid,
           verified.email || '',
           validated.data.displayName
+        );
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/tickets' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, CreateSupportTicketSchema);
+        if (!validated.ok) return validated.response;
+        const r = await createAuthorizedUserTicket(
+          authzEnv,
+          verified.uid,
+          verified.email || '',
+          validated.data
         );
         return jsonResponse(r.body, r.statusCode);
       }

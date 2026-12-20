@@ -81,6 +81,7 @@ import {
   BinanceVerifySchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
+  CreateSupportTicketSchema,
   CreatePaymentSchema,
   DismissAnnouncementSchema,
   OtpActionSchema,
@@ -102,6 +103,7 @@ import {
 } from './src/lib/validation.ts';
 import {
   completeUserRegistration,
+  createAuthorizedUserTicket,
   executeAdminWalletAdjustmentServer,
   getAdminOverviewDataServer,
   getAuthorizedUserWallet,
@@ -1196,6 +1198,19 @@ const server = http.createServer(async (req, res) => {
           verified.uid,
           verified.email || '',
           validated.displayName
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/tickets' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(CreateSupportTicketSchema, rawBody, res);
+        if (!validated) return;
+        const result = await createAuthorizedUserTicket(
+          authzEnv,
+          verified.uid,
+          verified.email || '',
+          validated.data
         );
         return sendJson(res, result.statusCode, result.body);
       }

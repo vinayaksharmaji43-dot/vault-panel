@@ -16,12 +16,13 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { fetchAdminSettingKv, saveAdminSettingKv } from './adminSettingsClient';
+import { getApiBase } from './walletApi';
 import type { AdminSupportTicket, TicketStatus } from '../types/admin';
 import type { SupportTicketDoc } from '../types/dashboard';
 
-export const SUPPORT_TICKETS_SETTING_KEY = 'platform_support_tickets';
+export const SUPPORT_TICKETS_SETTING_KEY = 'support_tickets';
 const MAX_STORED_TICKETS = 500;
 const FIRESTORE_TIMEOUT_MS = 2500;
 
@@ -71,7 +72,7 @@ async function readSupabaseTickets(): Promise<StoredSupportTicket[]> {
 
 async function writeSupabaseTickets(items: StoredSupportTicket[]): Promise<void> {
   const trimmed = items.slice(0, MAX_STORED_TICKETS);
-  await saveAdminSettingKv(SUPPORT_TICKETS_SETTING_KEY, { items: trimmed });
+  await saveAdminSettingKv(SUPPORT_TICKETS_SETTING_KEY, trimmed);
 }
 
 function mergeTickets(
@@ -96,38 +97,38 @@ function mergeTickets(
 export async function createSupportTicket(
   input: CreateSupportTicketInput
 ): Promise<StoredSupportTicket> {
-  const nowIso = new Date().toISOString();
-  const shortSuffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-  const id = `tkt_${Date.now()}_${shortSuffix.toLowerCase()}`;
-  const ticketId = `TKT-${Date.now().toString().slice(-6)}-${shortSuffix}`;
-
-  const record: StoredSupportTicket = {
-    id,
-    ticketId,
-    userId: input.userId,
-    userEmail: input.userEmail,
-    subject: input.subject.trim(),
-    message: input.message.trim(),
-    attachmentUrl: input.attachmentUrl || null,
-    attachmentName: input.attachmentName || null,
-    status: 'Open',
-    adminReply: null,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-
-  let existing: StoredSupportTicket[] = [];
-  try {
-    existing = await readSupabaseTickets();
-  } catch {
-    existing = [];
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) {
+    throw new Error('Authentication required. Please sign in again.');
   }
 
-  await writeSupabaseTickets([record, ...existing.filter((t) => t.id !== id)]);
+  const res = await fetch(`${getApiBase()}/api/me/tickets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      subject: input.subject.trim(),
+      message: input.message.trim(),
+      attachmentUrl: input.attachmentUrl || null,
+      attachmentName: input.attachmentName || null,
+    }),
+  });
+
+  const json = (await res.json().catch(() => null)) as {
+    data?: StoredSupportTicket;
+    error?: string;
+  } | null;
+  if (!res.ok || !json?.data) {
+    throw new Error(json?.error || `Failed to submit support ticket (HTTP ${res.status})`);
+  }
+
+  const record = json.data;
 
   // Best-effort Firestore mirror (uses exact schema fields allowed by firestore.rules)
   void withTimeout(
-    setDoc(doc(db, 'supportTickets', id), {
+    setDoc(doc(db, 'supportTickets', record.id), {
       userId: input.userId,
       userEmail: input.userEmail,
       subject: input.subject.trim(),
@@ -149,10 +150,19 @@ export async function createSupportTicket(
 export async function fetchUserSupportTickets(userId: string): Promise<SupportTicketDoc[]> {
   if (!userId) return [];
 
+  const fetchMeTickets = async (): Promise<StoredSupportTicket[]> => {
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (!idToken) return [];
+    const res = await fetch(`${getApiBase()}/api/me/tickets`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    }).catch(() => null);
+    if (!res?.ok) return [];
+    const json = (await res.json().catch(() => null)) as { data?: StoredSupportTicket[] } | null;
+    return Array.isArray(json?.data) ? json.data.filter((t) => t && typeof t.id === 'string') : [];
+  };
+
   const [sbTickets, fsTickets] = await Promise.all([
-    readSupabaseTickets()
-      .then((items) => items.filter((t) => t.userId === userId))
-      .catch(() => [] as StoredSupportTicket[]),
+    fetchMeTickets().catch(() => [] as StoredSupportTicket[]),
     withTimeout(
       (async () => {
         const q = query(collection(db, 'supportTickets'), where('userId', '==', userId));

@@ -243,6 +243,15 @@ export const CompleteRegistrationSchema = z
   })
   .strict();
 
+export const CreateSupportTicketSchema = z
+  .object({
+    subject: safeText(2, 160),
+    message: safeText(5, 3000),
+    attachmentUrl: z.union([safeHttpUrl, z.literal('')]).nullable().optional(),
+    attachmentName: safeText(1, 200).nullable().optional(),
+  })
+  .strict();
+
 export const ProviderQuerySchema = z
   .object({
     provider: providerAliasSchema.optional(),
