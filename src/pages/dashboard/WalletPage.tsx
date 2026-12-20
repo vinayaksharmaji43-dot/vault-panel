@@ -744,10 +744,9 @@ export const WalletPage: React.FC = () => {
                       type="number"
                       min={binanceSettings.minUsdtAmount}
                       step="0.01"
-                      required
                       value={binanceUsdtInput}
                       onChange={(e) => setBinanceUsdtInput(e.target.value)}
-                      placeholder={`USDT Amount Sent (Min ${binanceSettings.minUsdtAmount} USDT)`}
+                      placeholder={`USDT Amount (Optional — Auto-detected, Min ${binanceSettings.minUsdtAmount} USDT)`}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                     />
                     {Number(binanceUsdtInput) > 0 && (
