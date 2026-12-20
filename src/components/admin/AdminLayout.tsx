@@ -29,6 +29,10 @@ import {
 import { VaultBrandIcon } from '../VaultBrandIcon';
 import { AdminNotificationBell } from './AdminNotificationBell';
 import { useAuth } from '../../context/AuthContext';
+import {
+  enableAdminPushOnDevice,
+  isWebPushBrowserSupported,
+} from '../../lib/adminNotificationsClient';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/formatters';
 import {
@@ -62,6 +66,16 @@ export const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showPushPrompt, setShowPushPrompt] = useState(() => {
+    if (!isWebPushBrowserSupported()) return false;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'default') return false;
+    try {
+      return localStorage.getItem('vp_admin_push_prompt_dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [enablingPush, setEnablingPush] = useState(false);
   const [unseenOrderCount, setUnseenOrderCount] = useState(0);
   const [liveOrderAlert, setLiveOrderAlert] = useState<{
     id: string;
@@ -389,6 +403,55 @@ export const AdminLayout: React.FC = () => {
 
         {/* Page Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
+          {showPushPrompt && (
+            <div className="mb-5 p-4 rounded-2xl bg-gradient-to-r from-[#2B3BFF]/20 via-[#0B0D1A] to-indigo-950/60 border border-[#5265FF]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#2B3BFF]/25 border border-[#5265FF]/40 flex items-center justify-center text-[#9AA8FF] shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold text-white">
+                    Enable Admin Push Notifications
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    Get instant alerts on your phone &amp; laptop for new orders, tickets, and deposits.
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      localStorage.setItem('vp_admin_push_prompt_dismissed', '1');
+                    } catch {}
+                    setShowPushPrompt(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  disabled={enablingPush}
+                  onClick={async () => {
+                    setEnablingPush(true);
+                    try {
+                      await enableAdminPushOnDevice();
+                      setShowPushPrompt(false);
+                    } catch {
+                      setShowPushPrompt(false);
+                    } finally {
+                      setEnablingPush(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#2B3BFF] to-[#5265FF] text-white text-xs font-bold hover:brightness-110 cursor-pointer disabled:opacity-60"
+                >
+                  {enablingPush ? 'Enabling...' : 'Enable Push'}
+                </button>
+              </div>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

@@ -5,6 +5,10 @@ import {
   ClipboardList,
   AlertCircle,
   PlusCircle,
+  LifeBuoy,
+  CheckCircle2,
+  Clock,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDate, getOrderStatusBadge } from '../../lib/formatters';
@@ -141,11 +145,19 @@ export const MyOrdersPage: React.FC = () => {
                 <th className="px-5 py-3.5">Quantity</th>
                 <th className="px-5 py-3.5">Order Amount</th>
                 <th className="px-5 py-3.5">Order Date</th>
-                <th className="px-5 py-3.5">Order Status</th>
+                <th className="px-5 py-3.5">Tracking &amp; Status</th>
+                <th className="px-5 py-3.5 text-right">Help</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
-              {filtered.map((order) => (
+              {filtered.map((order) => {
+                const isDone = order.status === 'Completed';
+                const isProcessing = order.status === 'Processing';
+                const isBad =
+                  order.status === 'Failed' ||
+                  order.status === 'Cancelled' ||
+                  order.status === 'Refunded';
+                return (
                 <tr key={order.id} className="hover:bg-slate-900/80">
                   <td className="px-5 py-4 font-mono text-xs text-cyan-300">{order.orderId}</td>
                   <td className="px-5 py-4 font-medium text-white">{order.serviceName}</td>
@@ -154,7 +166,7 @@ export const MyOrdersPage: React.FC = () => {
                     {formatCurrency(order.totalAmount)}
                   </td>
                   <td className="px-5 py-4 text-slate-400 text-xs">{formatDate(order.createdAt)}</td>
-                  <td className="px-5 py-4">
+                  <td className="px-5 py-4 space-y-2">
                     <span
                       className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getOrderStatusBadge(
                         order.status
@@ -162,9 +174,40 @@ export const MyOrdersPage: React.FC = () => {
                     >
                       {order.status}
                     </span>
+                    {/* Compact 3-Step Order Tracking Timeline */}
+                    <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                      <span className="inline-flex items-center gap-0.5 text-emerald-400 font-semibold">
+                        <Clock className="w-3 h-3" />
+                        Placed
+                      </span>
+                      <span className={`h-0.5 w-4 rounded ${isProcessing || isDone ? 'bg-cyan-400' : isBad ? 'bg-rose-500/60' : 'bg-slate-700'}`} />
+                      <span className={`inline-flex items-center gap-0.5 font-semibold ${isProcessing || isDone ? 'text-cyan-300' : isBad ? 'text-rose-400' : 'text-slate-500'}`}>
+                        <Zap className="w-3 h-3" />
+                        {isBad ? order.status : 'Processing'}
+                      </span>
+                      {!isBad && (
+                        <>
+                          <span className={`h-0.5 w-4 rounded ${isDone ? 'bg-emerald-400' : 'bg-slate-700'}`} />
+                          <span className={`inline-flex items-center gap-0.5 font-semibold ${isDone ? 'text-emerald-400' : 'text-slate-500'}`}>
+                            <CheckCircle2 className="w-3 h-3" />
+                            Done
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-5 py-4 text-right">
+                    <Link
+                      to={`/dashboard/support?orderId=${encodeURIComponent(order.orderId)}&service=${encodeURIComponent(order.serviceName)}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-[#2B3BFF]/25 border border-slate-700 hover:border-[#5265FF]/50 text-[11px] font-semibold text-slate-200 hover:text-white transition-colors"
+                    >
+                      <LifeBuoy className="w-3.5 h-3.5 text-[#7185FF]" />
+                      <span>Help / Dispute</span>
+                    </Link>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

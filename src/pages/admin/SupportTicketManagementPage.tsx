@@ -459,9 +459,40 @@ export const SupportTicketManagementPage: React.FC = () => {
 
             {/* Official Admin Reply */}
             <div className="space-y-2 text-xs">
-              <label className="block text-slate-300 font-semibold">
-                Official Response to Customer (Will trigger customer notification)
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-slate-300 font-semibold">
+                  Official Response to Customer (Will trigger customer notification)
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    label: 'Payment Verified',
+                    text: 'Your payment has been verified and credited to your wallet. Thank you for your patience!',
+                  },
+                  {
+                    label: 'Order Processing',
+                    text: 'Your order is currently being processed by our server and should start shortly.',
+                  },
+                  {
+                    label: 'Need Screenshot',
+                    text: 'Please share a clear payment receipt / screenshot or UTR number so we can verify this quickly.',
+                  },
+                  {
+                    label: 'Issue Resolved',
+                    text: 'Your issue has been resolved. Let us know if you need any further assistance!',
+                  },
+                ].map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() => setReplyText(tpl.text)}
+                    className="px-2.5 py-1 rounded-lg bg-[#2B3BFF]/15 hover:bg-[#2B3BFF]/30 border border-[#5265FF]/35 text-[#9AA8FF] hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
               <textarea
                 rows={4}
                 value={replyText}

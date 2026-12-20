@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   LifeBuoy,
   Send,
@@ -34,6 +35,7 @@ import { TableSkeleton } from '../../components/dashboard/LoadingSkeleton';
 import type { SupportTicketDoc } from '../../types/dashboard';
 
 export const SupportTicketsPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const [tickets, setTickets] = useState<SupportTicketDoc[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,8 +43,16 @@ export const SupportTicketsPage: React.FC = () => {
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyingId, setReplyingId] = useState<string | null>(null);
 
-  const [subject, setSubject] = useState('');
-  const [message, setMessage] = useState('');
+  const prefilledOrderId = searchParams.get('orderId') || '';
+  const prefilledService = searchParams.get('service') || '';
+  const [subject, setSubject] = useState(() =>
+    prefilledOrderId ? `Order Help: ${prefilledOrderId}` : ''
+  );
+  const [message, setMessage] = useState(() =>
+    prefilledOrderId
+      ? `Order ID: ${prefilledOrderId}${prefilledService ? ` (${prefilledService})` : ''}\nIssue: `
+      : ''
+  );
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
