@@ -13,6 +13,8 @@ import {
   ANNOUNCEMENTS_SETTING_KEY,
   isAnnouncementVisibleToVisitor,
   sortAnnouncements,
+  type AnnouncementAnalyticsSummary,
+  type PerAnnouncementStat,
   type SaveAnnouncementInput,
   type SiteAnnouncement,
 } from './announcementEngine';
@@ -285,9 +287,43 @@ export async function dismissAnnouncement(
   }
 }
 
+export async function recordAnnouncementView(
+  announcementId: string,
+  userId?: string | null
+): Promise<void> {
+  const uid = userId || auth.currentUser?.uid || null;
+  if (!uid || !announcementId) return;
+
+  try {
+    const viewKey = `vp_ann_viewed_${uid}_${announcementId}`;
+    if (sessionStorage.getItem(viewKey) === '1') return;
+    sessionStorage.setItem(viewKey, '1');
+  } catch {
+    // ignore storage errors
+  }
+
+  const token = await getOptionalAuthToken();
+  if (!token) return;
+
+  try {
+    await fetch(`${getApiBase()}/api/announcements/view`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ announcementId }),
+    });
+  } catch {
+    // Non-blocking view telemetry
+  }
+}
+
 export async function adminFetchAllAnnouncements(): Promise<{
   announcements: SiteAnnouncement[];
   counts: { total: number; active: number; scheduled: number; expired: number; disabled: number };
+  analytics: AnnouncementAnalyticsSummary;
+  perAnnouncementStats: Record<string, PerAnnouncementStat>;
 }> {
   const token = await getRequiredAuthToken();
   const res = await fetch(`${getApiBase()}/api/admin/announcements`, {
@@ -301,6 +337,14 @@ export async function adminFetchAllAnnouncements(): Promise<{
   return {
     announcements: data.announcements || [],
     counts: data.counts || { total: 0, active: 0, scheduled: 0, expired: 0, disabled: 0 },
+    analytics: data.analytics || {
+      totalAnnouncements: (data.announcements || []).length,
+      totalEligibleUsers: 0,
+      totalViews: 0,
+      totalDismissed: 0,
+      unseenUsers: 0,
+    },
+    perAnnouncementStats: data.perAnnouncementStats || {},
   };
 }
 

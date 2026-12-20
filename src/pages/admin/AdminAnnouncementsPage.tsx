@@ -16,6 +16,7 @@ import {
   Search,
   X,
   RefreshCw,
+  Upload,
 } from 'lucide-react';
 import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
@@ -25,12 +26,15 @@ import {
 } from '../../lib/announcementApi';
 import {
   getAnnouncementLifecycleStatus,
+  type AnnouncementAnalyticsSummary,
   type AnnouncementLabel,
   type AnnouncementLifecycleStatus,
   type AnnouncementPriority,
+  type PerAnnouncementStat,
   type PopupFrequency,
   type SiteAnnouncement,
 } from '../../lib/announcementEngine';
+import { uploadFileToSupabase } from '../../lib/supabase';
 import { fetchAllUsersForAdmin } from '../../lib/walletApi';
 import { formatDate } from '../../lib/formatters';
 import { useToast } from '../../components/admin/ToastProvider';
@@ -52,6 +56,7 @@ interface FormState {
   id?: string;
   title: string;
   message: string;
+  imageUrl: string;
   badge: AnnouncementLabel;
   ctaText: string;
   ctaUrl: string;
@@ -70,6 +75,7 @@ interface FormState {
 const DEFAULT_FORM: FormState = {
   title: '',
   message: '',
+  imageUrl: '',
   badge: 'NEW',
   ctaText: '',
   ctaUrl: '',
@@ -101,6 +107,15 @@ export const AdminAnnouncementsPage: React.FC = () => {
   const [editorOpen, setEditorOpen] = useState(false);
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [previewPopupItem, setPreviewPopupItem] = useState<SiteAnnouncement | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [analytics, setAnalytics] = useState<AnnouncementAnalyticsSummary>({
+    totalAnnouncements: 0,
+    totalEligibleUsers: 0,
+    totalViews: 0,
+    totalDismissed: 0,
+    unseenUsers: 0,
+  });
+  const [perStats, setPerStats] = useState<Record<string, PerAnnouncementStat>>({});
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -110,6 +125,8 @@ export const AdminAnnouncementsPage: React.FC = () => {
         fetchAllUsersForAdmin().catch(() => [] as UserProfile[]),
       ]);
       setAnnouncements(annRes.announcements);
+      setAnalytics(annRes.analytics);
+      setPerStats(annRes.perAnnouncementStats);
       setUsers(userList);
     } catch (err: any) {
       showToast('error', err?.message || 'Failed to load announcements.');
@@ -166,6 +183,7 @@ export const AdminAnnouncementsPage: React.FC = () => {
       message:
         form.message.trim() ||
         'This live preview shows how your announcement looks in the top slider and popup modal.',
+      imageUrl: form.imageUrl.trim() || undefined,
       badge: form.badge,
       ctaText: form.ctaText.trim() || undefined,
       ctaUrl: form.ctaUrl.trim() || undefined,
@@ -196,6 +214,7 @@ export const AdminAnnouncementsPage: React.FC = () => {
       id: item.id,
       title: item.title,
       message: item.message,
+      imageUrl: item.imageUrl || '',
       badge: item.badge || 'NONE',
       ctaText: item.ctaText || '',
       ctaUrl: item.ctaUrl || '',
@@ -243,6 +262,7 @@ export const AdminAnnouncementsPage: React.FC = () => {
         id: form.id,
         title: form.title.trim(),
         message: form.message.trim(),
+        imageUrl: form.imageUrl.trim() || undefined,
         badge: form.badge,
         ctaText: form.ctaText.trim() || undefined,
         ctaUrl: form.ctaUrl.trim() || undefined,
@@ -352,6 +372,25 @@ export const AdminAnnouncementsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Announcement Analytics Summary */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {[
+          { label: 'Total Announcements', value: analytics.totalAnnouncements, tone: 'text-white border-slate-800' },
+          { label: 'Eligible Users', value: analytics.totalEligibleUsers, tone: 'text-cyan-300 border-cyan-500/25' },
+          { label: 'Total Views', value: analytics.totalViews, tone: 'text-[#9AA8FF] border-[#5265FF]/30' },
+          { label: 'Total Dismissed', value: analytics.totalDismissed, tone: 'text-emerald-300 border-emerald-500/25' },
+          { label: 'Unseen Users', value: analytics.unseenUsers, tone: 'text-amber-300 border-amber-500/25' },
+        ].map((stat) => (
+          <div
+            key={stat.label}
+            className={`p-3.5 rounded-2xl bg-slate-900/65 border ${stat.tone} space-y-1`}
+          >
+            <div className="text-[11px] font-medium text-slate-400">{stat.label}</div>
+            <div className="text-xl font-bold">{loading ? '—' : stat.value}</div>
+          </div>
+        ))}
+      </div>
+
       {/* Status Filter Tabs & Search */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
@@ -457,6 +496,19 @@ export const AdminAnnouncementsPage: React.FC = () => {
                           ? 'All Users'
                           : `${item.targetUserIds.length} Selected User(s)`}
                       </span>
+                      {perStats[item.id] && (
+                        <>
+                          <span className="px-2 py-0.5 rounded-md bg-[#2B3BFF]/15 border border-[#5265FF]/35 text-[10px] font-semibold text-[#9AA8FF]">
+                            Views: {perStats[item.id].views}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-300">
+                            Dismissed: {perStats[item.id].dismissals}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[10px] font-semibold text-amber-300">
+                            Unseen: {perStats[item.id].unseenCount}
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <h3 className="text-base font-bold text-white break-words">{item.title}</h3>
@@ -665,7 +717,7 @@ export const AdminAnnouncementsPage: React.FC = () => {
                 />
               </div>
 
-              {/* Optional CTA */}
+              {/* Optional CTA & Banner Image */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1.5">
@@ -690,6 +742,54 @@ export const AdminAnnouncementsPage: React.FC = () => {
                     placeholder="e.g., /dashboard/services or https://..."
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500"
                   />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1.5">
+                  Optional Banner Image (URL or Upload)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={form.imageUrl}
+                    onChange={(e) => setForm((f) => ({ ...f, imageUrl: e.target.value }))}
+                    placeholder="https://... (optional banner image)"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500"
+                  />
+                  <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>{uploadingImage ? 'Uploading...' : 'Upload Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      disabled={uploadingImage}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setUploadingImage(true);
+                        try {
+                          const res = await uploadFileToSupabase(file, {
+                            bucket: 'vault-assets',
+                            folder: 'announcements',
+                            allowedTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+                            maxSizeBytes: 5 * 1024 * 1024,
+                          });
+                          if (res.error && res.url.startsWith('blob:')) {
+                            showToast('error', res.error);
+                          } else {
+                            setForm((f) => ({ ...f, imageUrl: res.url }));
+                            showToast('success', 'Banner image uploaded.');
+                          }
+                        } catch (err: any) {
+                          showToast('error', err?.message || 'Image upload failed');
+                        } finally {
+                          setUploadingImage(false);
+                        }
+                      }}
+                    />
+                  </label>
                 </div>
               </div>
 

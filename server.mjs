@@ -59,6 +59,7 @@ import {
   dismissAnnouncementForUser,
   getActiveAnnouncementsForVisitor,
   listAnnouncementsForAdmin,
+  recordAnnouncementViewForUser,
   saveAnnouncementForAdmin,
 } from './src/lib/announcementEngine.ts';
 import {
@@ -1005,6 +1006,26 @@ const server = http.createServer(async (req, res) => {
       const validated = validateInput(DismissAnnouncementSchema, rawBody, res);
       if (!validated) return;
       const result = await dismissAnnouncementForUser(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        verified.uid,
+        validated.announcementId
+      );
+      return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname === '/api/announcements/view' && req.method === 'POST') {
+      let verified;
+      try {
+        verified = await verifyNodeFirebaseToken(req);
+      } catch (authErr) {
+        return sendJson(res, 401, { error: authErr?.message || 'Authentication required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, false))) return;
+      const rawBody = await readSafeJsonBody(req, res);
+      if (rawBody === null) return;
+      const validated = validateInput(DismissAnnouncementSchema, rawBody, res);
+      if (!validated) return;
+      const result = await recordAnnouncementViewForUser(
         { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
         verified.uid,
         validated.announcementId

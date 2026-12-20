@@ -12,9 +12,10 @@ import { useAuth } from '../context/AuthContext';
 import {
   dismissAnnouncement,
   fetchActiveAnnouncements,
+  getLocalDismissedStorageKey,
   getSessionDismissedSet,
-  hasSeenLoginAnnouncementThisSession,
   markLoginAnnouncementSeenThisSession,
+  recordAnnouncementView,
 } from '../lib/announcementApi';
 import {
   shouldShowPopupAnnouncement,
@@ -45,40 +46,20 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
   loginAnnouncementMode = false,
   onAfterDismissToServices,
 }) => {
-  const { user } = useAuth();
+  const { user, loading: authLoading, checkingRegistration, needsRegistration } = useAuth();
   const [queue, setQueue] = useState<SiteAnnouncement[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     if (previewAnnouncement || forcedAnnouncement) return;
+    if (loginAnnouncementMode && (authLoading || checkingRegistration || needsRegistration || !user?.uid)) {
+      return;
+    }
     let mounted = true;
 
     const loadPopups = async (force = false) => {
       const uid = user?.uid || null;
-
-      if (loginAnnouncementMode) {
-        if (!uid || hasSeenLoginAnnouncementThisSession(uid)) {
-          if (mounted) setQueue([]);
-          return;
-        }
-        const { announcements } = await fetchActiveAnnouncements({
-          force: true,
-          userId: uid,
-        });
-        if (!mounted) return;
-        const popupAnnouncements = announcements.filter((a) => a.showInPopup);
-        const list =
-          popupAnnouncements.length > 0
-            ? popupAnnouncements
-            : announcements.length > 0
-            ? [announcements[0]]
-            : [];
-        setQueue(list);
-        setCurrentIndex(0);
-        return;
-      }
-
       const { announcements, dismissedMap } = await fetchActiveAnnouncements({
         force,
         userId: uid,
@@ -97,13 +78,28 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
     }, 280);
 
     const onUpdated = () => void loadPopups(true);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === getLocalDismissedStorageKey(user?.uid || null)) {
+        void loadPopups(false);
+      }
+    };
     window.addEventListener('vault:announcements-updated', onUpdated);
+    window.addEventListener('storage', onStorage);
     return () => {
       mounted = false;
       window.clearTimeout(timer);
       window.removeEventListener('vault:announcements-updated', onUpdated);
+      window.removeEventListener('storage', onStorage);
     };
-  }, [previewAnnouncement, forcedAnnouncement, user?.uid, loginAnnouncementMode]);
+  }, [
+    previewAnnouncement,
+    forcedAnnouncement,
+    user?.uid,
+    loginAnnouncementMode,
+    authLoading,
+    checkingRegistration,
+    needsRegistration,
+  ]);
 
   const activeList = useMemo(() => {
     if (previewAnnouncement) return [previewAnnouncement];
@@ -112,10 +108,17 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
     return queue;
   }, [previewAnnouncement, forcedAnnouncement, deferAutoPopups, queue]);
 
-  if (activeList.length === 0) return null;
+  const safeIdx = activeList.length > 0 ? Math.min(currentIndex, activeList.length - 1) : 0;
+  const current = activeList.length > 0 ? activeList[safeIdx] : null;
 
-  const safeIdx = Math.min(currentIndex, activeList.length - 1);
-  const current = activeList[safeIdx];
+  useEffect(() => {
+    if (!current || previewAnnouncement || forcedAnnouncement || deferAutoPopups) return;
+    if (!user?.uid) return;
+    void recordAnnouncementView(current.id, user.uid);
+  }, [current, previewAnnouncement, forcedAnnouncement, deferAutoPopups, user?.uid]);
+
+  if (!current) return null;
+
   const badge = getBadgePillStyle(current.badge);
   const isInternal = Boolean(current.ctaUrl && current.ctaUrl.startsWith('/'));
 
@@ -124,13 +127,14 @@ export const AnnouncementPopupModal: React.FC<AnnouncementPopupModalProps> = ({
     if (loginAnnouncementMode && uid) {
       markLoginAnnouncementSeenThisSession(uid);
     }
+    const remaining = queue.filter((item) => item.id !== current.id);
     setClosing(true);
     void dismissAnnouncement(current.id, uid);
     window.setTimeout(() => {
       setClosing(false);
-      setQueue([]);
+      setQueue(remaining);
       setCurrentIndex(0);
-      if (redirectToServices) {
+      if (remaining.length === 0 && redirectToServices) {
         onAfterDismissToServices?.();
       }
     }, 180);

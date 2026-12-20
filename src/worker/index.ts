@@ -43,6 +43,7 @@ import {
   dismissAnnouncementForUser,
   getActiveAnnouncementsForVisitor,
   listAnnouncementsForAdmin,
+  recordAnnouncementViewForUser,
   saveAnnouncementForAdmin,
   type SaveAnnouncementInput,
 } from '../lib/announcementEngine';
@@ -1077,6 +1078,25 @@ async function handleDismissAnnouncement(request: Request, env: Env): Promise<Re
     return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
   }
   const result = await dismissAnnouncementForUser(
+    { supabaseUrl: env.SUPABASE_URL, supabaseKey },
+    auth.user.uid,
+    validated.data.announcementId
+  );
+  return jsonResponse(result.body, result.statusCode);
+}
+
+async function handleViewAnnouncement(request: Request, env: Env): Promise<Response> {
+  const auth = await authenticateWorkerUser(request, env);
+  if (auth.errorResponse || !auth.user) {
+    return auth.errorResponse!;
+  }
+  const validated = await parseWorkerJsonAndValidate(request, DismissAnnouncementSchema);
+  if (!validated.ok) return validated.response;
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+  if (!env.SUPABASE_URL || !supabaseKey) {
+    return jsonResponse({ error: 'Supabase configuration missing on server' }, 503);
+  }
+  const result = await recordAnnouncementViewForUser(
     { supabaseUrl: env.SUPABASE_URL, supabaseKey },
     auth.user.uid,
     validated.data.announcementId
@@ -2186,6 +2206,9 @@ async function routeWorkerApi(
 
     if (url.pathname === '/api/announcements/dismiss' && request.method === 'POST') {
       return handleDismissAnnouncement(request, env);
+    }
+    if (url.pathname === '/api/announcements/view' && request.method === 'POST') {
+      return handleViewAnnouncement(request, env);
     }
 
     if (url.pathname === '/api/public/settings-kv' && request.method === 'GET') {

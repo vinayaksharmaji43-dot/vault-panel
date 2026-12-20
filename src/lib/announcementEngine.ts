@@ -41,6 +41,28 @@ export interface AnnouncementEngineEnv {
 
 export const ANNOUNCEMENTS_SETTING_KEY = 'site_announcements';
 export const DISMISSALS_SETTING_KEY = 'announcement_user_dismissals';
+export const VIEWS_SETTING_KEY = 'announcement_user_views';
+
+export interface AnnouncementViewEntry {
+  count: number;
+  lastViewedAt: string;
+}
+
+export interface AnnouncementAnalyticsSummary {
+  totalAnnouncements: number;
+  totalEligibleUsers: number;
+  totalViews: number;
+  totalDismissed: number;
+  unseenUsers: number;
+}
+
+export interface PerAnnouncementStat {
+  views: number;
+  uniqueViewers: number;
+  dismissals: number;
+  eligibleCount: number;
+  unseenCount: number;
+}
 
 const PRIORITY_WEIGHT: Record<AnnouncementPriority, number> = {
   urgent: 4,
@@ -220,7 +242,17 @@ export async function readAllAnnouncementsFromDb(
 export async function listAnnouncementsForAdmin(
   env: AnnouncementEngineEnv
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
-  const items = await readAllAnnouncementsFromDb(env);
+  const [items, viewsRoot, dismissalsRoot, userDirectory] = await Promise.all([
+    readAllAnnouncementsFromDb(env),
+    readSettingValue<Record<string, Record<string, AnnouncementViewEntry>>>(
+      env,
+      VIEWS_SETTING_KEY,
+      {}
+    ),
+    readSettingValue<Record<string, Record<string, string>>>(env, DISMISSALS_SETTING_KEY, {}),
+    readSettingValue<Record<string, { uid?: string }>>(env, 'user_directory', {}),
+  ]);
+
   const nowMs = Date.now();
   const counts = {
     total: items.length,
@@ -233,12 +265,74 @@ export async function listAnnouncementsForAdmin(
     const st = getAnnouncementLifecycleStatus(item, nowMs);
     counts[st]++;
   }
+
+  const allUserIds = Object.keys(userDirectory || {}).filter(Boolean);
+  const perAnnouncementStats: Record<string, PerAnnouncementStat> = {};
+  let totalViews = 0;
+  let totalDismissed = 0;
+  const usersWhoSawAny = new Set<string>();
+  const eligibleUserUnion = new Set<string>();
+
+  for (const item of items) {
+    let views = 0;
+    let uniqueViewers = 0;
+    let dismissals = 0;
+
+    for (const [uid, uViews] of Object.entries(viewsRoot || {})) {
+      const entry = uViews?.[item.id];
+      if (entry && Number(entry.count || 0) > 0) {
+        views += Number(entry.count || 0);
+        uniqueViewers++;
+        usersWhoSawAny.add(uid);
+      }
+    }
+    for (const uDis of Object.values(dismissalsRoot || {})) {
+      if (uDis && uDis[item.id]) {
+        dismissals++;
+      }
+    }
+
+    const eligibleList =
+      item.targetType === 'selected'
+        ? (item.targetUserIds || []).filter(Boolean)
+        : allUserIds;
+    for (const uid of eligibleList) {
+      eligibleUserUnion.add(uid);
+    }
+
+    const eligibleCount = eligibleList.length;
+    const unseenCount = Math.max(0, eligibleCount - uniqueViewers);
+
+    totalViews += views;
+    totalDismissed += dismissals;
+    perAnnouncementStats[item.id] = {
+      views,
+      uniqueViewers,
+      dismissals,
+      eligibleCount,
+      unseenCount,
+    };
+  }
+
+  const totalEligibleUsers = eligibleUserUnion.size || allUserIds.length;
+  const unseenUsers = Math.max(0, totalEligibleUsers - usersWhoSawAny.size);
+
+  const analytics: AnnouncementAnalyticsSummary = {
+    totalAnnouncements: items.length,
+    totalEligibleUsers,
+    totalViews,
+    totalDismissed,
+    unseenUsers,
+  };
+
   return {
     statusCode: 200,
     body: {
       success: true,
       announcements: items,
       counts,
+      analytics,
+      perAnnouncementStats,
     },
   };
 }
@@ -247,6 +341,7 @@ export interface SaveAnnouncementInput {
   id?: string;
   title: string;
   message: string;
+  imageUrl?: string;
   badge?: AnnouncementLabel;
   ctaText?: string;
   ctaUrl?: string;
@@ -320,6 +415,7 @@ export async function saveAnnouncementForAdmin(
 
   const ctaUrl = sanitizeCtaUrl(input.ctaUrl);
   const ctaText = ctaUrl ? String(input.ctaText || '').trim().slice(0, 60) : '';
+  const imageUrl = sanitizeCtaUrl(input.imageUrl);
 
   const list = await readAllAnnouncementsFromDb(env);
   const nowIso = new Date().toISOString();
@@ -330,6 +426,7 @@ export async function saveAnnouncementForAdmin(
     id: existing?.id || `ANN-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
     title: title.slice(0, 140),
     message: message.slice(0, 1200),
+    imageUrl: imageUrl || undefined,
     badge,
     ctaText: ctaText || undefined,
     ctaUrl: ctaUrl || undefined,
@@ -461,6 +558,47 @@ export async function dismissAnnouncementForUser(
       success: true,
       announcementId: cleanAnnId,
       dismissedAt: nowIso,
+    },
+  };
+}
+
+export async function recordAnnouncementViewForUser(
+  env: AnnouncementEngineEnv,
+  userId: string,
+  announcementId: string
+): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+  const cleanUid = String(userId || '').trim();
+  const cleanAnnId = String(announcementId || '').trim();
+  if (!cleanUid || !cleanAnnId) {
+    return { statusCode: 400, body: { error: 'Missing userId or announcementId.' } };
+  }
+
+  const root = await readSettingValue<Record<string, Record<string, AnnouncementViewEntry>>>(
+    env,
+    VIEWS_SETTING_KEY,
+    {}
+  );
+  const nowIso = new Date().toISOString();
+  const prev = root[cleanUid]?.[cleanAnnId];
+  const nextEntry: AnnouncementViewEntry = {
+    count: Number(prev?.count || 0) + 1,
+    lastViewedAt: nowIso,
+  };
+  const userMap = { ...(root[cleanUid] || {}), [cleanAnnId]: nextEntry };
+  const entries = Object.entries(userMap)
+    .sort((a, b) => Date.parse(b[1].lastViewedAt) - Date.parse(a[1].lastViewedAt))
+    .slice(0, 80);
+
+  root[cleanUid] = Object.fromEntries(entries);
+  await writeSettingValue(env, VIEWS_SETTING_KEY, root);
+
+  return {
+    statusCode: 200,
+    body: {
+      success: true,
+      announcementId: cleanAnnId,
+      viewCount: nextEntry.count,
+      lastViewedAt: nowIso,
     },
   };
 }
