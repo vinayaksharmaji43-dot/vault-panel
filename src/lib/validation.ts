@@ -243,11 +243,25 @@ export const CompleteRegistrationSchema = z
   })
   .strict();
 
+const safeTicketAttachmentUrl = z
+  .string()
+  .trim()
+  .max(1000)
+  .refine((val) => {
+    if (!val) return true;
+    try {
+      const u = new URL(val);
+      return u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'blob:';
+    } catch {
+      return false;
+    }
+  }, 'Invalid attachment URL');
+
 export const CreateSupportTicketSchema = z
   .object({
     subject: safeText(2, 160),
     message: safeText(5, 3000),
-    attachmentUrl: z.union([safeHttpUrl, z.literal('')]).nullable().optional(),
+    attachmentUrl: safeTicketAttachmentUrl.nullable().optional(),
     attachmentName: safeText(1, 200).nullable().optional(),
   })
   .strict();
