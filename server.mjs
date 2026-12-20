@@ -1214,7 +1214,7 @@ const server = http.createServer(async (req, res) => {
           authzEnv,
           verified.uid,
           verified.email || '',
-          validated.data
+          validated
         );
         return sendJson(res, result.statusCode, result.body);
       }
