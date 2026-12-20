@@ -266,6 +266,67 @@ export const CreateSupportTicketSchema = z
   })
   .strict();
 
+export const ReplySupportTicketSchema = z
+  .object({
+    ticketId: safeId,
+    message: safeText(1, 3000),
+    attachmentUrl: safeTicketAttachmentUrl.nullable().optional(),
+    attachmentName: safeText(1, 200).nullable().optional(),
+  })
+  .strict();
+
+export const AdminTicketMarkReadSchema = z
+  .object({
+    ticketId: safeId,
+  })
+  .strict();
+
+export const AdminNotificationReadSchema = z
+  .object({
+    id: safeId.optional(),
+    markAll: z.boolean().optional(),
+  })
+  .strict();
+
+const ChannelPrefSchema = z
+  .object({
+    inApp: z.boolean(),
+    push: z.boolean(),
+  })
+  .strict();
+
+export const AdminNotificationSettingsSchema = z
+  .object({
+    newOrders: ChannelPrefSchema,
+    newTickets: ChannelPrefSchema,
+    ticketReplies: ChannelPrefSchema,
+    newDeposits: ChannelPrefSchema,
+    orderCompleted: ChannelPrefSchema,
+    orderCancelled: ChannelPrefSchema,
+    orderFailed: ChannelPrefSchema,
+    systemAlerts: ChannelPrefSchema,
+  })
+  .strict();
+
+export const AdminPushSubscribeSchema = z
+  .object({
+    endpoint: safeHttpUrl,
+    keys: z
+      .object({
+        p256dh: safeText(10, 512),
+        auth: safeText(6, 256),
+      })
+      .strict(),
+    deviceLabel: safeText(1, 120).optional(),
+  })
+  .strict();
+
+export const AdminPushUnsubscribeSchema = z
+  .object({
+    endpoint: safeHttpUrl,
+  })
+  .strict();
+
 export const ProviderQuerySchema = z
   .object({
     provider: providerAliasSchema.optional(),

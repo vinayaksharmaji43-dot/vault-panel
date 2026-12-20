@@ -20,6 +20,7 @@ import {
   type FamPayEnv,
   type PaymentLedgerRecord,
 } from './famappGateway.ts';
+import { emitAdminNotification } from './adminNotificationEngine.ts';
 
 export interface BinanceEnv extends FamPayEnv {
   binanceApiKey?: string;
@@ -409,6 +410,16 @@ export async function verifyBinanceDeposit(
     };
     await upsertPaymentLedgerRecord(env, ledgerRecord);
 
+    void emitAdminNotification(env, {
+      eventKey: `deposit_pending:${orderId}`,
+      type: 'new_deposit',
+      category: 'deposits',
+      title: 'New Binance Deposit Request',
+      message: `${params.userEmail || 'User'} submitted ${reqUsdt} USDT (₹${inrAmount.toFixed(2)}) for approval`,
+      targetRoute: `/admin/payments?payment=${encodeURIComponent(orderId)}`,
+      entityId: orderId,
+    });
+
     return {
       statusCode: 200,
       body: {
@@ -595,6 +606,16 @@ export async function verifyBinanceDeposit(
     updatedAt: nowIso,
   };
   await upsertPaymentLedgerRecord(env, ledgerRecord);
+
+  void emitAdminNotification(env, {
+    eventKey: `deposit_verified:${txId}`,
+    type: 'new_deposit',
+    category: 'deposits',
+    title: 'Binance Deposit Verified',
+    message: `${params.userEmail || 'User'} credited ₹${inrAmount.toFixed(2)} (${matchedUsdt} USDT)`,
+    targetRoute: `/admin/payments?payment=${encodeURIComponent(txId)}`,
+    entityId: txId,
+  });
 
   return {
     statusCode: 200,

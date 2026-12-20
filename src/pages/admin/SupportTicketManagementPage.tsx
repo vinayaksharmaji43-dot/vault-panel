@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   Filter,
@@ -8,11 +9,15 @@ import {
   MessageSquare,
   Paperclip,
   ExternalLink,
+  AlertCircle,
+  RefreshCw,
+  ZoomIn,
 } from 'lucide-react';
 import { formatDate } from '../../lib/formatters';
 import { dispatchNotification } from '../../lib/notificationsApi';
 import {
   fetchAllSupportTicketsForAdmin,
+  markTicketReadByAdminClient,
   replyToSupportTicket,
   updateSupportTicketStatus,
 } from '../../lib/supportTicketsApi';
@@ -20,12 +25,24 @@ import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
 import type { AdminSupportTicket, TicketStatus } from '../../types/admin';
 
+function isImageAttachment(url?: string | null, name?: string | null): boolean {
+  const target = `${name || ''} ${url || ''}`.toLowerCase();
+  if (target.includes('.pdf')) return false;
+  return (
+    /\.(png|jpe?g|webp|gif)(\?|$|\s)/i.test(target) ||
+    Boolean(url && url.startsWith('blob:'))
+  );
+}
+
 export const SupportTicketManagementPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tickets, setTickets] = useState<AdminSupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | TicketStatus>('All');
   const [selectedTicket, setSelectedTicket] = useState<AdminSupportTicket | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   // Conversation & Notes states
   const [replyText, setReplyText] = useState('');
@@ -36,28 +53,44 @@ export const SupportTicketManagementPage: React.FC = () => {
   const { user } = useAuth();
   const { showToast } = useToast();
 
+  const openTicket = (t: AdminSupportTicket) => {
+    setSelectedTicket(t);
+    setReplyText(t.adminReply || '');
+    setInternalNotes(t.internalNotes || '');
+    setAssignee(t.assignedToName || '');
+    if (t.unreadByAdmin) {
+      setTickets((prev) => prev.map((x) => (x.id === t.id ? { ...x, unreadByAdmin: false } : x)));
+      void markTicketReadByAdminClient(t.id);
+    }
+  };
+
   const fetchTickets = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const list = await fetchAllSupportTicketsForAdmin();
       setTickets(list);
+      const targetParam = searchParams.get('ticket');
+      if (targetParam) {
+        const match = list.find((t) => t.id === targetParam || t.ticketId === targetParam);
+        if (match) {
+          openTicket(match);
+          setSearchParams({}, { replace: true });
+        }
+      }
     } catch (err: any) {
-      showToast('error', 'Failed to load tickets: ' + err.message);
+      const msg = err?.message || 'Failed to load tickets.';
+      setLoadError(msg);
+      showToast('error', 'Failed to load tickets: ' + msg);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchTickets();
+    void fetchTickets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const openTicket = (t: AdminSupportTicket) => {
-    setSelectedTicket(t);
-    setReplyText(t.adminReply || '');
-    setInternalNotes(t.internalNotes || '');
-    setAssignee(t.assignedToName || '');
-  };
 
   const handleSendReply = async () => {
     if (!selectedTicket || !replyText.trim()) {
@@ -143,6 +176,23 @@ export const SupportTicketManagementPage: React.FC = () => {
       </div>
 
       {/* Filter and search */}
+      {loadError && (
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-3 text-xs text-rose-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchTickets()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-semibold cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row items-center gap-3">
         <div className="relative flex-1 w-full">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -202,7 +252,14 @@ export const SupportTicketManagementPage: React.FC = () => {
                 filtered.map((t) => (
                   <tr key={t.id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="px-5 py-3.5 font-mono text-xs font-bold text-white">
-                      {t.ticketId || t.id.slice(0, 8)}
+                      <div className="flex items-center gap-2">
+                        <span>{t.ticketId || t.id.slice(0, 8)}</span>
+                        {t.unreadByAdmin && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#2B3BFF]/25 border border-[#5265FF]/50 text-[#9AA8FF] text-[10px] font-bold">
+                            Unread
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-300 font-mono">{t.userEmail}</td>
                     <td className="px-5 py-3.5 font-medium text-white max-w-[240px] truncate">
@@ -260,28 +317,95 @@ export const SupportTicketManagementPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Customer Message */}
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-              <div className="text-slate-400 font-semibold">User Message:</div>
-              <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{selectedTicket.message}</p>
-
-              {selectedTicket.attachmentUrl && (
-                <div className="pt-2 border-t border-slate-800/80">
-                  <span className="text-[11px] text-slate-400 font-medium block mb-1">
-                    Customer Attachment:
-                  </span>
-                  <a
-                    href={selectedTicket.attachmentUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-amber-300 hover:text-white transition-colors"
+            {/* Conversation Thread */}
+            <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+              {(Array.isArray(selectedTicket.messages) && selectedTicket.messages.length > 0
+                ? selectedTicket.messages
+                : [
+                    {
+                      id: `init_${selectedTicket.id}`,
+                      senderRole: 'user' as const,
+                      senderEmail: selectedTicket.userEmail,
+                      message: selectedTicket.message,
+                      attachmentUrl: selectedTicket.attachmentUrl || null,
+                      attachmentName: selectedTicket.attachmentName || null,
+                      createdAt: String(selectedTicket.createdAt || ''),
+                    },
+                    ...(selectedTicket.adminReply
+                      ? [
+                          {
+                            id: `adm_${selectedTicket.id}`,
+                            senderRole: 'admin' as const,
+                            senderName: selectedTicket.assignedToName || 'Support Team',
+                            message: selectedTicket.adminReply,
+                            createdAt: String(selectedTicket.updatedAt || ''),
+                          },
+                        ]
+                      : []),
+                  ]
+              ).map((msg) => {
+                const isImg = isImageAttachment(msg.attachmentUrl, msg.attachmentName);
+                return (
+                  <div
+                    key={msg.id}
+                    className={`p-4 rounded-xl border space-y-2 text-xs ${
+                      msg.senderRole === 'admin'
+                        ? 'bg-indigo-950/35 border-indigo-500/35'
+                        : 'bg-slate-950 border-slate-800'
+                    }`}
                   >
-                    <Paperclip className="w-3.5 h-3.5" />
-                    <span>View File: {selectedTicket.attachmentName || 'Receipt / Screenshot'}</span>
-                    <ExternalLink className="w-3 h-3 ml-0.5" />
-                  </a>
-                </div>
-              )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`font-bold ${
+                          msg.senderRole === 'admin' ? 'text-cyan-400' : 'text-amber-300'
+                        }`}
+                      >
+                        {msg.senderRole === 'admin'
+                          ? msg.senderName || 'Admin Support'
+                          : msg.senderEmail || selectedTicket.userEmail}
+                      </span>
+                      {msg.createdAt && (
+                        <span className="text-[10px] text-slate-500">{formatDate(msg.createdAt)}</span>
+                      )}
+                    </div>
+                    <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">{msg.message}</p>
+
+                    {msg.attachmentUrl && (
+                      <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                        {isImg && (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxUrl(msg.attachmentUrl || null)}
+                            className="group relative inline-block rounded-xl overflow-hidden border border-slate-700 hover:border-cyan-400/60 transition-colors cursor-pointer"
+                          >
+                            <img
+                              src={msg.attachmentUrl}
+                              alt={msg.attachmentName || 'Customer Screenshot'}
+                              className="max-h-48 max-w-full object-contain bg-slate-900"
+                            />
+                            <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-950/85 text-[10px] font-semibold text-white opacity-90 group-hover:opacity-100">
+                              <ZoomIn className="w-3 h-3" />
+                              Full Size
+                            </span>
+                          </button>
+                        )}
+                        <div>
+                          <a
+                            href={msg.attachmentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-amber-300 hover:text-white transition-colors"
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                            <span>View File: {msg.attachmentName || 'Receipt / Screenshot'}</span>
+                            <ExternalLink className="w-3 h-3 ml-0.5" />
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {/* Status & Assignment controls */}
@@ -355,6 +479,29 @@ export const SupportTicketManagementPage: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Full-Size Image Lightbox */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            className="absolute top-4 right-4 p-2 rounded-xl bg-slate-900 border border-slate-700 text-white hover:bg-slate-800 cursor-pointer"
+            aria-label="Close preview"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Full size attachment"
+            className="max-w-full max-h-[90vh] rounded-xl border border-slate-700 shadow-2xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>

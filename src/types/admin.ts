@@ -122,11 +122,23 @@ export interface AdminWalletTransaction {
 /* ───── Support Tickets (extended) ───── */
 export type TicketStatus = 'Open' | 'In Progress' | 'Resolved' | 'Closed';
 
+export interface TicketMessage {
+  id: string;
+  senderRole: 'user' | 'admin';
+  senderEmail?: string;
+  senderName?: string;
+  message: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  createdAt: string;
+}
+
 export interface AdminSupportTicket {
   id: string;
   ticketId?: string;
   userId: string;
   userEmail: string;
+  customerName?: string;
   subject: string;
   message: string;
   status: TicketStatus;
@@ -134,10 +146,56 @@ export interface AdminSupportTicket {
   assignedToName?: string;
   adminReply: string | null;
   internalNotes?: string;
+  messages?: TicketMessage[];
+  unreadByAdmin?: boolean;
+  unreadByUser?: boolean;
   attachmentUrl?: string | null;
   attachmentName?: string | null;
   createdAt?: Timestamp | string | null;
   updatedAt?: Timestamp | string | null;
+}
+
+/* ───── Admin Notification Center & Push Settings ───── */
+export type AdminNotificationEventType =
+  | 'new_order'
+  | 'new_ticket'
+  | 'ticket_reply'
+  | 'new_deposit'
+  | 'order_completed'
+  | 'order_cancelled'
+  | 'order_failed'
+  | 'system_alert';
+
+export type AdminNotificationCategory = 'orders' | 'tickets' | 'deposits' | 'system';
+
+export interface AdminNotificationItem {
+  id: string;
+  eventKey: string;
+  type: AdminNotificationEventType;
+  category: AdminNotificationCategory;
+  title: string;
+  message: string;
+  targetRoute: string;
+  entityId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface AdminNotificationChannelPref {
+  inApp: boolean;
+  push: boolean;
+}
+
+export interface AdminNotificationSettings {
+  newOrders: AdminNotificationChannelPref;
+  newTickets: AdminNotificationChannelPref;
+  ticketReplies: AdminNotificationChannelPref;
+  newDeposits: AdminNotificationChannelPref;
+  orderCompleted: AdminNotificationChannelPref;
+  orderCancelled: AdminNotificationChannelPref;
+  orderFailed: AdminNotificationChannelPref;
+  systemAlerts: AdminNotificationChannelPref;
+  updatedAt?: string;
 }
 
 /* ───── Announcements ───── */

@@ -19,6 +19,7 @@ import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
   createSupportTicket,
   fetchUserSupportTickets,
+  replyToSupportTicketAsCustomer,
 } from '../../lib/supportTicketsApi';
 import {
   fetchSitePlatformConfig,
@@ -37,6 +38,8 @@ export const SupportTicketsPage: React.FC = () => {
   const [tickets, setTickets] = useState<SupportTicketDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyingId, setReplyingId] = useState<string | null>(null);
 
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
@@ -184,6 +187,28 @@ export const SupportTicketsPage: React.FC = () => {
     } finally {
       setSubmitting(false);
       setUploadingAttachment(false);
+    }
+  };
+
+  const handleCustomerReply = async (ticketId: string) => {
+    const text = (replyDrafts[ticketId] || '').trim();
+    if (!text || replyingId) return;
+    setReplyingId(ticketId);
+    setError(null);
+    try {
+      const updated = await replyToSupportTicketAsCustomer({
+        ticketId,
+        message: text,
+      });
+      setReplyDrafts((prev) => ({ ...prev, [ticketId]: '' }));
+      setTickets((prev) =>
+        prev.map((t) => (t.id === ticketId ? updated : t))
+      );
+      setSuccessMsg('Reply sent to support team.');
+    } catch (err) {
+      setError((err as Error)?.message || 'Failed to send reply.');
+    } finally {
+      setReplyingId(null);
     }
   };
 
@@ -453,13 +478,63 @@ export const SupportTicketsPage: React.FC = () => {
                   Submitted: {formatDate(ticket.createdAt)}
                 </div>
 
-                {ticket.adminReply && (
+                {ticket.adminReply && (!ticket.messages || ticket.messages.length === 0) && (
                   <div className="mt-3 p-4 rounded-xl bg-slate-950/90 border border-indigo-500/30 space-y-1">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-400">
                       <MessageSquare className="w-3.5 h-3.5" />
                       <span>Admin Reply</span>
                     </div>
                     <p className="text-xs sm:text-sm text-slate-200">{ticket.adminReply}</p>
+                  </div>
+                )}
+
+                {Array.isArray(ticket.messages) && ticket.messages.length > 1 && (
+                  <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
+                    {ticket.messages.slice(1).map((m) => (
+                      <div
+                        key={m.id}
+                        className={`p-3 rounded-xl border text-xs space-y-1 ${
+                          m.senderRole === 'admin'
+                            ? 'bg-slate-950/90 border-indigo-500/30'
+                            : 'bg-slate-950/60 border-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`font-bold ${
+                              m.senderRole === 'admin' ? 'text-cyan-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {m.senderRole === 'admin' ? m.senderName || 'Admin Support' : 'You'}
+                          </span>
+                          <span className="text-[10px] text-slate-500">{formatDate(m.createdAt)}</span>
+                        </div>
+                        <p className="text-slate-200 whitespace-pre-wrap">{m.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {ticket.status !== 'Closed' && (
+                  <div className="pt-2 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={replyDrafts[ticket.id] || ''}
+                      onChange={(e) =>
+                        setReplyDrafts((prev) => ({ ...prev, [ticket.id]: e.target.value }))
+                      }
+                      placeholder="Write a follow-up reply..."
+                      className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50"
+                    />
+                    <button
+                      type="button"
+                      disabled={replyingId === ticket.id || !(replyDrafts[ticket.id] || '').trim()}
+                      onClick={() => void handleCustomerReply(ticket.id)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{replyingId === ticket.id ? 'Sending...' : 'Reply'}</span>
+                    </button>
                   </div>
                 )}
               </div>

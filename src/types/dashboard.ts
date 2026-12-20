@@ -105,14 +105,30 @@ export interface NotificationDoc {
   createdAt?: Timestamp | string | null;
 }
 
+export interface TicketMessage {
+  id: string;
+  senderRole: 'user' | 'admin';
+  senderEmail?: string;
+  senderName?: string;
+  message: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+  createdAt: string;
+}
+
 export interface SupportTicketDoc {
   id: string;
+  ticketId?: string;
   userId: string;
   userEmail: string;
+  customerName?: string;
   subject: string;
   message: string;
   status: 'Open' | 'In Progress' | 'Resolved' | 'Closed';
   adminReply: string | null;
+  messages?: TicketMessage[];
+  unreadByAdmin?: boolean;
+  unreadByUser?: boolean;
   attachmentUrl?: string | null;
   attachmentName?: string | null;
   createdAt?: Timestamp | string | null;

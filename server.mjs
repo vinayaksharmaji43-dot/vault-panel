@@ -39,6 +39,16 @@ import {
   saveAdminSettingKv,
 } from './src/lib/adminSettingsServer.ts';
 import {
+  getAdminNotificationSettings,
+  getAdminPushConfig,
+  listAdminNotifications,
+  markAdminNotificationsRead,
+  removeAdminPushSubscription,
+  saveAdminNotificationSettings,
+  saveAdminPushSubscription,
+  sendTestAdminPush,
+} from './src/lib/adminNotificationEngine.ts';
+import {
   createOrderWithSupabaseWallet,
   dispatchExistingOrderToProvider,
   refreshOrderStatusFromProvider,
@@ -75,17 +85,23 @@ import {
   AdminBinanceActionSchema,
   AdminBinanceSettingsSchema,
   AdminCatalogSyncQuerySchema,
+  AdminNotificationReadSchema,
+  AdminNotificationSettingsSchema,
   AdminOrderIdSchema,
   AdminOrderStatusUpdateSchema,
   AdminOrderSyncAllSchema,
   AdminOtpApproveSchema,
   AdminPaymentSettingsSchema,
+  AdminPushSubscribeSchema,
+  AdminPushUnsubscribeSchema,
   AdminSavePaymentMethodsSchema,
+  AdminTicketMarkReadSchema,
   AdminWalletAdjustSchema,
   BinanceVerifySchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreateSupportTicketSchema,
+  ReplySupportTicketSchema,
   CreatePaymentSchema,
   DismissAnnouncementSchema,
   OtpActionSchema,
@@ -118,6 +134,8 @@ import {
   listAdminUsersServer,
   listAuthorizedUserNotifications,
   listAuthorizedUserOrders,
+  markTicketReadByAdmin,
+  replyToAuthorizedUserTicket,
   listAuthorizedUserTickets,
   listAuthorizedUserTransactions,
   listPaymentMethodsServer,
@@ -1218,6 +1236,19 @@ const server = http.createServer(async (req, res) => {
         );
         return sendJson(res, result.statusCode, result.body);
       }
+      if (pathname === '/api/me/tickets/reply' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(ReplySupportTicketSchema, rawBody, res);
+        if (!validated) return;
+        const result = await replyToAuthorizedUserTicket(
+          authzEnv,
+          verified.uid,
+          verified.email || '',
+          validated
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
       if (req.method !== 'GET') {
         return sendJson(res, 405, { status: 'error', error: 'Method not allowed' });
       }
@@ -1268,6 +1299,108 @@ const server = http.createServer(async (req, res) => {
           ? await listAdminAllOrders(authzEnv, true)
           : await listAdminAllWallets(authzEnv, true);
       return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (
+      pathname === '/api/admin/tickets/mark-read' ||
+      pathname === '/api/admin/notifications' ||
+      pathname === '/api/admin/notifications/read' ||
+      pathname === '/api/admin/notifications/settings' ||
+      pathname === '/api/admin/notifications/push-config' ||
+      pathname === '/api/admin/notifications/subscribe' ||
+      pathname === '/api/admin/notifications/unsubscribe' ||
+      pathname === '/api/admin/notifications/test-push'
+    ) {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, {
+          status: 'error',
+          error: authErr?.message || 'Admin authorization required',
+        });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const notifEnv = {
+        supabaseUrl: SUPABASE_URL,
+        supabaseKey: SUPABASE_KEY,
+        vapidPublicKey: process.env.VAPID_PUBLIC_KEY,
+        vapidPrivateKey: process.env.VAPID_PRIVATE_KEY,
+        vapidSubject: process.env.VAPID_SUBJECT,
+      };
+
+      if (pathname === '/api/admin/tickets/mark-read' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminTicketMarkReadSchema, rawBody, res);
+        if (!validated) return;
+        const result = await markTicketReadByAdmin(notifEnv, true, validated.ticketId);
+        return sendJson(res, result.statusCode, result.body);
+      }
+
+      if (pathname === '/api/admin/notifications' && req.method === 'GET') {
+        const data = await listAdminNotifications(notifEnv, 100);
+        return sendJson(res, 200, { status: 'success', ...data });
+      }
+
+      if (pathname === '/api/admin/notifications/read' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminNotificationReadSchema, rawBody, res);
+        if (!validated) return;
+        const data = await markAdminNotificationsRead(notifEnv, validated);
+        return sendJson(res, 200, { status: 'success', ...data });
+      }
+
+      if (pathname === '/api/admin/notifications/settings') {
+        if (req.method === 'GET') {
+          const settings = await getAdminNotificationSettings(notifEnv);
+          return sendJson(res, 200, { status: 'success', data: settings });
+        }
+        if (req.method === 'POST') {
+          const rawBody = await readSafeJsonBody(req, res);
+          if (rawBody === null) return;
+          const validated = validateInput(AdminNotificationSettingsSchema, rawBody, res);
+          if (!validated) return;
+          const saved = await saveAdminNotificationSettings(notifEnv, validated);
+          return sendJson(res, 200, { status: 'success', data: saved });
+        }
+      }
+
+      if (pathname === '/api/admin/notifications/push-config' && req.method === 'GET') {
+        const cfg = await getAdminPushConfig(notifEnv, verified.uid);
+        return sendJson(res, 200, { status: 'success', data: cfg });
+      }
+
+      if (pathname === '/api/admin/notifications/subscribe' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminPushSubscribeSchema, rawBody, res);
+        if (!validated) return;
+        const data = await saveAdminPushSubscription(
+          notifEnv,
+          verified.uid,
+          verified.email || verified.uid,
+          validated
+        );
+        return sendJson(res, 200, { status: 'success', data });
+      }
+
+      if (pathname === '/api/admin/notifications/unsubscribe' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminPushUnsubscribeSchema, rawBody, res);
+        if (!validated) return;
+        const data = await removeAdminPushSubscription(notifEnv, verified.uid, validated.endpoint);
+        return sendJson(res, 200, { status: 'success', data });
+      }
+
+      if (pathname === '/api/admin/notifications/test-push' && req.method === 'POST') {
+        const data = await sendTestAdminPush(notifEnv, verified.uid);
+        return sendJson(res, 200, { status: 'success', data });
+      }
+
+      return sendJson(res, 405, { status: 'error', error: 'Method not allowed' });
     }
 
     if (pathname === '/api/payment-methods' && req.method === 'GET') {

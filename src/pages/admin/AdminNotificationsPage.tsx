@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Send, Trash2 } from 'lucide-react';
+import { BellRing, BellOff, Check, Save, Send, Settings2, Trash2 } from 'lucide-react';
 import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import { formatDate } from '../../lib/formatters';
 import {
@@ -8,9 +8,19 @@ import {
   fetchAdminNotificationsHistory,
   type ExtendedNotificationDoc,
 } from '../../lib/notificationsApi';
+import {
+  disableAdminPushOnDevice,
+  enableAdminPushOnDevice,
+  fetchAdminNotificationSettings,
+  getAdminPushStatus,
+  saveAdminNotificationSettingsClient,
+  sendTestAdminPushClient,
+  type PushStatusSummary,
+} from '../../lib/adminNotificationsClient';
 import { fetchAllUsersForAdmin } from '../../lib/walletApi';
 import { useToast } from '../../components/admin/ToastProvider';
 import { useAuth } from '../../context/AuthContext';
+import type { AdminNotificationSettings } from '../../types/admin';
 import type { UserProfile } from '../../types/dashboard';
 
 export const AdminNotificationsPage: React.FC = () => {
@@ -27,18 +37,29 @@ export const AdminNotificationsPage: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Admin Push & Notification Settings
+  const [notifSettings, setNotifSettings] = useState<AdminNotificationSettings | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushStatusSummary | null>(null);
+  const [togglingPush, setTogglingPush] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+
   const { user } = useAuth();
   const { showToast } = useToast();
 
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [notifsList, userList] = await Promise.all([
+      const [notifsList, userList, adminSettings, pStatus] = await Promise.all([
         fetchAdminNotificationsHistory(50),
         fetchAllUsersForAdmin().catch(() => [] as UserProfile[]),
+        fetchAdminNotificationSettings().catch(() => null),
+        getAdminPushStatus().catch(() => null),
       ]);
       setHistory(notifsList);
       setUsers(userList);
+      if (adminSettings) setNotifSettings(adminSettings);
+      if (pStatus) setPushStatus(pStatus);
       if (userList.length > 0) {
         setSelectedUserId((prev) => prev || userList[0].uid);
       }
@@ -123,13 +144,205 @@ export const AdminNotificationsPage: React.FC = () => {
     return '—';
   };
 
+  const handleToggleDevicePush = async () => {
+    if (togglingPush) return;
+    setTogglingPush(true);
+    try {
+      if (pushStatus?.subscribedOnThisDevice) {
+        await disableAdminPushOnDevice();
+        showToast('success', 'Browser push disabled on this device.');
+      } else {
+        await enableAdminPushOnDevice();
+        showToast('success', 'Browser push enabled on this device!');
+      }
+      const nextStatus = await getAdminPushStatus().catch(() => null);
+      if (nextStatus) setPushStatus(nextStatus);
+    } catch (err: any) {
+      showToast('error', err?.message || 'Unable to update push subscription.');
+    } finally {
+      setTogglingPush(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setTestingPush(true);
+    try {
+      const res = await sendTestAdminPushClient();
+      if (res.sent > 0) {
+        showToast('success', `Test push sent to ${res.sent} device(s).`);
+      } else {
+        showToast('warning', 'No active push subscription found for your admin account.');
+      }
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to send test push.');
+    } finally {
+      setTestingPush(false);
+    }
+  };
+
+  const handleSaveNotifSettings = async () => {
+    if (!notifSettings) return;
+    setSavingSettings(true);
+    try {
+      const saved = await saveAdminNotificationSettingsClient(notifSettings);
+      setNotifSettings(saved);
+      showToast('success', 'Admin notification preferences saved.');
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to save notification settings.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const EVENT_ROWS: Array<{
+    key: keyof Omit<AdminNotificationSettings, 'updatedAt'>;
+    label: string;
+    desc: string;
+  }> = [
+    { key: 'newOrders', label: 'New Orders', desc: 'Alert when a customer places a new order' },
+    { key: 'newTickets', label: 'New Support Tickets', desc: 'Alert when a customer opens a ticket' },
+    { key: 'ticketReplies', label: 'Support Replies', desc: 'Alert when a customer replies to a ticket' },
+    { key: 'newDeposits', label: 'New Deposits', desc: 'Alert on UPI or Binance deposit requests & credits' },
+    { key: 'orderCompleted', label: 'Completed Orders', desc: 'Alert when an order reaches Completed' },
+    { key: 'orderCancelled', label: 'Cancelled Orders', desc: 'Alert when an order is cancelled or refunded' },
+    { key: 'orderFailed', label: 'Failed Orders', desc: 'Alert when an order fails or errors' },
+    { key: 'systemAlerts', label: 'System Alerts', desc: 'Important platform & security notifications' },
+  ];
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">Notifications & Announcements</h1>
+        <h1 className="text-2xl font-bold text-white tracking-tight">Notifications &amp; Announcements</h1>
         <p className="text-sm text-slate-400">
-          Dispatch platform announcements, push targeted updates to users, and audit communication history
+          Configure Admin Push &amp; In-App alerts, or dispatch customer announcements
         </p>
+      </div>
+
+      {/* Admin Push & Notification Settings Card */}
+      <div id="settings" className="p-5 rounded-2xl bg-slate-900/70 border border-[#2B3BFF]/30 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
+          <div>
+            <h2 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
+              <Settings2 className="w-4 h-4 text-[#7185FF]" />
+              <span>Admin Push &amp; In-App Notification Settings</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Control which events trigger in-app bell alerts and background browser/mobile push notifications.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {pushStatus?.browserSupported && (
+              <button
+                type="button"
+                onClick={handleToggleDevicePush}
+                disabled={togglingPush}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                  pushStatus.subscribedOnThisDevice
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                    : 'bg-gradient-to-r from-[#2B3BFF] to-[#5265FF] text-white shadow-md shadow-[#2B3BFF]/30 hover:brightness-110'
+                }`}
+              >
+                {pushStatus.subscribedOnThisDevice ? (
+                  <>
+                    <BellOff className="w-3.5 h-3.5 text-rose-400" />
+                    <span>Disable Push on Device</span>
+                  </>
+                ) : (
+                  <>
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>Enable Push Notifications</span>
+                  </>
+                )}
+              </button>
+            )}
+            {pushStatus?.subscribedOnThisDevice && (
+              <button
+                type="button"
+                onClick={handleTestPush}
+                disabled={testingPush}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{testingPush ? 'Sending...' : 'Send Test Push'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {notifSettings && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {EVENT_ROWS.map((row) => {
+                const pref = notifSettings[row.key];
+                return (
+                  <div
+                    key={row.key}
+                    className="p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white">{row.label}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{row.desc}</div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0 text-[11px] font-semibold">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={pref.inApp}
+                          onChange={(e) =>
+                            setNotifSettings((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    [row.key]: { ...prev[row.key], inApp: e.target.checked },
+                                  }
+                                : prev
+                            )
+                          }
+                          className="rounded border-slate-700 bg-slate-900 text-[#2B3BFF]"
+                        />
+                        <span>In-App</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={pref.push}
+                          onChange={(e) =>
+                            setNotifSettings((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    [row.key]: { ...prev[row.key], push: e.target.checked },
+                                  }
+                                : prev
+                            )
+                          }
+                          className="rounded border-slate-700 bg-slate-900 text-[#2B3BFF]"
+                        />
+                        <span>Push</span>
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <span className="text-[11px] text-slate-400">
+                Active subscribed admin devices: <strong className="text-white">{pushStatus?.subscribedCount ?? 0}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={handleSaveNotifSettings}
+                disabled={savingSettings}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2B3BFF] hover:bg-[#3A4BFF] text-white text-xs font-bold transition-all cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingSettings ? 'Saving...' : 'Save Preferences'}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Compose Notification Card */}

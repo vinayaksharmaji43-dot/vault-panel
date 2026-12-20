@@ -199,6 +199,60 @@ export async function fetchAllSupportTicketsForAdmin(): Promise<AdminSupportTick
 }
 
 /**
+ * Customer replies to an existing support ticket via /api/me/tickets/reply.
+ */
+export async function replyToSupportTicketAsCustomer(params: {
+  ticketId: string;
+  message: string;
+  attachmentUrl?: string | null;
+  attachmentName?: string | null;
+}): Promise<StoredSupportTicket> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) {
+    throw new Error('Authentication required. Please sign in again.');
+  }
+
+  const res = await fetch(`${getApiBase()}/api/me/tickets/reply`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      ticketId: params.ticketId,
+      message: params.message.trim(),
+      attachmentUrl: params.attachmentUrl || null,
+      attachmentName: params.attachmentName || null,
+    }),
+  });
+
+  const json = (await res.json().catch(() => null)) as {
+    data?: StoredSupportTicket;
+    error?: string;
+  } | null;
+  if (!res.ok || !json?.data) {
+    throw new Error(json?.error || `Failed to send reply (HTTP ${res.status})`);
+  }
+  return json.data;
+}
+
+/**
+ * Mark a support ticket as read by admin (clears unreadByAdmin flag).
+ */
+export async function markTicketReadByAdminClient(ticketId: string): Promise<void> {
+  const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+  if (!idToken) return;
+  await fetch(`${getApiBase()}/api/admin/tickets/mark-read`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ ticketId }),
+  }).catch(() => undefined);
+}
+
+/**
  * Reply to a support ticket as Admin (updates Supabase + best-effort Firestore).
  */
 export async function replyToSupportTicket(params: {
@@ -211,12 +265,37 @@ export async function replyToSupportTicket(params: {
   const existing = await readSupabaseTickets().catch(() => [] as StoredSupportTicket[]);
   const found = existing.some((t) => t.id === params.ticket.id);
 
+  const prevMessages = Array.isArray(params.ticket.messages)
+    ? params.ticket.messages
+    : [
+        {
+          id: `msg_init_${params.ticket.id}`,
+          senderRole: 'user' as const,
+          senderEmail: params.ticket.userEmail,
+          message: params.ticket.message,
+          attachmentUrl: params.ticket.attachmentUrl || null,
+          attachmentName: params.ticket.attachmentName || null,
+          createdAt: String(params.ticket.createdAt || nowIso),
+        },
+      ];
+
+  const adminMsg = {
+    id: `msg_adm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    senderRole: 'admin' as const,
+    senderName: params.assignedToName,
+    message: params.adminReply.trim(),
+    createdAt: nowIso,
+  };
+
   const updatedEntry: StoredSupportTicket = {
     ...params.ticket,
     adminReply: params.adminReply.trim(),
     status: 'In Progress',
     assignedToName: params.assignedToName,
     internalNotes: params.internalNotes,
+    unreadByAdmin: false,
+    unreadByUser: true,
+    messages: [...prevMessages, adminMsg],
     updatedAt: nowIso,
   };
 

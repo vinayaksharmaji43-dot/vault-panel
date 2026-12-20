@@ -27,6 +27,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { VaultBrandIcon } from '../VaultBrandIcon';
+import { AdminNotificationBell } from './AdminNotificationBell';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { formatCurrency } from '../../lib/formatters';
@@ -340,13 +341,7 @@ export const AdminLayout: React.FC = () => {
                 </span>
               </Link>
             )}
-            <Link
-              to="/admin/notifications"
-              className="p-2 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors"
-              title="Notifications"
-            >
-              <Bell className="w-4 h-4" />
-            </Link>
+            <AdminNotificationBell />
           </div>
         </header>
 

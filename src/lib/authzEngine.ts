@@ -12,7 +12,12 @@
 export interface AuthzEnv {
   supabaseUrl?: string;
   supabaseKey?: string;
+  vapidPublicKey?: string;
+  vapidPrivateKey?: string;
+  vapidSubject?: string;
 }
+
+import { emitAdminNotification } from './adminNotificationEngine.ts';
 
 export interface AuthzResult {
   statusCode: number;
@@ -166,6 +171,7 @@ export async function createAuthorizedUserTicket(
   const shortSuffix = Math.random().toString(36).slice(2, 6).toUpperCase();
   const id = `tkt_${Date.now()}_${shortSuffix.toLowerCase()}`;
   const ticketId = `TKT-${Date.now().toString().slice(-6)}-${shortSuffix}`;
+  const firstMsgId = `msg_${Date.now()}_${shortSuffix.toLowerCase()}`;
 
   const record: Record<string, unknown> = {
     id,
@@ -178,6 +184,19 @@ export async function createAuthorizedUserTicket(
     attachmentName: input.attachmentName || null,
     status: 'Open',
     adminReply: null,
+    unreadByAdmin: true,
+    unreadByUser: false,
+    messages: [
+      {
+        id: firstMsgId,
+        senderRole: 'user',
+        senderEmail: callerEmail,
+        message: input.message.trim(),
+        attachmentUrl: input.attachmentUrl || null,
+        attachmentName: input.attachmentName || null,
+        createdAt: nowIso,
+      },
+    ],
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -210,7 +229,171 @@ export async function createAuthorizedUserTicket(
     return { statusCode: 502, body: { status: 'error', error: 'Failed to save support ticket' } };
   }
 
+  void emitAdminNotification(env, {
+    eventKey: `ticket_created:${id}`,
+    type: 'new_ticket',
+    category: 'tickets',
+    title: 'New Support Ticket',
+    message: `${callerEmail || 'Customer'}: ${input.subject.trim()}`,
+    targetRoute: `/admin/support?ticket=${encodeURIComponent(id)}`,
+    entityId: id,
+  });
+
   return { statusCode: 201, body: { status: 'success', data: record } };
+}
+
+export async function replyToAuthorizedUserTicket(
+  env: AuthzEnv,
+  callerUid: string,
+  callerEmail: string,
+  input: {
+    ticketId: string;
+    message: string;
+    attachmentUrl?: string | null;
+    attachmentName?: string | null;
+  }
+): Promise<AuthzResult> {
+  const cfg = getBaseAndHeaders(env);
+  if (!cfg) {
+    return { statusCode: 503, body: { status: 'error', error: 'Database service unavailable' } };
+  }
+
+  const getRes = await fetch(
+    `${cfg.baseUrl}/rest/v1/admin_settings?key=eq.support_tickets&select=value`,
+    { headers: cfg.headers }
+  );
+  if (!getRes.ok) {
+    return { statusCode: 502, body: { status: 'error', error: 'Failed to load support tickets' } };
+  }
+  const rows = (await getRes.json()) as Array<{ value?: unknown }>;
+  const rawVal = rows?.[0]?.value as
+    | { items?: Array<Record<string, unknown>> }
+    | Array<Record<string, unknown>>
+    | undefined;
+  const existing = Array.isArray(rawVal)
+    ? rawVal
+    : Array.isArray(rawVal?.items)
+    ? rawVal.items
+    : [];
+
+  const target = existing.find((t) => t?.id === input.ticketId || t?.ticketId === input.ticketId);
+  if (!target) {
+    return { statusCode: 404, body: { status: 'error', error: 'Support ticket not found' } };
+  }
+  if (target.userId !== callerUid) {
+    return {
+      statusCode: 403,
+      body: { status: 'error', error: 'Forbidden: you do not own this support ticket' },
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const prevMessages = Array.isArray(target.messages)
+    ? (target.messages as Array<Record<string, unknown>>)
+    : [
+        {
+          id: `msg_init_${String(target.id || '0')}`,
+          senderRole: 'user',
+          senderEmail: target.userEmail,
+          message: String(target.message || ''),
+          attachmentUrl: target.attachmentUrl || null,
+          attachmentName: target.attachmentName || null,
+          createdAt: String(target.createdAt || nowIso),
+        },
+        ...(target.adminReply
+          ? [
+              {
+                id: `msg_adm_${String(target.id || '0')}`,
+                senderRole: 'admin',
+                senderName: String(target.assignedToName || 'Support Team'),
+                message: String(target.adminReply),
+                createdAt: String(target.updatedAt || nowIso),
+              },
+            ]
+          : []),
+      ];
+
+  const newReplyMsg = {
+    id: msgId,
+    senderRole: 'user',
+    senderEmail: callerEmail,
+    message: input.message.trim(),
+    attachmentUrl: input.attachmentUrl || null,
+    attachmentName: input.attachmentName || null,
+    createdAt: nowIso,
+  };
+
+  const updatedTicket: Record<string, unknown> = {
+    ...target,
+    status: target.status === 'Closed' ? 'Open' : target.status === 'Resolved' ? 'Open' : target.status,
+    unreadByAdmin: true,
+    unreadByUser: false,
+    messages: [...prevMessages, newReplyMsg],
+    updatedAt: nowIso,
+  };
+
+  const next = existing.map((t) => (t?.id === target.id ? updatedTicket : t));
+  const saveRes = await fetch(`${cfg.baseUrl}/rest/v1/admin_settings?on_conflict=key`, {
+    method: 'POST',
+    headers: { ...cfg.headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'support_tickets', value: next, updated_at: nowIso }]),
+  });
+  if (!saveRes.ok) {
+    return { statusCode: 502, body: { status: 'error', error: 'Failed to save reply' } };
+  }
+
+  void emitAdminNotification(env, {
+    eventKey: `ticket_reply:${String(target.id)}:${msgId}`,
+    type: 'ticket_reply',
+    category: 'tickets',
+    title: 'Customer Support Reply',
+    message: `${callerEmail || 'Customer'} replied on "${String(target.subject || 'Ticket')}"`,
+    targetRoute: `/admin/support?ticket=${encodeURIComponent(String(target.id))}`,
+    entityId: String(target.id),
+  });
+
+  return { statusCode: 200, body: { status: 'success', data: updatedTicket } };
+}
+
+export async function markTicketReadByAdmin(
+  env: AuthzEnv,
+  isAdmin: boolean,
+  ticketId: string
+): Promise<AuthzResult> {
+  if (!isAdmin) {
+    return { statusCode: 403, body: { status: 'error', error: 'Administrative privilege required' } };
+  }
+  const cfg = getBaseAndHeaders(env);
+  if (!cfg) {
+    return { statusCode: 503, body: { status: 'error', error: 'Database service unavailable' } };
+  }
+  const getRes = await fetch(
+    `${cfg.baseUrl}/rest/v1/admin_settings?key=eq.support_tickets&select=value`,
+    { headers: cfg.headers }
+  );
+  if (!getRes.ok) {
+    return { statusCode: 502, body: { status: 'error', error: 'Failed to load support tickets' } };
+  }
+  const rows = (await getRes.json()) as Array<{ value?: unknown }>;
+  const rawVal = rows?.[0]?.value as
+    | { items?: Array<Record<string, unknown>> }
+    | Array<Record<string, unknown>>
+    | undefined;
+  const existing = Array.isArray(rawVal)
+    ? rawVal
+    : Array.isArray(rawVal?.items)
+    ? rawVal.items
+    : [];
+  const next = existing.map((t) =>
+    t?.id === ticketId || t?.ticketId === ticketId ? { ...t, unreadByAdmin: false } : t
+  );
+  await fetch(`${cfg.baseUrl}/rest/v1/admin_settings?on_conflict=key`, {
+    method: 'POST',
+    headers: { ...cfg.headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ key: 'support_tickets', value: next, updated_at: new Date().toISOString() }]),
+  });
+  return { statusCode: 200, body: { status: 'success' } };
 }
 
 export async function listAuthorizedUserNotifications(
@@ -890,6 +1073,24 @@ export async function updateAdminOrderStatusServer(
     status: dbStatus === 'Failed' || dbStatus === 'Cancelled' ? 'Failed' : 'Success',
     description: `Order ${orderId} status changed to ${newStatus}`,
   });
+
+  if (dbStatus === 'Completed' || dbStatus === 'Cancelled' || dbStatus === 'Failed') {
+    const eventType =
+      dbStatus === 'Completed'
+        ? 'order_completed'
+        : dbStatus === 'Cancelled'
+        ? 'order_cancelled'
+        : 'order_failed';
+    void emitAdminNotification(env, {
+      eventKey: `order_status:${orderId}:${dbStatus}`,
+      type: eventType,
+      category: 'orders',
+      title: `Order ${dbStatus}`,
+      message: `Order ${orderId} was marked ${dbStatus} by ${adminEmail}`,
+      targetRoute: `/admin/orders?order=${encodeURIComponent(orderId)}`,
+      entityId: orderId,
+    });
+  }
   return { statusCode: 200, body: { status: 'success', orderId, updatedStatus: dbStatus } };
 }
 

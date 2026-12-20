@@ -18,6 +18,7 @@ import {
   getServiceServerKey,
   roundTo2Decimals,
 } from './pricingCore.ts';
+import { emitAdminNotification } from './adminNotificationEngine.ts';
 
 export interface OrderEngineEnv {
   supabaseUrl?: string;
@@ -621,6 +622,16 @@ export async function createOrderWithSupabaseWallet(
       dispatchedAt: dispatchRes.ok ? nowIso : undefined,
     }).catch(() => undefined),
   ]);
+
+  void emitAdminNotification(env, {
+    eventKey: `order_created:${orderId}`,
+    type: 'new_order',
+    category: 'orders',
+    title: 'New Order Received',
+    message: `${service.name} (${quantity.toLocaleString()}) • ₹${totalAmount.toFixed(2)}`,
+    targetRoute: `/admin/orders?order=${encodeURIComponent(orderId)}`,
+    entityId: orderId,
+  });
 
   return {
     statusCode: 201,

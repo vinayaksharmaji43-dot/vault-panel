@@ -83,6 +83,7 @@ import {
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreateSupportTicketSchema,
+  ReplySupportTicketSchema,
   CreatePaymentSchema,
   DismissAnnouncementSchema,
   OtpActionSchema,
@@ -115,6 +116,7 @@ import {
   listAuthorizedUserOrders,
   listAuthorizedUserTickets,
   listAuthorizedUserTransactions,
+  replyToAuthorizedUserTicket,
   listPaymentMethodsServer,
   savePaymentMethodsServer,
   updateAdminOrderStatusServer,
@@ -1976,6 +1978,17 @@ async function routeWorkerApi(
         const validated = await parseWorkerJsonAndValidate(request, CreateSupportTicketSchema);
         if (!validated.ok) return validated.response;
         const r = await createAuthorizedUserTicket(
+          authzEnv,
+          verified.uid,
+          verified.email || '',
+          validated.data
+        );
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/tickets/reply' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, ReplySupportTicketSchema);
+        if (!validated.ok) return validated.response;
+        const r = await replyToAuthorizedUserTicket(
           authzEnv,
           verified.uid,
           verified.email || '',

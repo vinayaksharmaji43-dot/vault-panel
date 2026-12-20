@@ -13,7 +13,12 @@ export interface FamPayEnv {
   fampayApiKey?: string;
   supabaseUrl?: string;
   supabaseKey?: string;
+  vapidPublicKey?: string;
+  vapidPrivateKey?: string;
+  vapidSubject?: string;
 }
+
+import { emitAdminNotification } from './adminNotificationEngine.ts';
 
 export interface PaymentGatewaySettings {
   addFundsEnabled: boolean;
@@ -691,6 +696,16 @@ export async function createFamPayDeposit(
     }),
   ]);
 
+  void emitAdminNotification(env, {
+    eventKey: `deposit_created:${qr.transaction_id}`,
+    type: 'new_deposit',
+    category: 'deposits',
+    title: 'New Deposit Request',
+    message: `${params.userEmail || 'User'} initiated ₹${round2(qr.amount).toFixed(2)} UPI deposit`,
+    targetRoute: `/admin/payments?payment=${encodeURIComponent(qr.transaction_id)}`,
+    entityId: qr.transaction_id,
+  });
+
   return {
     statusCode: 200,
     body: {
@@ -1002,6 +1017,16 @@ export async function verifyFamPayDeposit(
     transactionId: verifiedTxnId,
     utr: verifiedUtr,
     description: `FamPay UPI Deposit • UTR ${verifiedUtr}`,
+  });
+
+  void emitAdminNotification(env, {
+    eventKey: `deposit_verified:${verifiedTxnId}`,
+    type: 'new_deposit',
+    category: 'deposits',
+    title: 'Deposit Verified',
+    message: `${params.userEmail || 'User'} credited ₹${verifiedAmount.toFixed(2)} (UTR ${verifiedUtr})`,
+    targetRoute: `/admin/payments?payment=${encodeURIComponent(verifiedTxnId)}`,
+    entityId: verifiedTxnId,
   });
 
   const savedPayment: PaymentLedgerRecord = {
