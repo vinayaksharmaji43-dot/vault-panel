@@ -5,11 +5,15 @@
  */
 
 import dns from 'node:dns';
+import net from 'node:net';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 
 dns.setDefaultResultOrder('ipv4first');
+if (typeof net.setDefaultAutoSelectFamily === 'function') {
+  net.setDefaultAutoSelectFamily(false);
+}
 import {
   syncAllProviderCatalogs,
   syncFullNotPanelCatalog,
