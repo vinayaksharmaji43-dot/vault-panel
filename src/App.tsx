@@ -5,13 +5,22 @@ import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './components/admin/ToastProvider';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AdminProtectedRoute } from './components/AdminProtectedRoute';
-import { DashboardLayout } from './components/dashboard/DashboardLayout';
-import { AdminLayout } from './components/admin/AdminLayout';
 import { PublicOverviewPage } from './pages/PublicOverviewPage';
-import { LoginPage } from './pages/LoginPage';
-import { CompleteRegistrationPage } from './pages/CompleteRegistrationPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { lazyWithRetry } from './lib/lazyWithRetry';
+
+const LoginPage = lazyWithRetry(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const CompleteRegistrationPage = lazyWithRetry(() =>
+  import('./pages/CompleteRegistrationPage').then((m) => ({ default: m.CompleteRegistrationPage }))
+);
+const DashboardLayout = lazyWithRetry(() =>
+  import('./components/dashboard/DashboardLayout').then((m) => ({ default: m.DashboardLayout }))
+);
+const AdminLayout = lazyWithRetry(() =>
+  import('./components/admin/AdminLayout').then((m) => ({ default: m.AdminLayout }))
+);
 
 // User Dashboard Pages (Lazy loaded with auto-retry on stale chunks)
 const OverviewPage = lazyWithRetry(() =>
@@ -174,12 +183,33 @@ export function App() {
             />
 
             {/* Dedicated Login & Google Registration Routes */}
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/complete-registration" element={<CompleteRegistrationPage />} />
+            <Route
+              path="/login"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <LoginPage />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/complete-registration"
+              element={
+                <Suspense fallback={<ViewFallback />}>
+                  <CompleteRegistrationPage />
+                </Suspense>
+              }
+            />
 
             {/* Protected User Dashboard Routes */}
             <Route element={<ProtectedRoute />}>
-              <Route path="/dashboard" element={<DashboardLayout />}>
+              <Route
+                path="/dashboard"
+                element={
+                  <Suspense fallback={<ViewFallback />}>
+                    <DashboardLayout />
+                  </Suspense>
+                }
+              >
                 <Route
                   index
                   element={
@@ -273,7 +303,14 @@ export function App() {
 
             {/* Protected Admin Panel Routes */}
             <Route element={<AdminProtectedRoute />}>
-              <Route path="/admin" element={<AdminLayout />}>
+              <Route
+                path="/admin"
+                element={
+                  <Suspense fallback={<ViewFallback />}>
+                    <AdminLayout />
+                  </Suspense>
+                }
+              >
                 <Route
                   index
                   element={

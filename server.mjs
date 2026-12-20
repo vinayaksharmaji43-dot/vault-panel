@@ -9,6 +9,7 @@ import net from 'node:net';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 dns.setDefaultResultOrder('ipv4first');
 if (typeof net.setDefaultAutoSelectFamily === 'function') {
@@ -1654,7 +1655,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'API route not found' });
     }
 
-    // Serve static assets from ./dist with SPA fallback
+    // Serve static assets from ./dist with SPA fallback, compression, and Cache-Control
     const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
     let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
@@ -1662,14 +1663,75 @@ const server = http.createServer(async (req, res) => {
     }
 
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      'content-type': MIME_TYPES[ext] || 'application/octet-stream',
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const isHashedAsset = filePath.includes(`${path.sep}assets${path.sep}`);
+    const isHtmlOrSw = ext === '.html' || safePath === '/sw.js' || safePath === '/manifest.json';
+    const cacheControl = isHashedAsset
+      ? 'public, max-age=31536000, immutable'
+      : isHtmlOrSw
+        ? 'no-cache, must-revalidate'
+        : 'public, max-age=86400';
+
+    const compressible =
+      ext === '.html' ||
+      ext === '.js' ||
+      ext === '.mjs' ||
+      ext === '.css' ||
+      ext === '.json' ||
+      ext === '.svg' ||
+      ext === '.txt' ||
+      ext === '.xml';
+
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    let encoding = 'identity';
+    if (compressible) {
+      if (acceptEncoding.includes('br')) encoding = 'br';
+      else if (acceptEncoding.includes('gzip')) encoding = 'gzip';
+    }
+
+    const stat = fs.statSync(filePath);
+    const cacheKey = `${filePath}:${stat.mtimeMs}:${encoding}`;
+    if (!globalThis.__vpStaticCache) {
+      globalThis.__vpStaticCache = new Map();
+    }
+    const staticCache = globalThis.__vpStaticCache;
+    let payload = staticCache.get(cacheKey);
+    if (!payload) {
+      const raw = fs.readFileSync(filePath);
+      if (encoding === 'br') {
+        payload = zlib.brotliCompressSync(raw, {
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 },
+        });
+      } else if (encoding === 'gzip') {
+        payload = zlib.gzipSync(raw, { level: 6 });
+      } else {
+        payload = raw;
+      }
+      // Keep cache bounded
+      if (staticCache.size > 150) {
+        staticCache.clear();
+      }
+      staticCache.set(cacheKey, payload);
+    }
+
+    const headers = {
+      'content-type': contentType,
+      'cache-control': cacheControl,
+      'content-length': String(payload.length),
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'SAMEORIGIN',
       'referrer-policy': 'strict-origin-when-cross-origin',
       'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-    });
-    fs.createReadStream(filePath).pipe(res);
+    };
+    if (compressible) {
+      headers['vary'] = 'Accept-Encoding';
+    }
+    if (encoding !== 'identity') {
+      headers['content-encoding'] = encoding;
+    }
+
+    res.writeHead(200, headers);
+    res.end(payload);
   } catch (err) {
     console.error('[VaultPanel Server] Unhandled error:', err instanceof Error ? err.message : 'Unknown error');
     sendJson(res, 500, { status: 'error', error: sanitizePublicError(err) });
