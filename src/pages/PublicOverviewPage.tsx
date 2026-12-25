@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Navbar } from '../components/Navbar';
 import { Hero } from '../components/Hero';
@@ -8,16 +8,26 @@ import { HowItWorks } from '../components/HowItWorks';
 import { ServicesPreview } from '../components/ServicesPreview';
 import { AboutSection } from '../components/AboutSection';
 import { Footer } from '../components/Footer';
-import { AuthModal } from '../components/AuthModal';
-import { ContactModal } from '../components/ContactModal';
-import { LegalModal } from '../components/LegalModal';
 import { AnnouncementTopSlider } from '../components/AnnouncementTopSlider';
-import { AnnouncementPopupModal } from '../components/AnnouncementPopupModal';
 import { useAuth } from '../context/AuthContext';
-import { fetchSitePlatformConfig, type SitePlatformConfig } from '../lib/siteConfigApi';
-import { hasRegisteredOnDevice } from '../lib/walletApi';
+import type { SitePlatformConfig } from '../lib/siteConfigApi';
+import { hasRegisteredOnDevice } from '../lib/clientEnv';
 import type { SiteAnnouncement } from '../lib/announcementEngine';
 import type { LegalPolicyType } from '../data/legalPolicies';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
+
+const AuthModal = lazyWithRetry(() =>
+  import('../components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const ContactModal = lazyWithRetry(() =>
+  import('../components/ContactModal').then((m) => ({ default: m.ContactModal }))
+);
+const LegalModal = lazyWithRetry(() =>
+  import('../components/LegalModal').then((m) => ({ default: m.LegalModal }))
+);
+const AnnouncementPopupModal = lazyWithRetry(() =>
+  import('../components/AnnouncementPopupModal').then((m) => ({ default: m.AnnouncementPopupModal }))
+);
 
 export const PublicOverviewPage: React.FC = () => {
   const { user, logout, needsRegistration, checkingRegistration, sessionError } = useAuth();
@@ -37,6 +47,7 @@ export const PublicOverviewPage: React.FC = () => {
     let active = true;
     const loadSiteCfg = async () => {
       try {
+        const { fetchSitePlatformConfig } = await import('../lib/siteConfigApi');
         const cfg = await fetchSitePlatformConfig();
         if (active) setSiteConfig(cfg);
       } catch {
@@ -213,33 +224,47 @@ export const PublicOverviewPage: React.FC = () => {
         siteConfig={siteConfig}
       />
 
-      {/* Interactive Modals */}
-      <AuthModal
-        key={`${authMode}-${authModalOpen}`}
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        initialMode={authMode}
-        currentUser={user}
-      />
+      {/* Interactive Modals (lazy-loaded on demand) */}
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            key={`${authMode}-${authModalOpen}`}
+            isOpen={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            initialMode={authMode}
+            currentUser={user}
+          />
+        </Suspense>
+      )}
 
-      <ContactModal
-        isOpen={contactModalOpen}
-        onClose={() => setContactModalOpen(false)}
-        siteConfig={siteConfig}
-      />
+      {contactModalOpen && (
+        <Suspense fallback={null}>
+          <ContactModal
+            isOpen={contactModalOpen}
+            onClose={() => setContactModalOpen(false)}
+            siteConfig={siteConfig}
+          />
+        </Suspense>
+      )}
 
-      <LegalModal
-        key={`${legalType}-${legalModalOpen}`}
-        isOpen={legalModalOpen}
-        onClose={() => setLegalModalOpen(false)}
-        type={legalType}
-        siteConfig={siteConfig}
-      />
+      {legalModalOpen && (
+        <Suspense fallback={null}>
+          <LegalModal
+            key={`${legalType}-${legalModalOpen}`}
+            isOpen={legalModalOpen}
+            onClose={() => setLegalModalOpen(false)}
+            type={legalType}
+            siteConfig={siteConfig}
+          />
+        </Suspense>
+      )}
 
-      <AnnouncementPopupModal
-        forcedAnnouncement={forcedAnnouncement}
-        onCloseForced={() => setForcedAnnouncement(null)}
-      />
+      <Suspense fallback={null}>
+        <AnnouncementPopupModal
+          forcedAnnouncement={forcedAnnouncement}
+          onCloseForced={() => setForcedAnnouncement(null)}
+        />
+      </Suspense>
     </div>
   );
 };

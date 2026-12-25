@@ -1,5 +1,4 @@
 import { initializeApp } from 'firebase/app';
-import { getAnalytics, isSupported } from 'firebase/analytics';
 import {
   initializeAuth,
   indexedDBLocalPersistence,
@@ -41,17 +40,24 @@ export const db = initializeFirestore(app, {
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// Initialize Analytics safely in supported browser environments
+// Defer Analytics initialization until after initial render
 if (typeof window !== 'undefined') {
-  isSupported()
-    .then((supported) => {
-      if (supported) {
-        getAnalytics(app);
-      }
-    })
-    .catch(() => {
-      // Ignore analytics initialization errors (e.g., adblockers)
-    });
+  const initAnalytics = () => {
+    import('firebase/analytics')
+      .then(async ({ getAnalytics, isSupported }) => {
+        if (await isSupported()) {
+          getAnalytics(app);
+        }
+      })
+      .catch(() => {
+        // Ignore analytics initialization errors (e.g., adblockers)
+      });
+  };
+  if ('requestIdleCallback' in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(initAnalytics);
+  } else {
+    setTimeout(initAnalytics, 1500);
+  }
 }
 
 /**

@@ -100,6 +100,8 @@ export const LatestUpdatesSection: React.FC<LatestUpdatesSectionProps> = ({
                 <img
                   src="/vault-showcase.jpg"
                   alt="Vault Panel Digital Services and APPs OTP Showcase"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-auto object-cover"
                 />
                 {/* Floating Brand Crest Pill */}

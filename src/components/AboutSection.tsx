@@ -13,7 +13,7 @@ import {
   getEffectiveSupportTelegram,
   normalizeTelegramLink,
   type SitePlatformConfig,
-} from '../lib/siteConfigApi';
+} from '../lib/siteConfigHelpers';
 
 interface AboutSectionProps {
   onOpenContact: () => void;

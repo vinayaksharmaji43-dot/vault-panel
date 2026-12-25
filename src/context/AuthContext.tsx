@@ -1,27 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import {
-  doc,
-  getDoc,
-  setDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  checkRedirectResult,
-  onAuthStateChanged,
-  onIdTokenChanged,
-  signOutUser,
-  type User,
-} from '../lib/firebase';
+import type { User } from 'firebase/auth';
 import type { UserProfile } from '../types/dashboard';
-import {
-  checkUserRegistrationStatus,
-  markRegisteredOnDevice,
-  syncUserToDirectory,
-} from '../lib/walletApi';
-import { clearTelegramPopupSession } from '../lib/siteConfigApi';
-import { clearLoginAnnouncementSession } from '../lib/announcementApi';
+import { markRegisteredOnDevice } from '../lib/clientEnv';
 
 interface AuthContextValue {
   user: User | null;
@@ -48,6 +28,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const syncAndVerifyUser = useCallback(async (firebaseUser: User) => {
     const isSuperAdminEmail = firebaseUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com';
+    const [{ doc, getDoc, setDoc, serverTimestamp }, { db, signOutUser }] = await Promise.all([
+      import('firebase/firestore'),
+      import('../lib/firebase'),
+    ]);
     try {
       // 3-second timeout protection so slow networks never block or hang the app
       const syncTimeout = new Promise<never>((_, reject) =>
@@ -175,127 +159,145 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubToken: (() => void) | undefined;
     let mounted = true;
 
-    // Handle returning from a Google redirect sign-in once globally
-    checkRedirectResult()
-      .then((result) => {
-        if (!mounted) return;
-        let wasPending = false;
-        try {
-          wasPending = sessionStorage.getItem('vp_google_redirect_pending') === '1';
-          sessionStorage.removeItem('vp_google_redirect_pending');
-        } catch {}
+    void import('../lib/firebase').then(({
+      auth,
+      checkRedirectResult,
+      onAuthStateChanged,
+      onIdTokenChanged,
+    }) => {
+      if (!mounted) return;
 
-        if (result?.user) {
-          clearLoginAnnouncementSession(result.user.uid);
+      // Handle returning from a Google redirect sign-in once globally
+      checkRedirectResult()
+        .then((result) => {
+          if (!mounted) return;
+          let wasPending = false;
           try {
-            sessionStorage.setItem('vp_post_login_redirect', '1');
+            wasPending = sessionStorage.getItem('vp_google_redirect_pending') === '1';
+            sessionStorage.removeItem('vp_google_redirect_pending');
           } catch {}
-        } else if (wasPending && !auth.currentUser) {
+
+          if (result?.user) {
+            void import('../lib/announcementApi').then(({ clearLoginAnnouncementSession }) => {
+              clearLoginAnnouncementSession(result.user.uid);
+            });
+            try {
+              sessionStorage.setItem('vp_post_login_redirect', '1');
+            } catch {}
+          } else if (wasPending && !auth.currentUser) {
+            try {
+              sessionStorage.setItem('vp_open_auth_on_error', '1');
+            } catch {}
+            setSessionError(
+              'Google redirect sign-in was blocked by browser third-party cookie protection. Please use "Continue with Google (Popup)" or Email & Password below.'
+            );
+          }
+        })
+        .catch((err) => {
+          if (!mounted) return;
           try {
+            sessionStorage.removeItem('vp_google_redirect_pending');
             sessionStorage.setItem('vp_open_auth_on_error', '1');
           } catch {}
-          setSessionError(
-            'Google redirect sign-in was blocked by browser third-party cookie protection. Please use "Continue with Google (Popup)" or Email & Password below.'
-          );
-        }
-      })
-      .catch((err) => {
+          const code = (err as { code?: string })?.code || '';
+          if (code === 'auth/unauthorized-domain') {
+            setSessionError(
+              `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`
+            );
+          } else if (err?.message && code !== 'auth/null-user') {
+            setSessionError(err.message);
+          }
+        });
+
+      // Attach auth listener
+      unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
         if (!mounted) return;
-        try {
-          sessionStorage.removeItem('vp_google_redirect_pending');
-          sessionStorage.setItem('vp_open_auth_on_error', '1');
-        } catch {}
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/unauthorized-domain') {
-          setSessionError(
-            `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Settings → Authorized domains.`
-          );
-        } else if (err?.message && code !== 'auth/null-user') {
-          setSessionError(err.message);
+        if (firebaseUser) {
+          setUser(firebaseUser);
+          const isSuperAdminEmail = firebaseUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com';
+          let initialRole: UserProfile['role'] = isSuperAdminEmail ? 'super_admin' : 'user';
+          try {
+            const raw = localStorage.getItem(`vp_profile_${firebaseUser.uid}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed.role) initialRole = isSuperAdminEmail ? 'super_admin' : parsed.role;
+            }
+          } catch {}
+
+          // Build an instant profile from the cached data / Firebase user object so the
+          // dashboard renders instantly — zero network wait.
+          setUserProfile({
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || '',
+            displayName: firebaseUser.displayName || 'Vault Panel User',
+            photoURL: firebaseUser.photoURL || '',
+            role: initialRole,
+            status: 'active',
+            notificationsEnabled: true,
+            emailAlerts: true,
+          });
+
+          let cachedRegistered = false;
+          try {
+            cachedRegistered =
+              isSuperAdminEmail || localStorage.getItem(`vp_reg_${firebaseUser.uid}`) === '1';
+          } catch {}
+
+          if (cachedRegistered) {
+            markRegisteredOnDevice();
+            setNeedsRegistration(false);
+            setCheckingRegistration(false);
+          } else {
+            setCheckingRegistration(true);
+            import('../lib/walletApi')
+              .then(({ checkUserRegistrationStatus }) =>
+                checkUserRegistrationStatus(firebaseUser.uid, firebaseUser.email)
+              )
+              .then((isReg) => {
+                if (!mounted) return;
+                setNeedsRegistration(!isReg);
+              })
+              .catch(() => {
+                if (!mounted) return;
+                setNeedsRegistration(true);
+              })
+              .finally(() => {
+                if (mounted) setCheckingRegistration(false);
+              });
+          }
+        } else {
+          setUser(null);
+          setUserProfile(null);
+          setNeedsRegistration(false);
+          setCheckingRegistration(false);
+        }
+        // Clear loading IMMEDIATELY — no waiting for Firestore or /api calls
+        setLoading(false);
+
+        // Background: sync full profile & verify session (non-blocking)
+        if (firebaseUser) {
+          syncAndVerifyUser(firebaseUser).catch(() => {});
+          import('../lib/walletApi')
+            .then(({ syncUserToDirectory }) =>
+              syncUserToDirectory({
+                uid: firebaseUser.uid,
+                email: firebaseUser.email,
+                displayName: firebaseUser.displayName,
+              })
+            )
+            .catch(() => {});
         }
       });
 
-    // Attach auth listener immediately
-    unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
-      if (!mounted) return;
-      if (firebaseUser) {
-        setUser(firebaseUser);
-        const isSuperAdminEmail = firebaseUser.email?.toLowerCase() === 'vinayaksharmaji43@gmail.com';
-        let initialRole: UserProfile['role'] = isSuperAdminEmail ? 'super_admin' : 'user';
-        try {
-          const raw = localStorage.getItem(`vp_profile_${firebaseUser.uid}`);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed.role) initialRole = isSuperAdminEmail ? 'super_admin' : parsed.role;
-          }
-        } catch {}
-
-        // Build an instant profile from the cached data / Firebase user object so the
-        // dashboard renders instantly — zero network wait.
-        setUserProfile({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || '',
-          displayName: firebaseUser.displayName || 'Vault Panel User',
-          photoURL: firebaseUser.photoURL || '',
-          role: initialRole,
-          status: 'active',
-          notificationsEnabled: true,
-          emailAlerts: true,
-        });
-
-        let cachedRegistered = false;
-        try {
-          cachedRegistered =
-            isSuperAdminEmail || localStorage.getItem(`vp_reg_${firebaseUser.uid}`) === '1';
-        } catch {}
-
-        if (cachedRegistered) {
-          markRegisteredOnDevice();
+      unsubToken = onIdTokenChanged(auth, (firebaseUser) => {
+        if (!mounted) return;
+        if (!firebaseUser) {
+          setUser(null);
+          setUserProfile(null);
           setNeedsRegistration(false);
           setCheckingRegistration(false);
-        } else {
-          setCheckingRegistration(true);
-          checkUserRegistrationStatus(firebaseUser.uid, firebaseUser.email)
-            .then((isReg) => {
-              if (!mounted) return;
-              setNeedsRegistration(!isReg);
-            })
-            .catch(() => {
-              if (!mounted) return;
-              setNeedsRegistration(true);
-            })
-            .finally(() => {
-              if (mounted) setCheckingRegistration(false);
-            });
         }
-      } else {
-        setUser(null);
-        setUserProfile(null);
-        setNeedsRegistration(false);
-        setCheckingRegistration(false);
-      }
-      // ✅ Clear loading IMMEDIATELY — no waiting for Firestore or /api calls
-      setLoading(false);
-
-      // Background: sync full profile & verify session (non-blocking)
-      if (firebaseUser) {
-        syncAndVerifyUser(firebaseUser).catch(() => {});
-        syncUserToDirectory({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email,
-          displayName: firebaseUser.displayName,
-        }).catch(() => {});
-      }
-    });
-
-    unsubToken = onIdTokenChanged(auth, (firebaseUser) => {
-      if (!mounted) return;
-      if (!firebaseUser) {
-        setUser(null);
-        setUserProfile(null);
-        setNeedsRegistration(false);
-        setCheckingRegistration(false);
-      }
+      });
     });
 
     return () => {
@@ -306,6 +308,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [syncAndVerifyUser]);
 
   const logout = useCallback(async () => {
+    const [{ auth, signOutUser }, { clearTelegramPopupSession }, { clearLoginAnnouncementSession }] =
+      await Promise.all([
+        import('../lib/firebase'),
+        import('../lib/siteConfigApi'),
+        import('../lib/announcementApi'),
+      ]);
     const prevUid = auth.currentUser?.uid || null;
     setSessionError(null);
     await signOutUser();
@@ -326,6 +334,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const refreshProfile = useCallback(async () => {
+    const { auth } = await import('../lib/firebase');
     if (auth.currentUser) {
       await syncAndVerifyUser(auth.currentUser);
     }

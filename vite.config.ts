@@ -11,6 +11,10 @@ export default defineConfig({
   ],
   build: {
     chunkSizeWarningLimit: 600,
+    modulePreload: {
+      resolveDependencies: (_filename, deps) =>
+        deps.filter((dep) => !dep.includes('firebase') && !dep.includes('supabase')),
+    },
     rolldownOptions: {
       output: {
         codeSplitting: {

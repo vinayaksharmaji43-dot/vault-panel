@@ -7,8 +7,6 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { fetchActiveAnnouncements } from '../lib/announcementApi';
-import { fetchBroadcastTopAnnouncements } from '../lib/notificationsApi';
 import type { AnnouncementLabel, SiteAnnouncement } from '../lib/announcementEngine';
 
 interface AnnouncementTopSliderProps {
@@ -63,6 +61,10 @@ export const AnnouncementTopSlider: React.FC<AnnouncementTopSliderProps> = ({
     let mounted = true;
 
     const load = async (force = true) => {
+      const [{ fetchActiveAnnouncements }, { fetchBroadcastTopAnnouncements }] = await Promise.all([
+        import('../lib/announcementApi'),
+        import('../lib/notificationsApi'),
+      ]);
       const [{ announcements }, broadcastNotifs] = await Promise.all([
         fetchActiveAnnouncements({
           force,

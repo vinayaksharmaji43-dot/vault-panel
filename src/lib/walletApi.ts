@@ -10,8 +10,11 @@
 import { doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { supabase } from './supabase';
+import { getApiBase, markRegisteredOnDevice, hasRegisteredOnDevice } from './clientEnv';
 import type { WalletDoc, TransactionDoc, OrderDoc, UserProfile, OrderStatus } from '../types/dashboard';
 import type { PaymentDoc, AdminWalletTransaction, AdminOrderDoc, AdminDashboardStats, AdminSupportTicket } from '../types/admin';
+
+export { getApiBase, markRegisteredOnDevice, hasRegisteredOnDevice };
 
 export interface DepositGatewaySettings {
   addFundsEnabled: boolean;
@@ -64,29 +67,6 @@ export interface VerifyDepositResponse {
   message?: string;
   error?: string;
   code?: string;
-}
-
-const DEFAULT_WORKER_API_BASE = 'https://vault-panel.successblueprint.workers.dev';
-
-export function getApiBase(): string {
-  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname.toLowerCase();
-    // Same-origin works directly on local Node server or Cloudflare Workers
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('.workers.dev')
-    ) {
-      return '';
-    }
-    // Static hosting (e.g., onrender.com, github.io) routes /api/* to the live Worker backend
-    return DEFAULT_WORKER_API_BASE;
-  }
-
-  return '';
 }
 
 async function getIdTokenOrThrow(): Promise<string> {
@@ -771,34 +751,6 @@ export async function syncUserToDirectory(params: {
   } catch {
     // Non-blocking directory sync
   }
-}
-
-const REGISTERED_DEVICE_KEY = 'vp_has_registered_account';
-
-export function markRegisteredOnDevice(): void {
-  try {
-    localStorage.setItem(REGISTERED_DEVICE_KEY, '1');
-  } catch {
-    // ignore storage restriction
-  }
-}
-
-export function hasRegisteredOnDevice(): boolean {
-  try {
-    if (localStorage.getItem(REGISTERED_DEVICE_KEY) === '1') {
-      return true;
-    }
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith('vp_reg_') && localStorage.getItem(k) === '1') {
-        localStorage.setItem(REGISTERED_DEVICE_KEY, '1');
-        return true;
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return false;
 }
 
 export async function checkUserRegistrationStatus(
