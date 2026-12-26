@@ -82,6 +82,21 @@ import {
   resolveRateLimitStore,
 } from './src/lib/rateLimiter.ts';
 import {
+  adjustAdminApiWallet,
+  generateOrRegenerateUserApiKey,
+  getAdminApiAnalytics,
+  getAdminApiClientDetails,
+  getUserApiAccessDashboard,
+  handlePublicSmmApiRequest,
+  listAdminApiClients,
+  listAdminApiOrders,
+  listAdminApiServices,
+  revokeUserApiKey,
+  updateAdminApiClientStatus,
+  updateUserApiClientProfile,
+  upsertAdminApiServiceSetting,
+} from './src/lib/apiProviderEngine.ts';
+import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
   AdminBinanceActionSchema,
@@ -99,7 +114,12 @@ import {
   AdminSavePaymentMethodsSchema,
   AdminTicketMarkReadSchema,
   AdminWalletAdjustSchema,
+  AdminApiClientStatusSchema,
+  AdminApiServiceSettingSchema,
+  AdminApiWalletAdjustSchema,
   BinanceVerifySchema,
+  UserApiGenerateKeySchema,
+  UserApiProfileUpdateSchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreateSupportTicketSchema,
@@ -604,6 +624,71 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (pathname === '/api/v2' && (req.method === 'POST' || req.method === 'GET')) {
+      const preRl = await rateLimiter.check({
+        key: `smm_api_v2:ip:${clientIp}`,
+        limit: 120,
+        windowSeconds: 60,
+        route: '/api/v2',
+        tier: 'public',
+        limitType: 'ip',
+        group: 'smm_api_v2',
+        clientIp,
+      });
+      if (!preRl.allowed) {
+        return sendJson(
+          res,
+          429,
+          { error: 'Rate limit exceeded. Please slow down.', code: 'RATE_LIMITED' },
+          buildRateLimitHeaders(preRl)
+        );
+      }
+
+      let params = {};
+      if (req.method === 'POST') {
+        let rawText = '';
+        try {
+          rawText = await readRawBody(req, 32 * 1024);
+        } catch {
+          return sendJson(res, 413, { error: 'Request payload too large', code: 'PAYLOAD_TOO_LARGE' });
+        }
+        const ct = String(req.headers['content-type'] || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          const parsed = parseSafeJson(rawText);
+          if (!parsed.ok || typeof parsed.data !== 'object' || parsed.data === null || Array.isArray(parsed.data)) {
+            return sendJson(res, 400, { error: 'Invalid JSON payload', code: 'INVALID_JSON' });
+          }
+          for (const [k, v] of Object.entries(parsed.data)) {
+            if (v !== undefined && v !== null) params[k] = String(v);
+          }
+        } else {
+          const sp = new URLSearchParams(rawText);
+          params = queryParamsToObject(sp);
+        }
+      } else {
+        params = queryParamsToObject(url.searchParams);
+      }
+
+      const authHeader = String(req.headers.authorization || '').trim();
+      const xApiKey = String(req.headers['x-api-key'] || '').trim();
+      const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+      const rawKey = bearerKey || xApiKey || String(params.key || '').trim();
+      const action = String(params.action || '').trim();
+
+      const result = await handlePublicSmmApiRequest(
+        { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+        {
+          method: req.method,
+          endpoint: pathname,
+          clientIp,
+          rawKey,
+          action,
+          params,
+        }
+      );
+      return sendJson(res, result.statusCode, result.body, buildRateLimitHeaders(preRl));
+    }
+
     if (pathname.startsWith('/api/payments/')) {
       const famEnv = getFamPayEnv();
 
@@ -709,6 +794,7 @@ const server = http.createServer(async (req, res) => {
           amount: validated.amount,
           mode: validated.mode,
           customerName: validated.customerName || verified.name,
+          walletScope: validated.walletScope,
         });
         return sendJson(res, result.statusCode, result.body);
       }
@@ -724,6 +810,7 @@ const server = http.createServer(async (req, res) => {
           utr: validated.utr,
           transactionId: validated.transactionId,
           invoiceId: validated.invoiceId,
+          walletScope: validated.walletScope,
         });
         return sendJson(res, result.statusCode, result.body);
       }
@@ -751,6 +838,7 @@ const server = http.createServer(async (req, res) => {
           mode: validated.mode,
           referenceId: validated.referenceId,
           amountUsdt: validated.amountUsdt,
+          walletScope: validated.walletScope,
         });
         return sendJson(res, result.statusCode, result.body);
       }
@@ -1311,6 +1399,44 @@ const server = http.createServer(async (req, res) => {
         const result = await listAuthorizedUserNotifications(authzEnv, verified.uid, isAdmin);
         return sendJson(res, result.statusCode, result.body);
       }
+      if (pathname === '/api/me/api-access' && req.method === 'GET') {
+        const result = await getUserApiAccessDashboard(
+          { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+          { uid: verified.uid, email: verified.email || '', name: verified.name }
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/api-access/profile' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(UserApiProfileUpdateSchema, rawBody, res);
+        if (!validated) return;
+        const result = await updateUserApiClientProfile(
+          { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+          { uid: verified.uid, email: verified.email || '' },
+          validated
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/api-access/key/generate' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(UserApiGenerateKeySchema, rawBody, res);
+        if (!validated) return;
+        const result = await generateOrRegenerateUserApiKey(
+          { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+          { uid: verified.uid, email: verified.email || '', name: verified.name },
+          validated.websiteDomain
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/me/api-access/key/revoke' && req.method === 'POST') {
+        const result = await revokeUserApiKey(
+          { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY },
+          verified.uid
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
       return sendJson(res, 404, { status: 'error', error: 'User data route not found' });
     }
 
@@ -1513,6 +1639,73 @@ const server = http.createServer(async (req, res) => {
         validated
       );
       return sendJson(res, result.statusCode, result.body);
+    }
+
+    if (pathname.startsWith('/api/admin/api-')) {
+      let verified;
+      try {
+        verified = await verifyNodeAdminCaller(req);
+      } catch (authErr) {
+        return sendJson(res, 403, { status: 'error', error: authErr?.message || 'Admin authorization required' });
+      }
+      if (!(await applyAuthRateLimit(req, res, pathname, clientIp, verified, true))) return;
+      const apiEnv = { supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY };
+      const adminActor = verified.email || verified.uid;
+
+      if (pathname === '/api/admin/api-clients' && req.method === 'GET') {
+        const result = await listAdminApiClients(apiEnv, true);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-clients/details' && req.method === 'GET') {
+        const clientId = String(url.searchParams.get('clientId') || '').trim();
+        if (!clientId) return sendJson(res, 400, { status: 'error', error: 'Missing clientId' });
+        const result = await getAdminApiClientDetails(apiEnv, true, clientId);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-clients/status' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminApiClientStatusSchema, rawBody, res);
+        if (!validated) return;
+        const result = await updateAdminApiClientStatus(
+          apiEnv,
+          true,
+          adminActor,
+          validated.clientId,
+          validated.status,
+          validated.reason
+        );
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-wallets/adjust' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminApiWalletAdjustSchema, rawBody, res);
+        if (!validated) return;
+        const result = await adjustAdminApiWallet(apiEnv, true, adminActor, validated);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-orders' && req.method === 'GET') {
+        const result = await listAdminApiOrders(apiEnv, true);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-services' && req.method === 'GET') {
+        const result = await listAdminApiServices(apiEnv, true);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-services' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(AdminApiServiceSettingSchema, rawBody, res);
+        if (!validated) return;
+        const result = await upsertAdminApiServiceSetting(apiEnv, true, adminActor, validated);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      if (pathname === '/api/admin/api-analytics' && req.method === 'GET') {
+        const result = await getAdminApiAnalytics(apiEnv, true);
+        return sendJson(res, result.statusCode, result.body);
+      }
+      return sendJson(res, 404, { status: 'error', error: 'Admin API route not found' });
     }
 
     if (pathname === '/api/admin/orders/status' && req.method === 'POST') {

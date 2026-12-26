@@ -69,6 +69,21 @@ import {
   type RateLimitCheckResult,
 } from '../lib/rateLimiter';
 import {
+  adjustAdminApiWallet,
+  generateOrRegenerateUserApiKey,
+  getAdminApiAnalytics,
+  getAdminApiClientDetails,
+  getUserApiAccessDashboard,
+  handlePublicSmmApiRequest,
+  listAdminApiClients,
+  listAdminApiOrders,
+  listAdminApiServices,
+  revokeUserApiKey,
+  updateAdminApiClientStatus,
+  updateUserApiClientProfile,
+  upsertAdminApiServiceSetting,
+} from '../lib/apiProviderEngine';
+import {
   AdminAnnouncementDeleteSchema,
   AdminAnnouncementSchema,
   AdminBinanceActionSchema,
@@ -80,7 +95,12 @@ import {
   AdminPricingRecalculateSchema,
   AdminSavePaymentMethodsSchema,
   AdminWalletAdjustSchema,
+  AdminApiClientStatusSchema,
+  AdminApiServiceSettingSchema,
+  AdminApiWalletAdjustSchema,
   BinanceVerifySchema,
+  UserApiGenerateKeySchema,
+  UserApiProfileUpdateSchema,
   CompleteRegistrationSchema,
   CreateOrderSchema,
   CreateSupportTicketSchema,
@@ -1759,6 +1779,7 @@ async function handlePaymentsRoute(
       amount: validated.data.amount,
       mode: validated.data.mode,
       customerName: validated.data.customerName || verified.name,
+      walletScope: validated.data.walletScope,
     });
     return jsonResponse(result.body, result.statusCode);
   }
@@ -1772,6 +1793,7 @@ async function handlePaymentsRoute(
       utr: validated.data.utr,
       transactionId: validated.data.transactionId,
       invoiceId: validated.data.invoiceId,
+      walletScope: validated.data.walletScope,
     });
     return jsonResponse(result.body, result.statusCode);
   }
@@ -1797,6 +1819,7 @@ async function handlePaymentsRoute(
       mode: validated.data.mode,
       referenceId: validated.data.referenceId,
       amountUsdt: validated.data.amountUsdt,
+      walletScope: validated.data.walletScope,
     });
     return jsonResponse(result.body, result.statusCode);
   }
@@ -1862,6 +1885,56 @@ async function routeWorkerApi(
   env: Env,
   url: URL
 ): Promise<Response> {
+    if (url.pathname === '/api/v2' && (request.method === 'POST' || request.method === 'GET')) {
+      const clientIp = extractClientIp({
+        headers: request.headers,
+        isCloudflare: true,
+      });
+      let params: Record<string, string> = {};
+      if (request.method === 'POST') {
+        const rawText = await request.text().catch(() => '');
+        if (rawText.length > 32 * 1024) {
+          return jsonResponse({ error: 'Request payload too large', code: 'PAYLOAD_TOO_LARGE' }, 413);
+        }
+        const ct = (request.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          const parsed = parseSafeJson(rawText);
+          if (!parsed.ok || typeof parsed.data !== 'object' || parsed.data === null || Array.isArray(parsed.data)) {
+            return jsonResponse({ error: 'Invalid JSON payload', code: 'INVALID_JSON' }, 400);
+          }
+          for (const [k, v] of Object.entries(parsed.data)) {
+            if (v !== undefined && v !== null) params[k] = String(v);
+          }
+        } else {
+          params = queryParamsToObject(new URLSearchParams(rawText));
+        }
+      } else {
+        params = queryParamsToObject(url.searchParams);
+      }
+
+      const authHeader = (request.headers.get('authorization') || '').trim();
+      const xApiKey = (request.headers.get('x-api-key') || '').trim();
+      const bearerKey = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+      const rawKey = bearerKey || xApiKey || String(params.key || '').trim();
+      const action = String(params.action || '').trim();
+
+      const result = await handlePublicSmmApiRequest(
+        {
+          supabaseUrl: env.SUPABASE_URL,
+          supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+        },
+        {
+          method: request.method,
+          endpoint: url.pathname,
+          clientIp,
+          rawKey,
+          action,
+          params,
+        }
+      );
+      return jsonResponse(result.body, result.statusCode);
+    }
+
     if (url.pathname.startsWith('/api/payments/')) {
       return handlePaymentsRoute(request, env, url.pathname, url);
     }
@@ -2027,6 +2100,30 @@ async function routeWorkerApi(
         const r = await saveUserTutorialStatus(authzEnv, verified.uid, validated.data.action);
         return jsonResponse(r.body, r.statusCode);
       }
+      if (url.pathname === '/api/me/api-access/profile' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, UserApiProfileUpdateSchema);
+        if (!validated.ok) return validated.response;
+        const r = await updateUserApiClientProfile(
+          authzEnv,
+          { uid: verified.uid, email: verified.email || '' },
+          validated.data
+        );
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/api-access/key/generate' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, UserApiGenerateKeySchema);
+        if (!validated.ok) return validated.response;
+        const r = await generateOrRegenerateUserApiKey(
+          authzEnv,
+          { uid: verified.uid, email: verified.email || '', name: verified.name },
+          validated.data.websiteDomain
+        );
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/api-access/key/revoke' && request.method === 'POST') {
+        const r = await revokeUserApiKey(authzEnv, verified.uid);
+        return jsonResponse(r.body, r.statusCode);
+      }
       if (request.method !== 'GET') {
         return jsonResponse({ status: 'error', error: 'Method not allowed' }, 405);
       }
@@ -2052,6 +2149,14 @@ async function routeWorkerApi(
       }
       if (url.pathname === '/api/me/notifications') {
         const r = await listAuthorizedUserNotifications(authzEnv, verified.uid, isAdmin);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/me/api-access') {
+        const r = await getUserApiAccessDashboard(authzEnv, {
+          uid: verified.uid,
+          email: verified.email || '',
+          name: verified.name,
+        });
         return jsonResponse(r.body, r.statusCode);
       }
       return jsonResponse({ status: 'error', error: 'User data route not found' }, 404);
@@ -2156,6 +2261,69 @@ async function routeWorkerApi(
         validated.data
       );
       return jsonResponse(r.body, r.statusCode);
+    }
+
+    if (url.pathname.startsWith('/api/admin/api-')) {
+      let verifiedEmail = 'admin';
+      try {
+        const { verified } = await verifyAdminCaller(request, env);
+        verifiedEmail = verified.email || verified.uid;
+      } catch (err: any) {
+        return jsonResponse({ status: 'error', error: err?.message || 'Admin authorization required' }, 403);
+      }
+      const apiEnv = {
+        supabaseUrl: env.SUPABASE_URL,
+        supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY,
+      };
+
+      if (url.pathname === '/api/admin/api-clients' && request.method === 'GET') {
+        const r = await listAdminApiClients(apiEnv, true);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-clients/details' && request.method === 'GET') {
+        const clientId = String(url.searchParams.get('clientId') || '').trim();
+        if (!clientId) return jsonResponse({ status: 'error', error: 'Missing clientId' }, 400);
+        const r = await getAdminApiClientDetails(apiEnv, true, clientId);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-clients/status' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, AdminApiClientStatusSchema);
+        if (!validated.ok) return validated.response;
+        const r = await updateAdminApiClientStatus(
+          apiEnv,
+          true,
+          verifiedEmail,
+          validated.data.clientId,
+          validated.data.status,
+          validated.data.reason
+        );
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-wallets/adjust' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, AdminApiWalletAdjustSchema);
+        if (!validated.ok) return validated.response;
+        const r = await adjustAdminApiWallet(apiEnv, true, verifiedEmail, validated.data);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-orders' && request.method === 'GET') {
+        const r = await listAdminApiOrders(apiEnv, true);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-services' && request.method === 'GET') {
+        const r = await listAdminApiServices(apiEnv, true);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-services' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, AdminApiServiceSettingSchema);
+        if (!validated.ok) return validated.response;
+        const r = await upsertAdminApiServiceSetting(apiEnv, true, verifiedEmail, validated.data);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      if (url.pathname === '/api/admin/api-analytics' && request.method === 'GET') {
+        const r = await getAdminApiAnalytics(apiEnv, true);
+        return jsonResponse(r.body, r.statusCode);
+      }
+      return jsonResponse({ status: 'error', error: 'Admin API route not found' }, 404);
     }
 
     if (url.pathname === '/api/admin/orders/status' && request.method === 'POST') {

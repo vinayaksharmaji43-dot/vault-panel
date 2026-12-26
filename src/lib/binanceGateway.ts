@@ -21,6 +21,10 @@ import {
   type PaymentLedgerRecord,
 } from './famappGateway.ts';
 import { emitAdminNotification } from './adminNotificationEngine.ts';
+import {
+  creditApiWalletFromVerifiedPayment,
+  recordPendingApiWalletRecharge,
+} from './apiProviderEngine.ts';
 
 export interface BinanceEnv extends FamPayEnv {
   binanceApiKey?: string;
@@ -277,6 +281,7 @@ export async function verifyBinanceDeposit(
     mode: 'pay' | 'deposit';
     referenceId: string;
     amountUsdt?: number;
+    walletScope?: 'user' | 'api';
   }
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> {
   const settings = await getBinanceSettings(env);
@@ -383,16 +388,27 @@ export async function verifyBinanceDeposit(
     const orderId = `BNP-${safeSuffix}`;
     const nowIso = new Date().toISOString();
     const label = params.mode === 'pay' ? 'Binance Pay' : 'USDT On-Chain';
+    const walletScope = params.walletScope === 'api' ? 'api' : 'user';
 
-    await upsertSupabaseTransaction(env, {
-      id: txId,
-      userId: params.userId,
-      amount: inrAmount,
-      status: 'Pending',
-      description: `Binance ${label} (${reqUsdt} USDT @ ₹${settings.usdtInrRate}) • Pending Admin Approval`,
-      orderId,
-      createdAt: nowIso,
-    });
+    if (walletScope === 'api') {
+      await recordPendingApiWalletRecharge(env, {
+        userId: params.userId,
+        userEmail: params.userEmail || '',
+        gateway: params.mode === 'pay' ? 'binance_pay' : 'binance_usdt',
+        gatewayOrderId: orderId,
+        amount: inrAmount,
+      });
+    } else {
+      await upsertSupabaseTransaction(env, {
+        id: txId,
+        userId: params.userId,
+        amount: inrAmount,
+        status: 'Pending',
+        description: `Binance ${label} (${reqUsdt} USDT @ ₹${settings.usdtInrRate}) • Pending Admin Approval`,
+        orderId,
+        createdAt: nowIso,
+      });
+    }
 
     const ledgerRecord: PaymentLedgerRecord = {
       id: txId,
@@ -404,6 +420,7 @@ export async function verifyBinanceDeposit(
       gatewayPaymentId: refRaw,
       gatewayType: params.mode === 'pay' ? 'binance_pay' : 'binance_usdt',
       status: 'Pending',
+      walletScope,
       webhookProcessed: false,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -581,13 +598,34 @@ export async function verifyBinanceDeposit(
     createdAt: nowIso,
   });
 
-  const updatedWallet = await creditSupabaseWallet(env, {
-    userId: params.userId,
-    amount: inrAmount,
-    transactionId: txId,
-    utr: matchedRef,
-    description: `Binance ${matchedNetworkLabel} (${matchedUsdt} USDT @ ₹${settings.usdtInrRate})`,
-  });
+  const walletScope = params.walletScope === 'api' ? 'api' : 'user';
+  let updatedWallet: Record<string, any> | null = null;
+
+  if (walletScope === 'api') {
+    const apiCredit = await creditApiWalletFromVerifiedPayment(env, {
+      userId: params.userId,
+      userEmail: params.userEmail || '',
+      amount: inrAmount,
+      gateway: params.mode === 'pay' ? 'binance_pay' : 'binance_usdt',
+      gatewayOrderId: orderId,
+      paymentReference: matchedRef,
+    });
+    if (!apiCredit.ok) {
+      return {
+        statusCode: 500,
+        body: { status: 'error', error: apiCredit.error || 'Failed to credit API wallet' },
+      };
+    }
+    updatedWallet = { available_balance: apiCredit.balanceAfter, currency: 'INR', scope: 'api' };
+  } else {
+    updatedWallet = await creditSupabaseWallet(env, {
+      userId: params.userId,
+      amount: inrAmount,
+      transactionId: txId,
+      utr: matchedRef,
+      description: `Binance ${matchedNetworkLabel} (${matchedUsdt} USDT @ ₹${settings.usdtInrRate})`,
+    });
+  }
 
   const ledgerRecord: PaymentLedgerRecord = {
     id: txId,
@@ -599,6 +637,7 @@ export async function verifyBinanceDeposit(
     gatewayPaymentId: matchedRef,
     gatewayType: params.mode === 'pay' ? 'binance_pay' : 'binance_usdt',
     status: 'Success',
+    walletScope,
     webhookProcessed: false,
     paidAt: matchedTime,
     verifiedAt: nowIso,
@@ -727,13 +766,32 @@ export async function adminActionBinanceDeposit(
     createdAt: record.createdAt || nowIso,
   });
 
-  const updatedWallet = await creditSupabaseWallet(env, {
-    userId: record.userId,
-    amount: finalInrAmount,
-    transactionId: record.id,
-    utr: refId,
-    description: `Binance ${label} (Approved)`,
-  });
+  let updatedWallet: Record<string, any> | null = null;
+  if (record.walletScope === 'api') {
+    const apiCredit = await creditApiWalletFromVerifiedPayment(env, {
+      userId: record.userId,
+      userEmail: record.userEmail || '',
+      amount: finalInrAmount,
+      gateway: record.gatewayType,
+      gatewayOrderId: record.gatewayOrderId,
+      paymentReference: refId,
+    });
+    if (!apiCredit.ok) {
+      return {
+        statusCode: 500,
+        body: { status: 'error', error: apiCredit.error || 'Failed to credit API wallet' },
+      };
+    }
+    updatedWallet = { available_balance: apiCredit.balanceAfter, currency: 'INR', scope: 'api' };
+  } else {
+    updatedWallet = await creditSupabaseWallet(env, {
+      userId: record.userId,
+      amount: finalInrAmount,
+      transactionId: record.id,
+      utr: refId,
+      description: `Binance ${label} (Approved)`,
+    });
+  }
 
   await upsertPaymentLedgerRecord(env, {
     ...record,

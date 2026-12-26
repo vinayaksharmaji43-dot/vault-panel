@@ -145,6 +145,7 @@ export const CreatePaymentSchema = z
     amount: boundedAmount(1, 500_000),
     mode: z.enum(['qr', 'invoice']).optional(),
     customerName: safeText(1, 120).optional(),
+    walletScope: z.enum(['user', 'api']).optional(),
   })
   .strict();
 
@@ -153,6 +154,7 @@ export const VerifyPaymentSchema = z
     utr: safeId.optional(),
     transactionId: safeId.optional(),
     invoiceId: safeId.optional(),
+    walletScope: z.enum(['user', 'api']).optional(),
   })
   .strict()
   .refine((v) => Boolean(v.utr || v.transactionId || v.invoiceId), {
@@ -177,6 +179,7 @@ export const BinanceVerifySchema = z
     mode: z.enum(['pay', 'deposit']),
     referenceId: safeText(6, 160),
     amountUsdt: boundedAmount(0.1, 100_000).optional(),
+    walletScope: z.enum(['user', 'api']).optional(),
   })
   .strict();
 
@@ -470,6 +473,52 @@ export const AdminPricingRecalculateSchema = z
     usdInrRate: boundedAmount(1, 1000).optional(),
   })
   .strict();
+
+export const UserApiProfileUpdateSchema = z
+  .object({
+    clientName: safeText(2, 80).optional(),
+    websiteDomain: safeText(0, 120).optional(),
+  })
+  .strict();
+
+export const UserApiGenerateKeySchema = z
+  .object({
+    websiteDomain: safeText(0, 120).optional(),
+  })
+  .strict();
+
+export const AdminApiClientStatusSchema = z
+  .object({
+    clientId: safeId,
+    status: z.enum(['active', 'suspended', 'revoked']),
+    reason: safeText(0, 250).optional(),
+  })
+  .strict();
+
+export const AdminApiWalletAdjustSchema = z
+  .object({
+    apiClientId: safeId,
+    amount: boundedAmount(0.01, 500_000),
+    direction: z.enum(['add', 'deduct']),
+    reason: safeText(3, 250),
+  })
+  .strict();
+
+export const AdminApiServiceSettingSchema = z
+  .object({
+    serviceId: safeId,
+    apiEnabled: z.boolean(),
+    apiRatePer1000: z.number().finite().min(0).max(1_000_000),
+    apiMinQuantity: positiveInt(10_000_000),
+    apiMaxQuantity: positiveInt(100_000_000),
+    apiAvailable: z.boolean(),
+    refillSupported: z.boolean().optional(),
+    cancelSupported: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => v.apiMaxQuantity >= v.apiMinQuantity, {
+    message: 'apiMaxQuantity must be >= apiMinQuantity',
+  });
 
 // ==============================================================================
 // VALIDATION HELPER & SAFE ERROR FORMATTER

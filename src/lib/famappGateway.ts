@@ -19,6 +19,10 @@ export interface FamPayEnv {
 }
 
 import { emitAdminNotification } from './adminNotificationEngine.ts';
+import {
+  creditApiWalletFromVerifiedPayment,
+  recordPendingApiWalletRecharge,
+} from './apiProviderEngine.ts';
 
 export interface PaymentGatewaySettings {
   addFundsEnabled: boolean;
@@ -40,6 +44,7 @@ export interface PaymentLedgerRecord {
   upiUri?: string;
   paymentUrl?: string;
   status: 'Pending' | 'Success' | 'Failed';
+  walletScope?: 'user' | 'api';
   failureReason?: string;
   webhookProcessed: boolean;
   paidAt?: string;
@@ -529,6 +534,7 @@ export async function createFamPayDeposit(
     amount: number;
     mode?: 'qr' | 'invoice';
     customerName?: string;
+    walletScope?: 'user' | 'api';
   }
 ): Promise<{
   statusCode: number;
@@ -591,6 +597,7 @@ export async function createFamPayDeposit(
     }
 
     const inv = res.data.data;
+    const walletScope = params.walletScope === 'api' ? 'api' : 'user';
     const record: PaymentLedgerRecord = {
       id: inv.invoice_id,
       userId: params.userId,
@@ -601,6 +608,7 @@ export async function createFamPayDeposit(
       gatewayType: 'invoice',
       paymentUrl: inv.url,
       status: 'Pending',
+      walletScope,
       webhookProcessed: false,
       expiresAt: inv.expires_at,
       createdAt: nowIso,
@@ -609,15 +617,23 @@ export async function createFamPayDeposit(
 
     await Promise.all([
       upsertPaymentLedgerRecord(env, record),
-      upsertSupabaseTransaction(env, {
-        id: inv.invoice_id,
-        userId: params.userId,
-        amount: round2(inv.amount),
-        status: 'Pending',
-        description: `FamPay Invoice Deposit (${inv.invoice_id})`,
-        orderId: inv.invoice_id,
-        createdAt: nowIso,
-      }),
+      walletScope === 'api'
+        ? recordPendingApiWalletRecharge(env, {
+            userId: params.userId,
+            userEmail: params.userEmail || '',
+            gateway: 'fampay_invoice',
+            gatewayOrderId: inv.invoice_id,
+            amount: round2(inv.amount),
+          })
+        : upsertSupabaseTransaction(env, {
+            id: inv.invoice_id,
+            userId: params.userId,
+            amount: round2(inv.amount),
+            status: 'Pending',
+            description: `FamPay Invoice Deposit (${inv.invoice_id})`,
+            orderId: inv.invoice_id,
+            createdAt: nowIso,
+          }),
     ]);
 
     return {
@@ -666,6 +682,7 @@ export async function createFamPayDeposit(
   const qr = res.data.data;
   const expiresInSec = Number(qr.expires_in_seconds || 600);
   const expiresAt = new Date(Date.now() + expiresInSec * 1000).toISOString();
+  const walletScope = params.walletScope === 'api' ? 'api' : 'user';
 
   const record: PaymentLedgerRecord = {
     id: qr.transaction_id,
@@ -677,6 +694,7 @@ export async function createFamPayDeposit(
     gatewayType: 'qr',
     upiUri: qr.upi_uri,
     status: 'Pending',
+    walletScope,
     webhookProcessed: false,
     expiresAt,
     createdAt: qr.created_at || nowIso,
@@ -685,15 +703,23 @@ export async function createFamPayDeposit(
 
   await Promise.all([
     upsertPaymentLedgerRecord(env, record),
-    upsertSupabaseTransaction(env, {
-      id: qr.transaction_id,
-      userId: params.userId,
-      amount: round2(qr.amount),
-      status: 'Pending',
-      description: `FamPay UPI QR Deposit (${qr.transaction_id})`,
-      orderId: qr.transaction_id,
-      createdAt: qr.created_at || nowIso,
-    }),
+    walletScope === 'api'
+      ? recordPendingApiWalletRecharge(env, {
+          userId: params.userId,
+          userEmail: params.userEmail || '',
+          gateway: 'fampay_qr',
+          gatewayOrderId: qr.transaction_id,
+          amount: round2(qr.amount),
+        })
+      : upsertSupabaseTransaction(env, {
+          id: qr.transaction_id,
+          userId: params.userId,
+          amount: round2(qr.amount),
+          status: 'Pending',
+          description: `FamPay UPI QR Deposit (${qr.transaction_id})`,
+          orderId: qr.transaction_id,
+          createdAt: qr.created_at || nowIso,
+        }),
   ]);
 
   void emitAdminNotification(env, {
@@ -732,6 +758,7 @@ export async function verifyFamPayDeposit(
     utr?: string;
     transactionId?: string;
     invoiceId?: string;
+    walletScope?: 'user' | 'api';
   }
 ): Promise<{
   statusCode: number;
@@ -1011,13 +1038,34 @@ export async function verifyFamPayDeposit(
   }
 
   const nowIso = new Date().toISOString();
-  const updatedWallet = await creditSupabaseWallet(env, {
-    userId: params.userId,
-    amount: verifiedAmount,
-    transactionId: verifiedTxnId,
-    utr: verifiedUtr,
-    description: `FamPay UPI Deposit • UTR ${verifiedUtr}`,
-  });
+  const effectiveScope = existingByOrder?.walletScope || (params.walletScope === 'api' ? 'api' : 'user');
+  let updatedWallet: unknown = null;
+
+  if (effectiveScope === 'api') {
+    const apiCredit = await creditApiWalletFromVerifiedPayment(env, {
+      userId: params.userId,
+      userEmail: params.userEmail || existingByOrder?.userEmail || '',
+      amount: verifiedAmount,
+      gateway: existingByOrder?.gatewayType === 'invoice' ? 'fampay_invoice' : 'fampay_qr',
+      gatewayOrderId: verifiedTxnId,
+      paymentReference: verifiedUtr,
+    });
+    if (!apiCredit.ok) {
+      return {
+        statusCode: 500,
+        body: { status: 'error', error: apiCredit.error || 'Failed to credit API wallet' },
+      };
+    }
+    updatedWallet = { available_balance: apiCredit.balanceAfter, currency: 'INR', scope: 'api' };
+  } else {
+    updatedWallet = await creditSupabaseWallet(env, {
+      userId: params.userId,
+      amount: verifiedAmount,
+      transactionId: verifiedTxnId,
+      utr: verifiedUtr,
+      description: `FamPay UPI Deposit • UTR ${verifiedUtr}`,
+    });
+  }
 
   void emitAdminNotification(env, {
     eventKey: `deposit_verified:${verifiedTxnId}`,
@@ -1042,6 +1090,7 @@ export async function verifyFamPayDeposit(
     upiUri: existingByOrder?.upiUri,
     paymentUrl: existingByOrder?.paymentUrl,
     status: 'Success',
+    walletScope: effectiveScope,
     webhookProcessed: true,
     paidAt,
     verifiedAt,

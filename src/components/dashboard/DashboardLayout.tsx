@@ -86,6 +86,12 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: 'api-access',
+    label: 'API Access',
+    to: '/dashboard/api-access',
+    emoji: '🔌',
+  },
+  {
     id: 'support',
     label: 'Support & Updates',
     emoji: '💬',

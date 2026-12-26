@@ -18,6 +18,7 @@ export interface AuthzEnv {
 }
 
 import { emitAdminNotification } from './adminNotificationEngine.ts';
+import { refundApiOrderIfEligible } from './apiProviderEngine.ts';
 
 export interface AuthzResult {
   statusCode: number;
@@ -1066,6 +1067,14 @@ export async function updateAdminOrderStatusServer(
   );
   if (!res.ok) {
     return { statusCode: 502, body: { status: 'error', error: 'Failed to update order status' } };
+  }
+  if (dbStatus === 'Cancelled' || dbStatus === 'Failed') {
+    await refundApiOrderIfEligible(
+      env,
+      orderId,
+      adminEmail,
+      `Order marked ${newStatus} by ${adminEmail}`
+    );
   }
   await recordActivityEvent(env, {
     type: 'order_status_changed',

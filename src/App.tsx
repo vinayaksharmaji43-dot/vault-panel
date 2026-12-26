@@ -56,6 +56,9 @@ const ProfilePage = lazyWithRetry(() =>
 const SettingsPage = lazyWithRetry(() =>
   import('./pages/dashboard/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
+const ApiAccessPage = lazyWithRetry(() =>
+  import('./pages/dashboard/ApiAccessPage').then((m) => ({ default: m.ApiAccessPage }))
+);
 
 // Admin Panel Pages (Lazy loaded with auto-retry)
 const AdminOverviewPage = lazyWithRetry(() =>
@@ -111,6 +114,18 @@ const AdminActivityLogsPage = lazyWithRetry(() =>
 );
 const TutorialManagementPage = lazyWithRetry(() =>
   import('./pages/admin/TutorialManagementPage').then((m) => ({ default: m.TutorialManagementPage }))
+);
+const AdminApiClientsPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminApiClientsPage').then((m) => ({ default: m.AdminApiClientsPage }))
+);
+const AdminApiOrdersPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminApiOrdersPage').then((m) => ({ default: m.AdminApiOrdersPage }))
+);
+const AdminApiServicesPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminApiServicesPage').then((m) => ({ default: m.AdminApiServicesPage }))
+);
+const AdminApiAnalyticsPage = lazyWithRetry(() =>
+  import('./pages/admin/AdminApiAnalyticsPage').then((m) => ({ default: m.AdminApiAnalyticsPage }))
 );
 const LegalPage = lazyWithRetry(() =>
   import('./pages/LegalPage').then((m) => ({ default: m.LegalPage }))
@@ -301,6 +316,14 @@ export function App() {
                     </Suspense>
                   }
                 />
+                <Route
+                  path="api-access"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <ApiAccessPage />
+                    </Suspense>
+                  }
+                />
               </Route>
             </Route>
 
@@ -343,6 +366,38 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <ApiProvidersPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="api-clients"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminApiClientsPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="api-orders"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminApiOrdersPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="api-services"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminApiServicesPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="api-analytics"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <AdminApiAnalyticsPage />
                     </Suspense>
                   }
                 />

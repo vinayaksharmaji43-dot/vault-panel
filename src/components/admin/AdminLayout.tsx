@@ -26,6 +26,9 @@ import {
   Sparkles,
   ArrowRight,
   Compass,
+  Code2,
+  KeyRound,
+  PieChart,
 } from 'lucide-react';
 import { VaultBrandIcon } from '../VaultBrandIcon';
 import { AdminNotificationBell } from './AdminNotificationBell';
@@ -47,6 +50,10 @@ const ADMIN_NAV_ITEMS = [
   { label: 'User Management', to: '/admin/users', icon: Users },
   { label: 'Manual Services', to: '/admin/services', icon: Layers },
   { label: 'API Providers', to: '/admin/providers', icon: Globe },
+  { label: 'API Management', to: '/admin/api-clients', icon: KeyRound },
+  { label: 'API Orders', to: '/admin/api-orders', icon: Code2 },
+  { label: 'API Services', to: '/admin/api-services', icon: Layers },
+  { label: 'API Analytics', to: '/admin/api-analytics', icon: PieChart },
   { label: 'Import & Approve', to: '/admin/import-services', icon: FileCheck },
   { label: 'APPs OTP', to: '/admin/apps-otp', icon: Smartphone },
   { label: 'Order Management', to: '/admin/orders', icon: ClipboardList },
@@ -102,12 +109,15 @@ export const AdminLayout: React.FC = () => {
     };
 
     const pollRecentOrders = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       try {
         const { data } = await supabase
           .from('orders')
           .select('id,service_name,total_amount,status,created_at')
           .order('created_at', { ascending: false })
-          .limit(25);
+          .limit(10);
         if (cancelled || !Array.isArray(data)) return;
 
         const mapped = data.map((row: any) => ({
@@ -146,7 +156,14 @@ export const AdminLayout: React.FC = () => {
     void pollRecentOrders();
     const interval = window.setInterval(() => {
       void pollRecentOrders();
-    }, 12000);
+    }, 45000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void pollRecentOrders();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const handleSyncEvent = () => {
       refreshAlertCountFromSnapshot();
@@ -156,6 +173,7 @@ export const AdminLayout: React.FC = () => {
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener(ADMIN_ORDERS_ALERT_EVENT, handleSyncEvent);
     };
   }, []);
