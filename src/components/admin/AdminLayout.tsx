@@ -25,6 +25,7 @@ import {
   Smartphone,
   Sparkles,
   ArrowRight,
+  Compass,
 } from 'lucide-react';
 import { VaultBrandIcon } from '../VaultBrandIcon';
 import { AdminNotificationBell } from './AdminNotificationBell';
@@ -54,6 +55,7 @@ const ADMIN_NAV_ITEMS = [
   { label: 'Pricing & Profit', to: '/admin/pricing', icon: TrendingUp },
   { label: 'Support Tickets', to: '/admin/support', icon: LifeBuoy },
   { label: 'Announcements', to: '/admin/announcements', icon: Megaphone },
+  { label: 'Tutorial Management', to: '/admin/tutorial', icon: Compass },
   { label: 'Notifications', to: '/admin/notifications', icon: Bell },
   { label: 'Reports & Analytics', to: '/admin/reports', icon: BarChart3 },
   { label: 'Blog Management', to: '/admin/blog', icon: BookOpen, badge: 'Soon' },

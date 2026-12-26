@@ -14,7 +14,9 @@ import {
   MessageCircle,
   Copy,
   Check,
+  Compass,
 } from 'lucide-react';
+import { triggerWebsiteGuideReplay } from '../../lib/tutorialApi';
 import { uploadFileToSupabase } from '../../lib/supabase';
 import { SquareMorphLoader } from '../../components/SquareMorphLoader';
 import {
@@ -244,11 +246,21 @@ export const SupportTicketsPage: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h2 className="text-xl font-bold text-white">Support Tickets</h2>
-        <p className="text-xs sm:text-sm text-slate-400">
-          Create a support request, track status updates, and view Admin replies.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-white">Support Tickets</h2>
+          <p className="text-xs sm:text-sm text-slate-400">
+            Create a support request, track status updates, and view Admin replies.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => triggerWebsiteGuideReplay()}
+          className="self-start sm:self-auto inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-bold text-emerald-200 transition-all cursor-pointer active:scale-95"
+        >
+          <Compass className="w-4 h-4 text-emerald-300" />
+          <span>Website Guide</span>
+        </button>
       </div>
 
       {(supportTgRaw || channelTgUrl) && (

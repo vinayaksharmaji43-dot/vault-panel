@@ -144,6 +144,11 @@ import {
   savePaymentMethodsServer,
   updateAdminOrderStatusServer,
 } from './src/lib/authzEngine.ts';
+import {
+  TutorialStatusUpdateSchema,
+  getUserTutorialStatus,
+  saveUserTutorialStatus,
+} from './src/lib/tutorialEngine.ts';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -1271,8 +1276,20 @@ const server = http.createServer(async (req, res) => {
         );
         return sendJson(res, result.statusCode, result.body);
       }
+      if (pathname === '/api/me/tutorial-status' && req.method === 'POST') {
+        const rawBody = await readSafeJsonBody(req, res);
+        if (rawBody === null) return;
+        const validated = validateInput(TutorialStatusUpdateSchema, rawBody, res);
+        if (!validated) return;
+        const result = await saveUserTutorialStatus(authzEnv, verified.uid, validated.action);
+        return sendJson(res, result.statusCode, result.body);
+      }
       if (req.method !== 'GET') {
         return sendJson(res, 405, { status: 'error', error: 'Method not allowed' });
+      }
+      if (pathname === '/api/me/tutorial-status') {
+        const result = await getUserTutorialStatus(authzEnv, verified.uid);
+        return sendJson(res, result.statusCode, result.body);
       }
       if (pathname === '/api/me/wallet') {
         const result = await getAuthorizedUserWallet(authzEnv, verified.uid);

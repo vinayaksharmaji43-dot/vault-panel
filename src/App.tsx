@@ -109,6 +109,9 @@ const AdminSettingsPage = lazyWithRetry(() =>
 const AdminActivityLogsPage = lazyWithRetry(() =>
   import('./pages/admin/AdminActivityLogsPage').then((m) => ({ default: m.AdminActivityLogsPage }))
 );
+const TutorialManagementPage = lazyWithRetry(() =>
+  import('./pages/admin/TutorialManagementPage').then((m) => ({ default: m.TutorialManagementPage }))
+);
 const LegalPage = lazyWithRetry(() =>
   import('./pages/LegalPage').then((m) => ({ default: m.LegalPage }))
 );
@@ -404,6 +407,14 @@ export function App() {
                   element={
                     <Suspense fallback={<ViewFallback />}>
                       <AdminAnnouncementsPage />
+                    </Suspense>
+                  }
+                />
+                <Route
+                  path="tutorial"
+                  element={
+                    <Suspense fallback={<ViewFallback />}>
+                      <TutorialManagementPage />
                     </Suspense>
                   }
                 />

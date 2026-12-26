@@ -122,6 +122,11 @@ import {
   savePaymentMethodsServer,
   updateAdminOrderStatusServer,
 } from '../lib/authzEngine';
+import {
+  TutorialStatusUpdateSchema,
+  getUserTutorialStatus,
+  saveUserTutorialStatus,
+} from '../lib/tutorialEngine';
 
 export interface AssetFetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -2016,8 +2021,18 @@ async function routeWorkerApi(
         );
         return jsonResponse(r.body, r.statusCode);
       }
+      if (url.pathname === '/api/me/tutorial-status' && request.method === 'POST') {
+        const validated = await parseWorkerJsonAndValidate(request, TutorialStatusUpdateSchema);
+        if (!validated.ok) return validated.response;
+        const r = await saveUserTutorialStatus(authzEnv, verified.uid, validated.data.action);
+        return jsonResponse(r.body, r.statusCode);
+      }
       if (request.method !== 'GET') {
         return jsonResponse({ status: 'error', error: 'Method not allowed' }, 405);
+      }
+      if (url.pathname === '/api/me/tutorial-status') {
+        const r = await getUserTutorialStatus(authzEnv, verified.uid);
+        return jsonResponse(r.body, r.statusCode);
       }
       if (url.pathname === '/api/me/wallet') {
         const r = await getAuthorizedUserWallet(authzEnv, verified.uid);

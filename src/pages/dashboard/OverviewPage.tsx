@@ -20,7 +20,9 @@ import {
   ChevronDown,
   ExternalLink,
   Plus,
+  Compass,
 } from 'lucide-react';
+import { triggerWebsiteGuideReplay } from '../../lib/tutorialApi';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, getOrderStatusBadge } from '../../lib/formatters';
 import { fetchUserWalletAndTransactions } from '../../lib/walletApi';
@@ -301,6 +303,7 @@ export const OverviewPage: React.FC = () => {
 
   const quickActions = [
     {
+      tourId: 'all-services',
       title: 'All Services',
       description: 'Browse full SMM catalog',
       to: '/dashboard/services',
@@ -309,6 +312,7 @@ export const OverviewPage: React.FC = () => {
       iconWrap: 'from-cyan-500/20 to-blue-600/20 border-cyan-400/35 text-cyan-300',
     },
     {
+      tourId: 'add-funds',
       title: 'Add Funds',
       description: 'Instant UPI wallet top-up',
       to: '/dashboard/wallet?addFunds=true',
@@ -317,6 +321,7 @@ export const OverviewPage: React.FC = () => {
       iconWrap: 'from-purple-500/20 to-indigo-600/20 border-purple-400/35 text-purple-300',
     },
     {
+      tourId: 'my-orders',
       title: 'My Orders',
       description: 'Track active & completed',
       to: '/dashboard/orders',
@@ -325,6 +330,7 @@ export const OverviewPage: React.FC = () => {
       iconWrap: 'from-blue-500/20 to-indigo-600/20 border-blue-400/35 text-blue-300',
     },
     {
+      tourId: 'support-quick',
       title: 'Support',
       description: '24/7 ticket & chat help',
       to: '/dashboard/support',
@@ -398,7 +404,7 @@ export const OverviewPage: React.FC = () => {
       )}
 
       {/* 3. Global Service Search */}
-      <section className="relative">
+      <section className="relative" data-tour="quick-search">
         <div className="rounded-2xl bg-slate-900/80 backdrop-blur-xl border border-slate-800 focus-within:border-cyan-400/60 focus-within:shadow-[0_0_24px_-6px_rgba(34,211,238,0.35)] transition-all">
           <div className="relative flex items-center">
             <Search className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400 absolute left-4 pointer-events-none" />
@@ -511,6 +517,7 @@ export const OverviewPage: React.FC = () => {
               <Link
                 key={action.title}
                 to={action.to}
+                data-tour={action.tourId}
                 className={`group rounded-2xl bg-slate-900/70 backdrop-blur-md border border-slate-800/90 ${action.borderGlow} p-4 sm:p-5 transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] flex flex-col justify-between shadow-sm`}
               >
                 <div className="flex items-center justify-between mb-3">
@@ -611,7 +618,7 @@ export const OverviewPage: React.FC = () => {
       )}
 
       {/* 4. Popular Categories (Dynamic Horizontal Slider) */}
-      <section className="space-y-3">
+      <section className="space-y-3" data-tour="popular-categories">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-white">Popular Categories</h3>
@@ -766,9 +773,10 @@ export const OverviewPage: React.FC = () => {
             ref={featuredScrollRef}
             className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none"
           >
-            {featuredServices.map((svc) => (
+            {featuredServices.map((svc, idx) => (
               <div
                 key={svc.id}
+                data-tour={idx === 0 ? 'service-details' : undefined}
                 className="snap-start min-w-[268px] sm:min-w-[305px] max-w-[310px] shrink-0 rounded-2xl p-[1px] bg-gradient-to-br from-cyan-500/35 via-slate-800 to-purple-500/35 hover:from-cyan-400/60 hover:to-purple-400/60 transition-all"
               >
                 <div className="h-full rounded-[15px] bg-slate-950/95 p-4 flex flex-col justify-between gap-3.5">
@@ -823,7 +831,7 @@ export const OverviewPage: React.FC = () => {
       </section>
 
       {/* 6. Recent Orders (Latest 3) */}
-      <section className="space-y-3">
+      <section className="space-y-3" data-tour="recent-orders">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-white">Recent Orders</h3>
@@ -895,7 +903,10 @@ export const OverviewPage: React.FC = () => {
       </section>
 
       {/* 7. Help & Support */}
-      <section className="rounded-2xl bg-slate-900/70 border border-slate-800/90 p-5 space-y-4">
+      <section
+        className="rounded-2xl bg-slate-900/70 border border-slate-800/90 p-5 space-y-4"
+        data-tour="support-help"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-white">Help &amp; Support</h3>
@@ -905,7 +916,7 @@ export const OverviewPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <Link
             to="/dashboard/support"
             className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-950/75 hover:bg-slate-950 border border-slate-800 hover:border-cyan-400/40 transition-all group"
@@ -983,6 +994,23 @@ export const OverviewPage: React.FC = () => {
               <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-blue-300 shrink-0" />
             </Link>
           )}
+
+          <button
+            type="button"
+            onClick={() => triggerWebsiteGuideReplay()}
+            className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-950/75 hover:bg-slate-950 border border-slate-800 hover:border-emerald-400/40 transition-all text-left cursor-pointer group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0">
+                <Compass className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold text-white">Website Guide</div>
+                <div className="text-[11px] text-slate-400 truncate">Interactive walkthrough</div>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-300 shrink-0" />
+          </button>
         </div>
 
         {/* Inline Expandable FAQ */}

@@ -32,6 +32,13 @@ import { NotificationCenter } from './NotificationCenter';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { MobileBottomNav } from './MobileBottomNav';
 import { MobileMoreDrawer } from './MobileMoreDrawer';
+import { WebsiteTutorial } from './WebsiteTutorial';
+import {
+  fetchTutorialConfig,
+  fetchUserTutorialStatus,
+  markUserTutorialDone,
+} from '../../lib/tutorialApi';
+import type { TutorialConfig, UserTutorialStatus } from '../../lib/tutorialEngine';
 import type { SiteAnnouncement } from '../../lib/announcementEngine';
 import type { OrderDoc, TransactionDoc } from '../../types/dashboard';
 
@@ -133,6 +140,11 @@ export const DashboardLayout: React.FC = () => {
   const [siteConfig, setSiteConfig] = useState<SitePlatformConfig | null>(null);
   const [telegramPopupOpen, setTelegramPopupOpen] = useState(false);
   const [checkingTelegramPopup, setCheckingTelegramPopup] = useState(true);
+  const [tutorialConfig, setTutorialConfig] = useState<TutorialConfig | null>(null);
+  const [userTutorialStatus, setUserTutorialStatus] = useState<UserTutorialStatus | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialMode, setTutorialMode] = useState<'auto' | 'replay'>('auto');
+  const tutorialAutoStartedForUidRef = useRef<string | null>(null);
 
   const spawnSidebarRipple = useCallback((e: React.MouseEvent<HTMLElement>) => {
     const target = e.currentTarget;
@@ -291,6 +303,122 @@ export const DashboardLayout: React.FC = () => {
     setTelegramPopupOpen(false);
   };
 
+  // Load tutorial config and per-user completion status from DB
+  useEffect(() => {
+    if (!user?.uid) {
+      setUserTutorialStatus(null);
+      setTutorialOpen(false);
+      tutorialAutoStartedForUidRef.current = null;
+      return;
+    }
+
+    let active = true;
+    const loadTutorialState = async () => {
+      const [cfg, status] = await Promise.all([
+        fetchTutorialConfig(),
+        fetchUserTutorialStatus(),
+      ]);
+      if (!active) return;
+      setTutorialConfig(cfg);
+      setUserTutorialStatus(status);
+    };
+
+    void loadTutorialState();
+    const onConfigUpdated = () => {
+      void fetchTutorialConfig().then((cfg) => {
+        if (active) setTutorialConfig(cfg);
+      });
+    };
+    window.addEventListener('vault:tutorial-config-updated', onConfigUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('vault:tutorial-config-updated', onConfigUpdated);
+    };
+  }, [user?.uid]);
+
+  // Automatically start interactive tutorial on first login after dashboard & popups settle
+  useEffect(() => {
+    if (!user?.uid) return;
+    if (!tutorialConfig?.enabled) return;
+    if (!userTutorialStatus || userTutorialStatus.completed) return;
+    if (checkingTelegramPopup || telegramPopupOpen) return;
+    if (tutorialOpen) return;
+    if (tutorialAutoStartedForUidRef.current === user.uid) return;
+    if (location.pathname !== '/dashboard' && location.pathname !== '/dashboard/') return;
+
+    const timer = window.setTimeout(() => {
+      tutorialAutoStartedForUidRef.current = user.uid;
+      setTutorialMode('auto');
+      setTutorialOpen(true);
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    user?.uid,
+    tutorialConfig?.enabled,
+    userTutorialStatus,
+    checkingTelegramPopup,
+    telegramPopupOpen,
+    tutorialOpen,
+    location.pathname,
+  ]);
+
+  // Listen for Help -> Website Guide replay trigger
+  useEffect(() => {
+    let replayTimer: number | undefined;
+    const handleStartGuide = async () => {
+      if (tutorialOpen) return;
+      const latestCfg = await fetchTutorialConfig();
+      setTutorialConfig(latestCfg);
+      if (latestCfg.steps.length === 0) return;
+
+      const onOverview =
+        location.pathname === '/dashboard' || location.pathname === '/dashboard/';
+      if (!onOverview) {
+        navigate('/dashboard');
+        replayTimer = window.setTimeout(() => {
+          setTutorialMode('replay');
+          setTutorialOpen(true);
+        }, 380);
+      } else {
+        setTutorialMode('replay');
+        setTutorialOpen(true);
+      }
+    };
+
+    window.addEventListener('vault:start-website-guide', handleStartGuide);
+    return () => {
+      window.removeEventListener('vault:start-website-guide', handleStartGuide);
+      if (replayTimer) window.clearTimeout(replayTimer);
+    };
+  }, [tutorialOpen, location.pathname, navigate]);
+
+  const handleTutorialComplete = useCallback(() => {
+    setTutorialOpen(false);
+    if (tutorialMode === 'auto' || !userTutorialStatus?.completed) {
+      setUserTutorialStatus((prev) => ({
+        completed: true,
+        skipped: false,
+        completedAt: prev?.completedAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }));
+      void markUserTutorialDone('complete');
+    }
+  }, [tutorialMode, userTutorialStatus?.completed]);
+
+  const handleTutorialSkip = useCallback(() => {
+    setTutorialOpen(false);
+    if (tutorialMode === 'auto' || !userTutorialStatus?.completed) {
+      setUserTutorialStatus((prev) => ({
+        completed: true,
+        skipped: true,
+        completedAt: prev?.completedAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }));
+      void markUserTutorialDone('skip');
+    }
+  }, [tutorialMode, userTutorialStatus?.completed]);
+
   // Auto-expand submenu containing active route
   useEffect(() => {
     for (const grp of NAV_GROUPS) {
@@ -438,6 +566,7 @@ export const DashboardLayout: React.FC = () => {
                     key={item.to}
                     to={item.to}
                     end={item.end}
+                    data-tour={item.to === '/dashboard/new-order' ? 'new-order' : undefined}
                     onClick={(e) => {
                       spawnSidebarRipple(e);
                       onItemClick?.();
@@ -684,6 +813,7 @@ export const DashboardLayout: React.FC = () => {
             <div className="flex items-center gap-1.5">
               <Link
                 to="/dashboard/wallet"
+                data-tour="wallet-balance"
                 className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-blue-500/30 text-xs font-bold text-white transition-all active:scale-95"
                 title="Available Wallet Balance"
               >
@@ -723,6 +853,7 @@ export const DashboardLayout: React.FC = () => {
 
             <Link
               to="/dashboard/profile"
+              data-tour="user-profile"
               className="flex items-center gap-2 px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-800 transition-colors"
             >
               {user?.photoURL ? (
@@ -791,13 +922,21 @@ export const DashboardLayout: React.FC = () => {
       <AnnouncementPopupModal
         forcedAnnouncement={forcedAnnouncement}
         onCloseForced={() => setForcedAnnouncement(null)}
-        deferAutoPopups={checkingTelegramPopup || telegramPopupOpen}
+        deferAutoPopups={checkingTelegramPopup || telegramPopupOpen || tutorialOpen}
         loginAnnouncementMode
         onAfterDismissToServices={() => {
           if (!location.pathname.startsWith('/dashboard/services')) {
             navigate('/dashboard/services');
           }
         }}
+      />
+
+      {/* Interactive Website Onboarding & Guide */}
+      <WebsiteTutorial
+        isOpen={tutorialOpen}
+        steps={tutorialConfig?.steps || []}
+        onComplete={handleTutorialComplete}
+        onSkip={handleTutorialSkip}
       />
     </div>
   );

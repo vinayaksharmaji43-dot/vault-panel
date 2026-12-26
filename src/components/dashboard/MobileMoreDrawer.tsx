@@ -5,7 +5,9 @@ import {
   Wallet,
   ChevronRight,
   ExternalLink,
+  Compass,
 } from 'lucide-react';
+import { triggerWebsiteGuideReplay } from '../../lib/tutorialApi';
 import { formatCurrency } from '../../lib/formatters';
 import {
   formatTelegramDisplay,
@@ -395,6 +397,29 @@ export const MobileMoreDrawer: React.FC<MobileMoreDrawerProps> = ({
               </div>
             </div>
           ))}
+
+          {/* Help: Website Guide Replay */}
+          <div className="space-y-1.5">
+            <div className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300/75">
+              Help &amp; Onboarding
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                triggerWebsiteGuideReplay();
+              }}
+              className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left text-sm font-medium text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 transition-all cursor-pointer active:scale-[0.99]"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+                  <Compass className="w-4 h-4" />
+                </span>
+                <span className="truncate">Website Guide</span>
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0 text-emerald-300/70" />
+            </button>
+          </div>
 
           {(tgChannelUrl || tgSupportRaw) && (
             <div className="space-y-1.5">
